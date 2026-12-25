@@ -1,0 +1,61 @@
+:root {
+  --bg: #f8fafc;
+  --panel: #ffffff;
+  --surface: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #0f172a;
+  --pass-bg: #ecfdf5;
+  --pass-fg: #047857;
+  --fail-bg: #fef2f2;
+  --fail-fg: #be123c;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: Inter, Sarabun, system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.app-shell { display: flex; flex-direction: column; min-height: 100vh; }
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+  gap: 12px; flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-badge {
+  width: 30px; height: 30px; border-radius: 6px; background: var(--accent); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px;
+}
+.mod-switch { display: inline-flex; gap: 4px; background: var(--surface); padding: 3px; border-radius: 7px; border: 1px solid var(--border); }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+  border-radius: 6px; border: 1px solid var(--border); background: var(--panel);
+  color: var(--text); font-weight: 600; font-size: 12px; cursor: pointer;
+}
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.workspace { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px; flex: 1; }
+@media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 3px; }
+input, select {
+  width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
+  font-size: 12px; background: #fff; color: var(--text);
+}
+.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.kpi-label { font-size: 11px; color: var(--muted); }
+.kpi-val { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.badge-pass { background: var(--pass-bg); color: var(--pass-fg); padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+.badge-fail { background: var(--fail-bg); color: var(--fail-fg); padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+th { background: var(--surface); font-weight: 700; font-size: 11px; color: var(--muted); }
+.num { text-align: right; font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+.warn-box { background: #fffbeb; border: 1px solid #fcd34d; color: #b45309; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; font-weight: 600; }

@@ -1,0 +1,277 @@
+export type DesignMethod = 'LRFD' | 'ASD';
+export type LoadCode = 'thai2566' | 'aisc' | 'both';
+export type SteelGradeId = 'SS400' | 'A36' | 'SS490' | 'SM490';
+export type SectionType = 'C' | 'Z' | '2C' | 'BOX' | 'H' | 'L' | '2L' | 'PIPE';
+
+export type RoofMemberGroup =
+  | 'eave'
+  | 'rafter'
+  | 'king'
+  | 'ridge'
+  | 'hip'
+  | 'valley'
+  | 'purlin'
+  | 'strut';
+
+export type TrussMemberGroup = 'tc' | 'bc' | 'vt' | 'dg';
+
+export interface SteelGrade {
+  name: string;
+  Fy: number; // kgf/cm^2 (ksc)
+  Fu: number; // kgf/cm^2 (ksc)
+  E: number;  // kgf/cm^2 (ksc)
+}
+
+export interface SteelSection {
+  id: string;
+  name: string;
+  type: SectionType;
+  d: number;   // depth (mm)
+  b: number;   // width (mm)
+  c?: number;  // lip (mm)
+  t: number;   // wall/flange thickness (mm)
+  tw?: number; // web thickness (mm)
+  tf?: number; // flange thickness (mm)
+  A: number;   // area (cm^2)
+  Ix: number;  // strong-axis moment of inertia (cm^4)
+  Iy: number;  // weak-axis moment of inertia (cm^4)
+  Sx: number;  // elastic section modulus x (cm^3)
+  Sy: number;  // elastic section modulus y (cm^3)
+  Zx: number;  // plastic section modulus x (cm^3)
+  Zy: number;  // plastic section modulus y (cm^3)
+  rx: number;  // radius of gyration x (cm)
+  ry: number;  // radius of gyration y (cm)
+  J?: number;  // torsional constant (cm^4)
+  Cw?: number; // warping constant (cm^6)
+  w: number;   // unit weight (kg/m)
+  priceKg: number;
+  FyOvr?: number; // override Fy for G450 cold-formed purlins (ksc)
+  isColdFormed?: boolean;
+}
+
+export interface LoadCombination {
+  id: string;
+  name: string;
+  D: number;
+  Lr: number;
+  W: number;
+  isStrength: boolean;
+}
+
+export interface Node3D {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  label?: string;
+}
+
+export interface Support3D {
+  id: string;
+  nodeId: number;
+  x: number;
+  y: number;
+  z: number;
+  label?: string;
+  fixRx?: boolean;
+  fixRy?: boolean;
+  fixRz?: boolean;
+}
+
+export interface RoofElement {
+  id: string;
+  group: RoofMemberGroup;
+  n1: number;
+  n2: number;
+  L: number;
+  secId: string;
+  tribW: number;
+  designSpan?: number;
+  isOverhang?: boolean;
+  /** Unbraced length about weak axis in meters (e.g., purlin spacing on rafters) */
+  unbracedLbM?: number;
+  /** Optional roof slope surface normal unit vector for normal wind pressure */
+  roofNormal?: [number, number, number];
+}
+
+export interface RoofInputs {
+  projectName?: string;
+  roofType: 'leanto' | 'gable' | 'hip';
+  W: number;
+  L: number;
+  slopeDeg: number;
+  oh: number;
+  rafSp: number;
+  colSp: number;
+  enablePurlin: boolean;
+  purSp: number;
+  diagStrut: boolean;
+  method: DesignMethod;
+  loadCode: LoadCode;
+  steelGrade: SteelGradeId;
+  dlRoof: number;  // kg/m^2
+  dlCeil: number;  // kg/m^2
+  ll: number;      // kg/m^2
+  wl: number;      // kg/m^2 (basic design wind pressure)
+  sections: Record<Exclude<RoofMemberGroup, 'strut'>, string>;
+}
+
+export interface MemberForces {
+  Pu: number;  // kgf (+ tension, - compression)
+  Mux: number; // kgf-m (strong axis)
+  Muy: number; // kgf-m (weak axis)
+  Vu: number;  // kgf (shear)
+  M1: number;
+  M2: number;
+}
+
+export interface AiscCheckResult {
+  Fy: number;
+  E: number;
+  Kx: number;
+  Lbx: number; // cm
+  Lby: number; // cm
+  Lspan: number; // m
+  compact: 'Compact' | 'Non-compact' | 'Slender';
+  bt: number;
+  lp: number;
+  lr: number;
+  KLrx: number;
+  KLry: number;
+  KLr: number;
+  Fe: number;
+  Fcr: number;
+  Pc: number;   // kgf
+  Mcx: number;  // kgf-m (includes LTB & local buckling reduction!)
+  Mcy: number;  // kgf-m
+  MnLTBReduction: number; // ratio Mn / Mp (<= 1.0)
+  Vc: number;   // kgf
+  isComp: boolean;
+  rP: number;
+  rMx: number;
+  rMy: number;
+  rV: number;
+  dcInt: number;
+  dc: number;
+  deflCm: number;
+  deflAllowCm: number;
+  deflLimitRatio: number;
+  deflPass: boolean;
+  pass: boolean;
+  reason: string;
+}
+
+export interface StabilityReport {
+  isStable: boolean;
+  singularDofCount: number;
+  minPivotRatio: number;
+  warnings: string[];
+}
+
+export interface RoofElementResult extends RoofElement {
+  sec: SteelSection;
+  forces: MemberForces;
+  govCombo: LoadCombination;
+  chk: AiscCheckResult;
+  dc: number;
+  pass: boolean;
+  byCase: Record<string, MemberForces & { chk?: AiscCheckResult }>;
+}
+
+export interface RoofAnalysisResult {
+  combos: LoadCombination[];
+  displayCases: LoadCombination[];
+  grade: SteelGrade;
+  stability: StabilityReport;
+  elemResults: RoofElementResult[];
+  dispByCase: Record<string, Float64Array>;
+  reactionsByCase: Record<string, Record<string, { Rx: number; Ry: number; Rz: number }>>;
+  bmdByCase: Record<string, number[][]>;
+  maxDC: number;
+  totalWeightKg: number;
+}
+
+export type TrussType = 'pratt' | 'howe' | 'warren' | 'fink' | 'flat-pratt' | 'mono' | 'arch' | 'scissors';
+
+export interface TrussInputs {
+  projectName?: string;
+  type: TrussType;
+  modelMode: 'truss' | 'frame';
+  support: 'pin-roller' | 'pin-pin';
+  span: number;
+  rise: number;
+  edgeH: number;
+  curveTop: number;
+  curveBot: number;
+  panels: number;
+  oh: number;
+  spacing: number;
+  nBays: number;
+  method: DesignMethod;
+  loadCode: LoadCode;
+  steelGrade: SteelGradeId;
+  dlRoof: number;
+  dlCeil: number;
+  ll: number;
+  wl: number;
+  ptTop: number;
+  ptBot: number;
+  sections: Record<TrussMemberGroup, string>;
+}
+
+export interface TrussNode {
+  id: number;
+  x: number;
+  z: number;
+  label: string;
+  role: 'heel' | 'bot' | 'top' | 'mid';
+  sup: 'left' | 'right' | null;
+}
+
+export interface TrussMember {
+  id: string;
+  group: TrussMemberGroup;
+  n1: number;
+  n2: number;
+  L: number;
+  tribH: number;
+  isOH: boolean;
+  secId: string;
+}
+
+export interface TrussModel {
+  inp: TrussInputs;
+  nodes: TrussNode[];
+  members: TrussMember[];
+  botIds: number[];
+  topIds: number[];
+  supLeftId: number;
+  supRightId: number;
+}
+
+export interface TrussMemberResult extends TrussMember {
+  sec: SteelSection;
+  P: number;
+  M: number;
+  govCombo: LoadCombination;
+  chk: AiscCheckResult;
+  dc: number;
+  pass: boolean;
+  byCase: Record<string, { P: number; M: number; chk?: AiscCheckResult }>;
+}
+
+export interface TrussAnalysisResult {
+  combos: LoadCombination[];
+  displayCases: LoadCombination[];
+  grade: SteelGrade;
+  stability: StabilityReport;
+  memberResults: TrussMemberResult[];
+  dispByCase: Record<string, Float64Array>;
+  reactByCase: Record<string, { left: { Rx: number; Rz: number }; right: { Rx: number; Rz: number } }>;
+  maxDC: number;
+  weightOne: number;
+  weightTotal: number;
+  deflCm: number;
+  deflAllowCm: number;
+  deflPass: boolean;
+}
