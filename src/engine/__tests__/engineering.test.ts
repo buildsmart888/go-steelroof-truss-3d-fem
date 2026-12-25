@@ -173,3 +173,40 @@ describe('2D Truss & Frame Solver Verification', () => {
     expect(exported.totals.totalServiceDownKgf).toBeGreaterThan(res.weightTotal);
   });
 });
+
+describe('DXF & BOQ Exporters Verification', () => {
+  it('generates AutoCAD R12 DXF with LAYER table, labels, and support callouts', async () => {
+    const { buildRoofDXF, buildTrussDXF } = await import('../dxfExporter');
+    const roofModel = buildRoofModel(BASE_ROOF_INPUT);
+    const roofRes = solve3DFEM(roofModel);
+    const dxf2d = buildRoofDXF(roofModel, roofRes, false);
+
+    expect(dxf2d).toContain('AC1009');
+    expect(dxf2d).toContain('S_RAFTER');
+    expect(dxf2d).toContain('S_SUPPORTS');
+    expect(dxf2d).toContain('Rz=');
+    expect(dxf2d).toContain('EOF');
+
+    const trussModel = buildTrussModel(BASE_TRUSS_INPUT);
+    const trussRes = solve2DTruss(trussModel);
+    const trussDxf = buildTrussDXF(trussModel, trussRes, false);
+    expect(trussDxf).toContain('S_TRUSS_TOP_CHORD');
+    expect(trussDxf).toContain('RL=');
+  });
+
+  it('computes BOQ with 7% cutting waste, 6m bar count, and valid CSV output', async () => {
+    const { computeRoofBOQ, buildBoqCSV } = await import('../boqEngine');
+    const roofModel = buildRoofModel(BASE_ROOF_INPUT);
+    const roofRes = solve3DFEM(roofModel);
+    const boq = computeRoofBOQ(roofRes);
+
+    expect(boq.rows.length).toBeGreaterThan(0);
+    expect(boq.totalWithWasteM).toBeCloseTo(boq.totalNetLengthM * 1.07, 2);
+    expect(boq.totalBars6m).toBeGreaterThan(0);
+
+    const csv = buildBoqCSV(boq);
+    expect(csv).toContain('Section,Groups,NetLength_m');
+    expect(csv).toContain('"TOTAL"');
+  });
+});
+
