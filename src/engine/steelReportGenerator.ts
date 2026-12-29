@@ -115,6 +115,8 @@ export function buildBook(params: BookParams): Book {
   const copies = truss ? truss.model.inp.nBays : 1;
   const date = new Date().toLocaleDateString(lang === 'en' ? 'en-GB' : 'th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
 
+  const sectionName = (n: string) => (lang === 'en' ? n.replace('แปกัลวาไนซ์', 'Galvanised purlin') : n);
+
   const items: Item[] = roof
     ? roof.result.elemResults.map((e, index) => ({ index, id: e.id, group: e.group, sec: e.sec, L: e.L, forces: e.forces, gov: e.govCombo, chk: e.chk, dc: e.dc, pass: e.pass }))
     : truss!.result.memberResults.map((m, index) => ({ index, id: m.id, group: m.group, sec: m.sec, L: m.L, forces: { Pu: m.P, Mux: m.M, Muy: 0, Vu: m.V }, gov: m.govCombo, chk: m.chk, dc: m.dc, pass: m.pass }));
@@ -127,7 +129,7 @@ export function buildBook(params: BookParams): Book {
 
   const failCount = items.filter((e) => !e.pass).length;
   const failNotes = [
-    ...stability.warnings,
+    ...(lang === 'th' ? stability.warnings : stability.warnings.length ? ['The model is unstable or not connected; the results must not be used'] : []),
     ...(failCount > 0 ? [L(`ไม่ผ่าน ${failCount} ชิ้น (กำลัง ความชะลูด หรือการแอ่นตัว)`, `${failCount} members fail strength, slenderness or deflection`)] : []),
     ...(truss && !truss.result.deflPass ? [L('โครงถักแอ่นตัวเกินเกณฑ์', 'Truss deflection exceeds the limit')] : []),
   ];
@@ -142,7 +144,7 @@ export function buildBook(params: BookParams): Book {
   };
   const sub = (text: string, toc = false) => html(`<div class="a4-sub-title">${esc(text)}</div>`, 30, { keep: true, ...(toc && { toc: { level: 2 as const, text } }) });
   /** `content` is HTML and must already be escaped */
-  const para = (content: string) => html(`<p>${content}</p>`, 18 * Math.ceil(content.length / 105) + 8);
+  const para = (content: string, keep = false) => html(`<p>${content}</p>`, 18 * Math.ceil(content.length / 105) + 8, { keep });
   const eq = (latex: string, ref = '', keep = false) =>
     html(`<div class="calc-eq-line"><span>${tex(latex)}</span>${ref ? `<span class="calc-ref">${esc(ref)}</span>` : ''}</div>`, 27, { keep });
   const head = (cells: Array<string | [string]>) => `<tr>${cells.map((c) => (Array.isArray(c) ? `<th class="num">${esc(c[0])}</th>` : `<th>${esc(c)}</th>`)).join('')}</tr>`;
@@ -316,13 +318,13 @@ export function buildBook(params: BookParams): Book {
   const drawn = geo.bars.length ? geo.bars.map((b) => items[b.i]).reduce((a, e) => (e.dc > a.dc ? e : a)).gov : undefined;
   if (drawn && res.lineByCase[drawn.id]) {
     sub(L(`ไดอะแกรมแรงภายในของ${roof ? 'โครงกลางหลังคา' : 'โครงถัก'} สมการ ${drawn.id}: ${caseName(drawn)}`, `Internal forces of ${roof ? 'the middle frame' : 'the truss'}, combination ${drawn.id}: ${caseName(drawn)}`));
-    (['N', 'V', 'M'] as const).forEach((k) => html(sectionDiagram(geo, res.lineByCase[drawn.id], k, labelOf(k)), 200));
+    (['N', 'V', 'M'] as const).forEach((k) => html(sectionDiagram(geo, res.lineByCase[drawn.id], k, labelOf(k), Boolean(truss)), 200));
   }
 
   // ── 5. Members ────────────────────────────────────────────────────────────────────────────────
   if (detailed) {
     title('รายการคำนวณชิ้นส่วน', 'Member calculations');
-    para(L('แสดงชิ้นวิกฤตของแต่ละกลุ่ม ทุกบรรทัดแทนค่าด้วยตัวเลขที่พิมพ์ คำนวณซ้ำด้วยมือได้ค่าเดียวกันในช่วงการปัดเศษ', 'The governing member of each group. Every line can be repeated by hand from the printed numbers, within rounding.'));
+    para(L('แสดงชิ้นวิกฤตของแต่ละกลุ่ม ทุกบรรทัดแทนค่าด้วยตัวเลขที่พิมพ์ คำนวณซ้ำด้วยมือได้ค่าเดียวกันในช่วงการปัดเศษ', 'The governing member of each group. Every line can be repeated by hand from the printed numbers, within rounding.'), true);
     const chains: MemberChain[] = roof ? memberChains(roof.model) : [];
     const elemsOf = roof ? roof.model.elems : truss!.model.members;
     groups.forEach(({ g, all }, gi) => {
@@ -330,7 +332,7 @@ export function buildBook(params: BookParams): Book {
       const { sec, chk, forces } = w;
       const p = sectionProps(sec);
       const name = L(GROUP_LABELS[g].th, GROUP_LABELS[g].en);
-      html(`<div class="calc-member-head"><div><div class="calc-member-title">${chapter}.${gi + 1} ${esc(name)}: ${esc(w.id)}</div><div class="calc-member-sub">${esc(sec.name)} · ${esc(w.gov.id)}: ${esc(caseName(w.gov))} · ${all.length * copies} ${L('ชิ้นในกลุ่ม', 'members in the group')}</div></div>${badge(w.pass, `PASS · D/C ${chk.dc.toFixed(2)}`, `FAIL · D/C ${chk.dc.toFixed(2)}`)}</div>`,
+      html(`<div class="calc-member-head"><div><div class="calc-member-title">${chapter}.${gi + 1} ${esc(name)}: ${esc(w.id)}</div><div class="calc-member-sub">${esc(sectionName(sec.name))} · ${esc(w.gov.id)}: ${esc(caseName(w.gov))} · ${all.length * copies} ${L('ชิ้นในกลุ่ม', 'members in the group')}</div></div>${badge(w.pass, `PASS · D/C ${chk.dc.toFixed(2)}`, `FAIL · D/C ${chk.dc.toFixed(2)}`)}</div>`,
         62, { keep: true, toc: { level: 2, text: `${chapter}.${gi + 1} ${name}` } });
       const prop = (sym: string, v: number, unit: string) => tex(`${sym} = ${digits(v)}\\text{ ${unit}}`);
       html(`<div class="calc-props-strip">${[
@@ -345,7 +347,7 @@ export function buildBook(params: BookParams): Book {
       let no = 0;
       printSteps(steps, (k) => `${++no}) ${L(STEP_LABELS[k].th, STEP_LABELS[k].en)}`);
       eq(`\\Delta = ${chk.deflCm.toFixed(2)}\\text{ cm} ${chk.deflPass ? '\\le' : '>'} \\frac{L}{${chk.deflLimitRatio}} = \\frac{${(chk.deflSpanM * 100).toFixed(0)}}{${chk.deflLimitRatio}} = ${chk.deflAllowCm.toFixed(2)}\\text{ cm}`, L('น้ำหนักใช้งาน D + Lr', 'service load D + Lr'));
-      html(`<div class="calc-eq-line"><span>${badge(chk.dcInt <= 1, 'INTERACTION OK', 'INTERACTION NG')} ${badge(chk.rV <= 1, 'SHEAR OK', 'SHEAR NG')} ${badge(chk.deflPass, 'DEFLECTION OK', 'DEFLECTION NG')}</span>${w.pass ? '' : `<span class="calc-warn">${esc(chk.reason)}</span>`}</div>`, 26);
+      html(`<div class="calc-eq-line"><span>${badge(chk.dcInt <= 1, 'INTERACTION OK', 'INTERACTION NG')} ${badge(chk.rV <= 1, 'SHEAR OK', 'SHEAR NG')} ${badge(chk.deflPass, 'DEFLECTION OK', 'DEFLECTION NG')}</span>${w.pass ? '' : `<span class="calc-warn">${esc(L(chk.reason, chk.reasonEn))}</span>`}</div>`, 26);
     });
   }
 
@@ -375,7 +377,7 @@ export function buildBook(params: BookParams): Book {
     const whole = Math.max(1, Math.hypot(a.Fx, a.Fy, a.Fz));
     return (100 * Math.hypot(a.Fx + r[0], a.Fy + r[1], a.Fz + r[2])) / whole;
   };
-  para(L('แรงที่กระทำรวมจากแบบจำลองต้องเท่ากับแรงปฏิกิริยารวมทุกทิศทางและทุกกรณี', 'In every case the sum of the applied loads must equal the sum of the reactions in each direction.'));
+  para(L('แรงที่กระทำรวมจากแบบจำลองต้องเท่ากับแรงปฏิกิริยารวมทุกทิศทางและทุกกรณี', 'In every case the sum of the applied loads must equal the sum of the reactions in each direction.'), true);
   table([16, 12, 12, 13, 12, 12, 13, 10], [L('กรณี', 'Case'), ['ΣFx'], ['ΣFy'], ['ΣFz'], ['ΣRx'], ['ΣRy'], ['ΣRz'], [L('ต่าง (%)', 'Diff. (%)')]],
     [...unitCases, ...combos.filter((c) => !c.wind)].map((c) => {
       const a = applied(c.id);
@@ -409,14 +411,14 @@ export function buildBook(params: BookParams): Book {
 
   // ── 7. Reactions ──────────────────────────────────────────────────────────────────────────────
   title('แรงที่ถ่ายลงหัวเสา', 'Forces on the columns');
-  para(L('บวกคือกดลงบนเสา ลบคือยกขึ้น ค่าใช้งานคือ D + Lr ค่าออกแบบเป็นค่าสูงสุดจากทุกสมการกำลัง ใช้ออกแบบเสาและฐานรากต่อได้', 'Positive presses on the column, negative lifts it. Service is D + Lr; design values are the largest over all strength combinations.'));
+  para(L('บวกคือกดลงบนเสา ลบคือยกขึ้น ค่าใช้งานคือ D + Lr ค่าออกแบบเป็นค่าสูงสุดจากทุกสมการกำลัง ใช้ออกแบบเสาและฐานรากต่อได้', 'Positive presses on the column, negative lifts it. Service is D + Lr; design values are the largest over all strength combinations.'), true);
   table([9, 8, 8, 14, 9, 8, 8, 9, 9, 9, 9], [L('เสา', 'Column'), [L('X (ม.)', 'X (m)')], [L('Y (ม.)', 'Y (m)')], L('การยึดแนวราบ', 'Restraint'), ['D'], ['Lr'], ['W+'], [L('ใช้งาน', 'Service')], [L('กดออกแบบ', 'Design down')], [L('ยกออกแบบ', 'Design uplift')], [L('ราบออกแบบ', 'Design horiz.')]],
     exchange.supports.map((s) => row([{ raw: `<strong>${esc(s.label)}</strong>` }, [s.x.toFixed(2)], [s.y.toFixed(2)], L(SUPPORT_TYPE_LABEL[s.restraint ?? 'pin'].th, SUPPORT_TYPE_LABEL[s.restraint ?? 'pin'].en), [int(s.unfactored.DL.fzDownKgf)], [int(s.unfactored.Lr.fzDownKgf)], [int(s.unfactored.Wp.fzDownKgf)], [int(s.envelope.serviceDownKgf)], [int(s.envelope.maxFactoredDownKgf)], [int(Math.min(0, s.envelope.maxFactoredUpliftKgf))], [int(s.envelope.maxHorizontalKgf)]])), 24);
 
   // ── 8. Base plate ─────────────────────────────────────────────────────────────────────────────
   title('แผ่นเหล็กหัวเสา โบลต์สมอ และรอยเชื่อม', 'Column-head plates, anchor rods and welds');
   const g = base.inp;
-  if (base.isDefault) para(`<span class="calc-warn">${L('ขนาดในหัวข้อนี้โปรแกรมเสนอให้บนเสา 25 × 25 ซม. ผู้ออกแบบยังไม่ได้ยืนยันขนาดหัวเสาและคอนกรีตของงานจริง', 'The program proposed this detail for a 25 × 25 cm column. The designer has not yet confirmed the real column and concrete.')}</span>`);
+  if (base.isDefault) para(`<span class="calc-warn">${L('ขนาดในหัวข้อนี้โปรแกรมเสนอให้บนเสา 25 × 25 ซม. ผู้ออกแบบยังไม่ได้ยืนยันขนาดหัวเสาและคอนกรีตของงานจริง', 'The program proposed this detail for a 25 × 25 cm column. The designer has not yet confirmed the real column and concrete.')}</span>`, true);
   html(baseFigure(base, L('แผ่นเหล็กหัวเสา', 'Column-head plate')), 258);
   facts([
     [L('แผ่นเหล็ก', 'Plate'), `${g.plateB} × ${g.plateN} ${L('ซม.', 'cm')} ${L('หนา', 'thick')} ${g.plateT} ${L('มม.', 'mm')} (SS400) ${L('บนหัวเสา', 'on a column')} ${g.colB} × ${g.colN} ${L('ซม.', 'cm')} f'c ${g.fc} ksc`],
@@ -445,7 +447,7 @@ export function buildBook(params: BookParams): Book {
   // ── 9. Quantities ─────────────────────────────────────────────────────────────────────────────
   title('ปริมาณเหล็กรูปพรรณ', 'Steel quantities');
   table([33, 9, 12, 11, 9, 13, 13], [L('หน้าตัด', 'Section'), [L('ท่อน', 'Pieces')], [L('ยาวสุทธิ (ม.)', 'Net length (m)')], [L('เส้น 6 ม.', '6 m bars')], [L('เศษ (%)', 'Offcut (%)')], [L('น้ำหนักสุทธิ (kg)', 'Net weight (kg)')], [L('น้ำหนักซื้อ (kg)', 'Weight to buy (kg)')]],
-    [...boq.rows.map((r) => row([r.sec.name, [int(r.pieces)], [r.netLengthM.toFixed(1)], [int(r.bars6m)], [r.wastePct.toFixed(1)], [int(r.netWeightKg)], [int(r.weightKg)]])),
+    [...boq.rows.map((r) => row([sectionName(r.sec.name), [int(r.pieces)], [r.netLengthM.toFixed(1)], [int(r.bars6m)], [r.wastePct.toFixed(1)], [int(r.netWeightKg)], [int(r.weightKg)]])),
       row([L('รวม', 'Total'), [int(boq.totalPieces)], [boq.totalNetLengthM.toFixed(1)], [int(boq.totalBars6m)], [boq.wastePct.toFixed(1)], [int(boq.totalNetWeightKg)], [int(boq.totalWeightKg)]], 'sum')]);
   para(L('ตัดจากเหล็กเส้นละ 6 ม. ตามความยาวแนวศูนย์กลาง ไม่รวมแผ่นเหล็ก โบลต์ และลวดเชื่อม', 'Cut from 6 m bars by centreline length, without plates, rods and welding.'));
 

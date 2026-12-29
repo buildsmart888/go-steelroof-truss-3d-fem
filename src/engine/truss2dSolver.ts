@@ -655,6 +655,7 @@ export function exportTrussReactionsV1(
         x,
         y,
         z: 0,
+        restraint: side === 'right' && inp.support === 'pin-roller' ? 'rollerX' : 'pin',
         unfactored: { DL: dl, Lr: lr, Wp: wp, Wm: wm, ...(directional.length && { windCases: Object.fromEntries(directional.map((c) => [c, toAction(result.reactByCase[c][side])])) }) },
         envelope: {
           serviceDownKgf: sls.fzDownKgf,

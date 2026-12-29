@@ -293,6 +293,7 @@ export interface AiscCheckResult {
   deflPass: boolean;
   pass: boolean;
   reason: string;
+  reasonEn: string;
 }
 
 export interface StabilityReport {

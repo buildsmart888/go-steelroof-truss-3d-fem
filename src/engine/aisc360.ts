@@ -416,36 +416,36 @@ export function checkAISC360(
   const deflCm = Math.max(0, deflM || 0) * 100;
   const deflPass = deflCm <= deflAllowCm;
 
-  let reason = 'ผ่านเกณฑ์';
+  let why: [string, string] = ['ผ่านเกณฑ์', 'All checks pass'];
   if (dc > 1.0) {
     const m = Math.max(rP, rMx, rMy, rV, rW);
     if (m === rW) {
-      reason = 'เอวแปยุบที่จุดรองรับ (Web crippling) ให้ยึดเอวแปกับแผ่นประกับ (cleat) หรือเพิ่มความหนา';
+      why = ['เอวแปยุบที่จุดรองรับ (Web crippling) ให้ยึดเอวแปกับแผ่นประกับ (cleat) หรือเพิ่มความหนา', 'Web crippling at the support: fix the web to a cleat or use a thicker purlin'];
     } else if (m === rMx) {
-      reason =
+      why =
         flex.bottom && flex.limit.startsWith('ltb')
           ? ctx.group === 'purlin'
-            ? 'ลมยกทำให้ปีกล่างของแปโก่งด้านข้าง (LTB) ให้เพิ่มแถว sag rod หรือเพิ่มหน้าตัดแป'
-            : 'ปีกล่างรับแรงอัดและโก่งด้านข้าง (LTB) ให้เพิ่มค้ำยันปีกล่างหรือเพิ่มหน้าตัด'
+            ? ['ลมยกทำให้ปีกล่างของแปโก่งด้านข้าง (LTB) ให้เพิ่มแถว sag rod หรือเพิ่มหน้าตัดแป', 'Bottom flange of the purlin buckles sideways in uplift: add sag rods or use a larger purlin']
+            : ['ปีกล่างรับแรงอัดและโก่งด้านข้าง (LTB) ให้เพิ่มค้ำยันปีกล่างหรือเพิ่มหน้าตัด', 'Bottom flange in compression buckles sideways: brace it or use a larger section']
           : MnLTBReduction < 0.95
-          ? 'โมเมนต์ดัดเกินกำลัง (มีผล LTB/Local Buckling) — เพิ่มค้ำยันด้านข้างหรือเพิ่มหน้าตัด'
-          : 'โมเมนต์ดัดแกนหลัก (Mx/Mcx) เกินกำลัง — เพิ่มความลึกหน้าตัด';
+          ? ['โมเมนต์ดัดเกินกำลัง (มีผล LTB/Local Buckling) — เพิ่มค้ำยันด้านข้างหรือเพิ่มหน้าตัด', 'Bending exceeds the strength reduced by buckling: add lateral bracing or use a larger section']
+          : ['โมเมนต์ดัดแกนหลัก (Mx/Mcx) เกินกำลัง — เพิ่มความลึกหน้าตัด', 'Strong-axis bending exceeds the strength: use a deeper section'];
     } else if (m === rP) {
-      reason = isComp
-        ? 'แรงอัด/โก่งเดาะ (P/Pc) เกินกำลัง — เพิ่มค่า r หรือลดระยะพาด'
-        : 'แรงดึง (P/Pc) เกินกำลัง — เพิ่มพื้นที่ A';
+      why = isComp
+        ? ['แรงอัด/โก่งเดาะ (P/Pc) เกินกำลัง — เพิ่มค่า r หรือลดระยะพาด', 'Compression exceeds the buckling strength: use a larger r or a shorter length']
+        : ['แรงดึง (P/Pc) เกินกำลัง — เพิ่มพื้นที่ A', 'Tension exceeds the strength: use a larger area'];
     } else if (m === rMy) {
-      reason =
+      why =
         ctx.group === 'purlin'
-          ? 'โมเมนต์ดัดแกนรองของแป (My/Mcy) เกินกำลัง ให้เพิ่มแถว sag rod หรือเพิ่มความกว้างหน้าตัด'
-          : 'โมเมนต์ดัดแกนรอง (My/Mcy) เกินกำลัง — เพิ่มความกว้างหน้าตัด';
+          ? ['โมเมนต์ดัดแกนรองของแป (My/Mcy) เกินกำลัง ให้เพิ่มแถว sag rod หรือเพิ่มความกว้างหน้าตัด', 'Weak-axis bending of the purlin exceeds the strength: add sag rods or use a wider section']
+          : ['โมเมนต์ดัดแกนรอง (My/Mcy) เกินกำลัง — เพิ่มความกว้างหน้าตัด', 'Weak-axis bending exceeds the strength: use a wider section'];
     } else {
-      reason = 'แรงเฉือน (V/Vc) เกินกำลัง — เพิ่มความหนาเอว';
+      why = ['แรงเฉือน (V/Vc) เกินกำลัง — เพิ่มความหนาเอว', 'Shear exceeds the strength: use a thicker web'];
     }
   } else if (!slendPass) {
-    reason = `ความชะลูด KL/r = ${KLr.toFixed(0)} เกินขีดจำกัด ${slendLim}`;
+    why = [`ความชะลูด KL/r = ${KLr.toFixed(0)} เกินขีดจำกัด ${slendLim}`, `Slenderness KL/r = ${KLr.toFixed(0)} exceeds ${slendLim}`];
   } else if (!deflPass) {
-    reason = `การแอ่นตัวเกิน L/${deflLimitRatio}`;
+    why = [`การแอ่นตัวเกิน L/${deflLimitRatio}`, `Deflection exceeds L/${deflLimitRatio}`];
   }
 
   return {
@@ -467,6 +467,7 @@ export function checkAISC360(
     isComp, rP, rMx, rMy, rV, dcInt, dc,
     deflCm, deflAllowCm, deflLimitRatio, deflPass,
     pass: dc <= 1.0 && slendPass,
-    reason,
+    reason: why[0],
+    reasonEn: why[1],
   };
 }

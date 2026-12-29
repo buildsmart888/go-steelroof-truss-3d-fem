@@ -18,7 +18,7 @@ export interface CalcStep<Group extends string = string> {
 export function digits(v: number): string {
   const a = Math.abs(v);
   if (!Number.isFinite(v)) return '\\infty';
-  if (a === 0) return '0';
+  if (a < 1e-7) return '0'; // round-off of the solver, not a force
   if (a >= 1e6 || a < 1e-3) {
     const e = Math.floor(Math.log10(a));
     return `${(v / 10 ** e).toFixed(4)}\\times10^{${e}}`;

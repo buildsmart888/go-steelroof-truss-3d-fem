@@ -256,17 +256,33 @@ export function frameDiagram(bars: FrameBar[], line: ArrayLike<number>, key: For
   return shapes;
 }
 
+export const TENSION = '#1d4ed8';
+export const COMPRESSION = '#be123c';
+
+/** Axial forces of a truss written on the members: ordinates of neighbouring webs would only cover each other */
+export function axialMap(bars: FrameBar[], line: ArrayLike<number>, ink: Ink, size = 8): string {
+  const v = bars.map((b) => {
+    const [p, q] = [forcesAt(line, b.i, 0).N, forcesAt(line, b.i, b.L).N];
+    return Math.abs(p) > Math.abs(q) ? p : q;
+  });
+  const peak = Math.max(1e-9, ...v.map(Math.abs));
+  const color = (n: number) => (Math.abs(n) < 0.002 * peak ? ink.line : n > 0 ? TENSION : COMPRESSION);
+  return bars.map((b, i) => seg(...b.a, ...b.b, color(v[i]), Number((1 + (4 * Math.abs(v[i])) / peak).toFixed(1)))).join('')
+    + bars.map((b, i) => (Math.abs(v[i]) < 0.002 * peak ? '' : label((b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2 + 2.5, Math.round(v[i]).toLocaleString('en-US'), ink, size, { halo: true, bold: true, color: color(v[i]) }))).join('');
+}
+
 /** The middle frame of a roof, or one truss, with the diagram of one combination */
 export function sectionDiagram(
   geo: { pts: Array<[number, number]>; bars: Array<{ i: number; n1: number; n2: number; L: number }> },
-  line: ArrayLike<number>, key: ForceKey, title: string, W = 660, H = 190
+  line: ArrayLike<number>, key: ForceKey, title: string, truss = false, W = 660, H = 190
 ): string {
   const used = geo.bars.flatMap((b) => [geo.pts[b.n1], geo.pts[b.n2]]);
   if (!used.length) return '';
   const { X, Y } = fit(bounds(used.map((p) => p[0]), used.map((p) => p[1])), W, H, { l: 40, r: 40, t: 44, b: 34 });
   const P = (n: number): [number, number] => [X(geo.pts[n][0]), Y(geo.pts[n][1])];
   const bars = geo.bars.map((b): FrameBar => ({ i: b.i, a: P(b.n1), b: P(b.n2), L: b.L }));
-  const s = bars.map((b) => seg(...b.a, ...b.b, '#0f172a', 1.8)).join('') + frameDiagram(bars, line, key, 26, PAPER_INK);
+  const s = truss && key === 'N' ? axialMap(bars, line, PAPER_INK)
+    : bars.map((b) => seg(...b.a, ...b.b, '#0f172a', 1.8)).join('') + frameDiagram(bars, line, key, 26, PAPER_INK);
   return svg(W, H, label(W / 2, 12, title, PAPER_INK, 9.5, { bold: true }) + s, title);
 }
 
