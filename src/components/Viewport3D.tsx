@@ -116,6 +116,11 @@ export default function Viewport3D({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const onSelectRef = useRef(onSelectMember);
+  /** Draws one frame soon. Nothing is drawn while nothing changes, which spares the battery. */
+  const redrawRef = useRef<() => void>(() => undefined);
+  /** Parts of each member with the material they take when picked or not */
+  const paintRef = useRef(new Map<string, Array<{ part: THREE.Mesh | THREE.Line; look: (picked: boolean) => THREE.Material }>>());
+  const pickedRef = useRef(selectedId);
   onSelectRef.current = onSelectMember;
 
   // Compute model bounding key so camera re-frames only on geometry/mode change
@@ -165,6 +170,7 @@ export default function Viewport3D({
       target.z + radius * Math.sin(phi) * Math.sin(theta)
     );
     cam.lookAt(target);
+    redrawRef.current();
   };
 
   const setView = (preset: 'iso' | 'top' | 'front' | 'side') => {
@@ -362,19 +368,26 @@ export default function Viewport3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      // Resizing clears the canvas, so this frame cannot wait
+      renderer.render(scene, camera);
     };
     const ro = new ResizeObserver(onResize);
     ro.observe(el);
 
     let rafId = 0;
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
-      renderer.render(scene, camera);
+    const redraw = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        renderer.render(scene, camera);
+      });
     };
-    animate();
+    redrawRef.current = redraw;
+    redraw();
 
     return () => {
       cancelAnimationFrame(rafId);
+      redrawRef.current = () => undefined;
       ro.disconnect();
       dom.removeEventListener('mousedown', onDown);
       window.removeEventListener('mousemove', onMove);
@@ -389,7 +402,7 @@ export default function Viewport3D({
     };
   }, []);
 
-  // Rebuild geometry whenever model, results, theme, viewMode, colorMode, or selection changes
+  // Rebuild geometry whenever model, results, theme, viewMode or colorMode changes
   useEffect(() => {
     const scene = sceneRef.current;
     const group = groupRef.current;
@@ -407,6 +420,13 @@ export default function Viewport3D({
     );
 
     disposeObject3D(group);
+    paintRef.current.clear();
+    const paintable = (id: string, part: THREE.Mesh | THREE.Line, look: (picked: boolean) => THREE.Material) => {
+      const list = paintRef.current.get(id);
+      if (list) list.push({ part, look });
+      else paintRef.current.set(id, [{ part, look }]);
+      part.material = look(id === pickedRef.current);
+    };
     while (group.children.length > 0) {
       group.remove(group.children[0]);
     }
@@ -472,6 +492,13 @@ export default function Viewport3D({
       return made;
     };
 
+    const wires = new Map<number, THREE.LineBasicMaterial>();
+    const wireOf = (color: number) => {
+      const found = wires.get(color) ?? new THREE.LineBasicMaterial({ color });
+      wires.set(color, found);
+      return found;
+    };
+
     interface BarLook {
       sec: SteelSection;
       color: number;
@@ -487,7 +514,6 @@ export default function Viewport3D({
     const addBar = (p1: THREE.Vector3, p2: THREE.Vector3, { sec, color, id, isPurlin = false, up, open, lift = 0 }: BarLook) => {
       const len = p1.distanceTo(p2);
       if (len < 1e-4) return;
-      const isSelected = id === selectedId;
       const { x, y, z, flip } = barAxes(p1.toArray(), p2.toArray(), up, open);
       const shift = new THREE.Vector3(...y).multiplyScalar(lift);
       const from = (flip ? p2 : p1).clone().add(shift);
@@ -498,10 +524,8 @@ export default function Viewport3D({
       };
 
       if (viewMode === 'wireframe') {
-        const line = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints([p1, p2]),
-          new THREE.LineBasicMaterial({ color: isSelected ? 0xfacc15 : color })
-        );
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([p1, p2]));
+        paintable(id, line, (picked) => wireOf(picked ? 0xfacc15 : color));
         line.userData.memberId = id;
         group.add(line);
 
@@ -515,13 +539,15 @@ export default function Viewport3D({
       }
 
       const { solid, edges } = shapeOf(sec);
-      const mesh = new THREE.Mesh(solid, fillOf(color, isSelected, isPurlin));
+      const mesh = new THREE.Mesh(solid);
+      paintable(id, mesh, (picked) => fillOf(color, picked, isPurlin));
       mesh.scale.z = len;
       mesh.userData.memberId = id;
       place(mesh);
 
       // Crisp Revit-style edge outlines on Shaded & Hidden Line views
-      const outline = new THREE.LineSegments(edges, inkOf(isSelected, isPurlin));
+      const outline = new THREE.LineSegments(edges);
+      paintable(id, outline, (picked) => inkOf(picked, isPurlin));
       outline.scale.z = len;
       place(outline);
     };
@@ -650,9 +676,18 @@ export default function Viewport3D({
     colorMode,
     showDeformed,
     showSupports,
-    selectedId,
     boundsInfo,
   ]);
+
+  // Picking a member only changes its colours; the model is not built again
+  useEffect(() => {
+    const old = pickedRef.current;
+    pickedRef.current = selectedId;
+    [old, selectedId].forEach((id) => {
+      if (id) paintRef.current.get(id)?.forEach(({ part, look }) => (part.material = look(id === selectedId)));
+    });
+    redrawRef.current();
+  }, [selectedId]);
 
   return (
     <div className="viewport-stage">

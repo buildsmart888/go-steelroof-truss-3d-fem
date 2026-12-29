@@ -25,11 +25,11 @@ export interface Ink {
 }
 export const PAPER_INK: Ink = { line: '#64748b', text: '#0f172a', paper: '#ffffff' };
 
-const label = (x: number, y: number, s: string, ink: Ink, size = 9, o: { anchor?: string; rot?: boolean; bold?: boolean; color?: string; halo?: boolean } = {}) =>
+export const label = (x: number, y: number, s: string, ink: Ink, size = 9, o: { anchor?: string; rot?: boolean; turn?: number; bold?: boolean; color?: string; halo?: boolean } = {}) =>
   `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${o.anchor ?? 'middle'}" font-size="${size}" fill="${o.color ?? ink.text}"${o.bold ? ' font-weight="700"' : ''}${
-    o.halo ? ` stroke="${ink.paper}" stroke-width="2.6" paint-order="stroke"` : ''}${o.rot ? ` transform="rotate(-90 ${f1(x)} ${f1(y)})"` : ''}>${esc(s)}</text>`;
+    o.halo ? ` stroke="${ink.paper}" stroke-width="2.6" paint-order="stroke"` : ''}${o.rot || o.turn ? ` transform="rotate(${o.rot ? -90 : f1(o.turn!)} ${f1(x)} ${f1(y)})"` : ''}>${esc(s)}</text>`;
 
-const seg = (x1: number, y1: number, x2: number, y2: number, color: string, w = 1, dash = '') =>
+export const seg = (x1: number, y1: number, x2: number, y2: number, color: string, w = 1, dash = '') =>
   `<line x1="${f1(x1)}" y1="${f1(y1)}" x2="${f1(x2)}" y2="${f1(y2)}" stroke="${color}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 
 /** Chain of dimensions along one axis. `at` lists model positions, `to` turns them into drawing units. */

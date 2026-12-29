@@ -64,14 +64,14 @@ export function importedColumnIssues(
   if (outside.length) {
     issues.push({
       level: 'error',
-      th: `เสานำเข้า ${outside.length} จาก ${total} ต้นอยู่นอกแนวหลังคา (${list(outside)}) จึงไม่ได้รับแรง กรุณาแก้ขนาด W, L หรือปีกให้ตรงกับผังเสา`,
+      th: `เสา ${outside.length} จาก ${total} ต้นอยู่นอกแนวหลังคา (${list(outside)}) จึงไม่ได้รับแรง กรุณาแก้ขนาด W, L หรือปีกให้ตรงกับผังเสา`,
       en: `${outside.length} of ${total} imported columns are outside the roof (${list(outside)}) and carry no load. Adjust W, L or the wing to match the column plan.`,
     });
   }
   if (duplicated.length) {
     issues.push({
       level: 'error',
-      th: `เสานำเข้าอยู่ตำแหน่งเดียวกัน (${list(duplicated)}) กรุณาลบต้นที่ซ้ำในไฟล์`,
+      th: `เสาอยู่ตำแหน่งเดียวกัน (${list(duplicated)}) กรุณาลบต้นที่ซ้ำ`,
       en: `Imported columns share the same position (${list(duplicated)}). Remove the duplicates from the file.`,
     });
   }

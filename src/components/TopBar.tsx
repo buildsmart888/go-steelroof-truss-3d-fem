@@ -10,7 +10,6 @@ import {
   Icon3D,
   IconAuto,
   IconBim,
-  IconCaretRight,
   IconCheck,
   IconCloud,
   IconCloudUpload,
@@ -28,6 +27,8 @@ import {
   IconRoof,
   IconSave,
   IconSaveAs,
+  IconSheets,
+  IconSketchUp,
   IconSpreadsheet,
   IconSun,
   IconSupport,
@@ -72,6 +73,9 @@ interface TopBarProps {
   onExportDXF: (is3D: boolean) => void;
   onExportIFC: () => void;
   onExportCSV: () => void;
+  onExportSKP: () => void;
+  onExportExcel: () => void;
+  onPrintSheets: () => void;
   onExportProjectJSON: () => void;
   onImportProjectJSON: (file: File) => void;
   onPrintA4: () => void;
@@ -104,6 +108,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportDXF,
   onExportIFC,
   onExportCSV,
+  onExportSKP,
+  onExportExcel,
+  onPrintSheets,
   onExportProjectJSON,
   onImportProjectJSON,
   onPrintA4,
@@ -195,6 +202,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       <MenuSection title={tr('CAD / BIM & รายการคำนวณ', 'CAD / BIM & Deliverables', 'CAD / BIM & ລາຍງານ')}>
         <MenuItem icon={<IconPrint />} onSelect={onPrintA4}>
           {tr('พิมพ์ / PDF รายการคำนวณ (A4)', 'Print / PDF Report (A4)', 'ພິມລາຍການຄຳນວນ (A4)')}
+        </MenuItem>
+        <MenuItem icon={<IconSheets />} onSelect={onPrintSheets}>
+          {tr('พิมพ์ / PDF แบบก่อสร้าง (A3)', 'Print / PDF Drawings (A3)', 'ພິມແບບກໍ່ສ້າງ (A3)')}
+        </MenuItem>
+        <MenuItem icon={<IconSpreadsheet />} onSelect={onExportExcel}>
+          {tr('BOQ Excel มีสูตร (.xlsx)', 'BOQ Excel with formulas (.xlsx)', 'BOQ Excel (.xlsx)')}
+        </MenuItem>
+        <MenuItem icon={<IconSketchUp />} tag="3D" onSelect={onExportSKP}>
+          {tr('SketchUp แยก tag และกลุ่ม (.skp)', 'SketchUp with tags & groups (.skp)', 'SketchUp ແຍກ tag (.skp)')}
         </MenuItem>
         <MenuItem icon={<IconDrawing />} onSelect={() => onExportDXF(false)}>
           {tr('AutoCAD 2D แปลนโครงสร้าง (.DXF)', 'AutoCAD 2D Plan (.DXF)', 'AutoCAD 2D (.DXF)')}
@@ -379,10 +395,6 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Zone 2: Workflow Steps + Pass/Fail Badge */}
       <div className="topbar-zone">
         <div className="workflow">
-          <span className="workflow-pill done">
-            <IconCheck /> FEM
-          </span>
-          <IconCaretRight className="workflow-sep" />
           <button
             id="btnAutoOptimize"
             type="button"

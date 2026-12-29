@@ -28,6 +28,7 @@ import {
   IconSave,
   IconSaveAs,
   IconSettings,
+  IconSketch,
   IconSignOut,
   IconTruss,
   IconUser,
@@ -642,6 +643,19 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
           <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
+          <div>
+            <strong className="with-icon"><IconSketch /> {tr('ทำงานตามแถบขั้นตอน 11 ขั้น', 'Follow the 11 work steps', 'ເຮັດວຽກຕາມ 11 ຂັ້ນຕອນ')}</strong>
+            <ol style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text-secondary)' }}>
+              <li>{tr('ขอบเขต: ลากขอบหลังคา ลากปีก L หรือ T และวางเสาบนผัง หรือนำเข้าผังเสาจาก RC-FloorFEM', 'Outline: drag out the roof, an L or T wing and the columns, or import columns from RC-FloorFEM')}</li>
+              <li>{tr('รูปแบบ วัสดุ จุดรองรับ หน้าตัด แรงกระทำ: กรอกทีละหัวข้อแล้วกด "ถัดไป"', 'Shape, material, supports, sections, loads: fill in one at a time and press Next')}</li>
+              <li>{tr('กดวิเคราะห์ แล้วกดออกแบบ ถ้าขึ้นสีแดงให้ดูทางแก้ในแถบซ้าย', 'Press Analyse, then Design. If a step turns red, the left panel says how to fix it')}</li>
+              <li>{tr('ตรวจรายการคำนวณ A4 และแบบก่อสร้าง A3 บนจอก่อนพิมพ์เป็น PDF', 'Check the A4 report and the A3 drawings on screen before printing to PDF')}</li>
+              <li>{tr('ส่งออก BOQ Excel, SketchUp, DXF, IFC', 'Export BOQ Excel, SketchUp, DXF and IFC')}</li>
+            </ol>
+            <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)' }}>
+              {tr('สีเหลืองคือแก้แบบหลังทำขั้นนั้นแล้ว ต้องทำใหม่ กด "ทุกหัวข้อ" ถ้าอยากเห็นค่าทั้งหมดพร้อมกัน', 'Amber means the model changed after that step, so do it again. "All settings" shows every value at once.')}
+            </p>
+          </div>
           <div>
             <strong className="with-icon"><IconLink /> {tr('1. เชื่อมข้อมูล 2 ทางกับ RC-FloorFEM ACI 318-25', '1. Two-Way Sync with RC-FloorFEM')}</strong>
             <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)' }}>

@@ -396,6 +396,31 @@ export const designRoofBase = (model: RoofModel, result: RoofAnalysisResult, bas
 export const designTrussBase = (model: TrussModel, result: TrussAnalysisResult, base = model.inp.base): BaseDesign =>
   designOrPropose(base, SEC_MAP[model.inp.sections.bc], model.inp.method, trussSupportForces(result));
 
+/** Sizes the plate and rods again for the present column head; undefined when nothing passes on it.
+    Starts from plain concrete, so column bars are only relied on when they are needed. */
+export const refitRoofBase = (model: RoofModel, result: RoofAnalysisResult, g: BaseInputs) =>
+  autoSizeBase({ ...g, anchorReinf: false }, SEC_MAP[model.inp.sections.eave], model.inp.method, roofSupportForces(model, result));
+export const refitTrussBase = (model: TrussModel, result: TrussAnalysisResult, g: BaseInputs) =>
+  autoSizeBase({ ...g, anchorReinf: false }, SEC_MAP[model.inp.sections.bc], model.inp.method, trussSupportForces(result));
+
+/** Detail that passes: on the present column head if there is one, else on the smallest larger square head */
+export function proposeBase(
+  run: { model: RoofModel; result: RoofAnalysisResult } | { model: TrussModel; result: TrussAnalysisResult }
+): { base: BaseInputs; enlarged: boolean } | undefined {
+  const roof = 'elems' in run.model;
+  const [design, refit] = roof
+    ? [designRoofBase(run.model as RoofModel, run.result as RoofAnalysisResult), (g: BaseInputs) => refitRoofBase(run.model as RoofModel, run.result as RoofAnalysisResult, g)]
+    : [designTrussBase(run.model as TrussModel, run.result as TrussAnalysisResult), (g: BaseInputs) => refitTrussBase(run.model as TrussModel, run.result as TrussAnalysisResult, g)];
+  const g = design.inp;
+  const now = refit(g);
+  if (now) return { base: now, enlarged: false };
+  for (let c = Math.ceil((Math.max(g.colB, g.colN) + 1) / 5) * 5; c <= 80; c += 5) {
+    const fit = refit({ ...g, colB: c, colN: c });
+    if (fit) return { base: fit, enlarged: true };
+  }
+  return undefined;
+}
+
 /** Fillet needed at the ends of each kind of member, from the largest line force around the section */
 function memberWelds<G extends MemberWeld['group']>(
   method: DesignMethod,

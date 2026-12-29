@@ -228,6 +228,13 @@ export const IconWeight = drawn(
     <circle cx="256" cy="112" r="64" />
   </>
 );
+export const IconSketch = drawn(<path d="M64 448V160h224v96h160v192zM40 136h48v48H40zM264 136h48v48h-48zM424 232h48v48h-48z" />);
+export const IconMaterial = drawn(<path d="M80 80h352v56H288v240h144v56H80v-56h144V136H80z" />);
+export const IconSheets = drawn(<path d="M32 96h448v320H32zM352 96v320M352 336h128M80 336l96-160 112 160zM80 376h208" />);
+export const IconDrawBody = drawn(<path d="M80 128h352v256H80zM56 104h48v48H56zM408 360h48v48h-48z" />);
+export const IconDrawWing = drawn(<path d="M64 64h192v384H64zM256 256h192v192H256" />);
+export const IconAddColumn = drawn(<path d="M80 80h160v160H80zM352 288v160M272 368h160" />);
+export const IconSketchUp = drawn(<path d="M72 192 256 96l184 96v160L256 448 72 352zM72 192l184 96 184-96M256 288v160M164 144l184 96" />);
 export const IconBars = drawn(<path d="M48 112h416v64H48zM48 224h416v64H48zM48 336h416v64H48z" />);
 
 /** Plan views of the six roof shapes: outline, ridges, hips and valleys */
