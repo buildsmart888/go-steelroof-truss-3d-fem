@@ -237,6 +237,8 @@ export const IconPorch = drawn(<path d="M32 144h448M144 144v192h224V144M144 336l
 export const IconSlope = drawn(<path d="M48 400h416L48 176zM336 112l96 48-64 88" />);
 export const IconGable = drawn(<path d="M64 432V224L256 80l192 144v208z" />);
 export const IconAddColumn = drawn(<path d="M80 80h160v160H80zM352 288v160M272 368h160" />);
+export const IconAddBeam = drawn(<path d="M48 112v160M48 192h288M336 112v160M400 304v160M320 384h160" />);
+export const IconAddPost = drawn(<path d="M32 208 192 96l160 112zM192 96v112M400 288v160M320 368h160" />);
 export const IconSketchUp = drawn(<path d="M72 192 256 96l184 96v160L256 448 72 352zM72 192l184 96 184-96M256 288v160M164 144l184 96" />);
 export const IconBars = drawn(<path d="M48 112h416v64H48zM48 224h416v64H48zM48 336h416v64H48z" />);
 

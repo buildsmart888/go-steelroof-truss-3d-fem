@@ -94,7 +94,10 @@ export function wingFromDrag(inp: RoofInputs, a: PlanPoint, b: PlanPoint, step: 
 /** Columns as they stand now, whether typed, imported or placed by the column spacing */
 export function planColumns(inp: RoofInputs, model: RoofModel): PlanColumn[] {
   if (inp.customSupports?.length) return inp.customSupports;
-  return model.supports.map((s) => ({ id: s.label ?? s.id, label: s.label ?? s.id, x: cm(s.srcX ?? s.x), y: cm(s.srcY ?? s.y) }));
+  return [
+    ...model.supports.map((s) => ({ id: s.label ?? s.id, label: s.label ?? s.id, x: cm(s.srcX ?? s.x), y: cm(s.srcY ?? s.y) })),
+    ...(model.idle ?? []).map((c, i) => ({ id: c.label ?? `X${i + 1}`, label: c.label ?? `X${i + 1}`, x: cm(c.x), y: cm(c.y) })),
+  ];
 }
 
 const near = (v: number, lines: number[], reach: number) =>
@@ -155,7 +158,7 @@ export function reshapeRoof(inp: RoofInputs, patch: Partial<Pick<RoofInputs, 'W'
   if (inp.roofType === 'free') {
     // Back to a ready-made shape: columns placed on the old outline do not fit it
     const size = { W: clampNum(inp.W, ROOF_LIMITS.W), L: clampNum(inp.L, ROOF_LIMITS.L) };
-    return { ...inp, ...size, ...patch, ...(!inp.importedFromLabel && { customSupports: undefined, supportOverrides: {} }) };
+    return { ...inp, ...size, ...patch, floorEdits: undefined, ...(!inp.importedFromLabel && { customSupports: undefined, supportOverrides: {} }) };
   }
   const next = { ...inp, ...patch };
   if (!inp.customSupports?.length || inp.importedFromLabel) return next;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ROOF_LIMITS } from '../engine/projectSchema';
+import { addBeam, addPost, beamSpot, cutBeam, moveBeam, planBeams, planPosts, postSpot, removePost } from '../engine/floorEdits';
 import type { RoofModel } from '../engine/roofGeometry';
 import { canBeGable, cleanOutline, isReflex, outlineArea, presetOutline, roofPlan } from '../engine/roofPlanes';
 import {
@@ -9,13 +10,15 @@ import {
 import { useI18n } from '../i18n/I18nContext';
 import type { RoofEdge, RoofInputs } from '../types/steel';
 import {
-  IconAddColumn, IconAuto, IconClose, IconDelete, IconDrawBody, IconDrawWing, IconFit, IconGable, IconLock, IconPick, IconPorch, IconSketch, IconSlope, IconUnlock, IconZoomIn, IconZoomOut,
+  IconAddBeam, IconAddColumn, IconAddPost, IconAuto, IconClose, IconDelete, IconDrawBody, IconDrawWing, IconFit, IconGable, IconLock, IconPick, IconPorch, IconSketch, IconSlope, IconUnlock, IconZoomIn, IconZoomOut,
 } from './icons';
 import { NumberInput } from './NumberInput';
 
-type Tool = 'move' | 'body' | 'wing' | 'outline' | 'column';
+type Tool = 'move' | 'body' | 'wing' | 'outline' | 'column' | 'beam' | 'post';
+type Line = [PlanPoint, PlanPoint];
 type Edge = 'left' | 'right' | 'top' | 'bottom' | 'wingEnd' | 'wingTop';
-type Drag = { kind: 'draw'; from: PlanPoint; to: PlanPoint } | { kind: 'edge'; edge: Edge } | { kind: 'column'; id: string } | { kind: 'side'; i: number; from: PlanPoint } | { kind: 'corner'; i: number; from: PlanPoint };
+type Drag = { kind: 'draw'; from: PlanPoint; to: PlanPoint } | { kind: 'edge'; edge: Edge } | { kind: 'column'; id: string } | { kind: 'side'; i: number; from: PlanPoint } | { kind: 'corner'; i: number; from: PlanPoint }
+  | { kind: 'beam'; line: Line; whole: boolean; at: PlanPoint; from: PlanPoint; by: number } | { kind: 'post'; from: PlanPoint; to: PlanPoint | null };
 
 interface RoofSketchProps {
   inp: RoofInputs;
@@ -44,6 +47,11 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   /** Side picked for its slope, and where along it the pointer was */
   const [side, setSide] = useState<{ i: number; t: number } | null>(null);
   const [corner, setCorner] = useState<number | null>(null);
+  /** Beam picked, by the point where it was picked: the whole line or only the span there */
+  const [beam, setBeam] = useState<{ at: PlanPoint; whole: boolean } | null>(null);
+  const [post, setPost] = useState<PlanPoint | null>(null);
+  /** First end of a beam being drawn */
+  const [first, setFirst] = useState<PlanPoint | null>(null);
   /** Corners drawn so far with the outline tool */
   const [path, setPath] = useState<PlanPoint[]>([]);
   const [anyAngle, setAnyAngle] = useState(false);
@@ -91,6 +99,44 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   const { xs, wing } = planLines(cur);
   const chosen = columns.find((c) => c.id === selected);
 
+  const beams = useMemo(() => planBeams(model), [model]);
+  const posts = useMemo(() => planPosts(model), [model]);
+  const inner = beams.filter((b) => !b.wall);
+  const near = <T,>(list: T[], line: (t: T) => Line, p: PlanPoint) => list.map((t) => ({ t, off: toEdge(...line(t), p).off })).sort((a, b) => a.off - b.off).find((h) => h.off < 0.06)?.t;
+  const myBeam = beam && near(inner, (b) => [b.a, b.b], beam.at);
+  const myLine = myBeam && (beam.whole ? ([myBeam.a, myBeam.b] as Line) : near(myBeam.spans, (s) => s, beam.at));
+  const myPost = post && posts.find((q) => Math.hypot(q.x - post.x, q.y - post.y) < 0.12);
+  const clear = () => {
+    setSelected(null);
+    setSide(null);
+    setCorner(null);
+    setBeam(null);
+    setPost(null);
+  };
+  /** Which way a straight beam can be placed by number: along x for an upright one */
+  const axisOf = ([a, b]: Line): 'x' | 'y' | null => (Math.abs(a.x - b.x) < 0.02 ? 'x' : Math.abs(a.y - b.y) < 0.02 ? 'y' : null);
+  /** Columns on a beam, and the ones that go along when the whole line moves */
+  const colsOn = (l: Line) => columns.filter((c) => toEdge(l[0], l[1], c).off < 0.03);
+  const shift = (line: Line, whole: boolean, by: number, at: PlanPoint) => {
+    const next = Math.abs(by) > 0.005 && moveBeam(inp, line, by, whole ? columns : []);
+    if (next === null) return setRefused(true);
+    if (!next) return;
+    commit(next);
+    const len = Math.hypot(line[1].x - line[0].x, line[1].y - line[0].y);
+    setBeam({ whole, at: { x: at.x - ((line[1].y - line[0].y) / len) * by, y: at.y + ((line[1].x - line[0].x) / len) * by } });
+  };
+  /** The card stands clear of what it is about */
+  const cardAt = (p: PlanPoint) => `sk-card ${X(p.x) > VW * 0.5 ? 'left' : ''} ${VW < 560 && Y(p.y) > VH * 0.5 ? 'up' : ''}`;
+  /** How far to push a beam so that it follows the pointer and lands on the snap grid */
+  const pushOf = (l: Line, from: PlanPoint, p: PlanPoint): number => {
+    const len = Math.hypot(l[1].x - l[0].x, l[1].y - l[0].y);
+    const n = { x: -(l[1].y - l[0].y) / len, y: (l[1].x - l[0].x) / len };
+    const by = (p.x - from.x) * n.x + (p.y - from.y) * n.y;
+    const k = axisOf(l);
+    if (Math.abs(by) < reach / 2) return 0;
+    return k ? (snapTo(l[0][k] + by * n[k], step) - l[0][k]) * n[k] : snapTo(by, step);
+  };
+
   const commit = (next: RoofInputs | null | undefined) => {
     if (next && next !== inp) onChange(next);
   };
@@ -99,16 +145,15 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     if (next) commit(withOutline(inp, next));
   };
   const pick = (i: number, t = 0.5) => {
+    clear();
     setSide({ i, t });
-    setSelected(null);
-    setCorner(null);
     setRefused(false);
   };
   const closePath = (pts: PlanPoint[]) => {
     const ring = cleanOutline(outlineArea(pts) < 0 ? [...pts].reverse() : pts);
     setPath([]);
     if (!usableOutline(ring)) return setRefused(true);
-    commit(withOutline({ ...inp, ...(!locked && { customSupports: undefined, supportOverrides: {} }) }, ring));
+    commit(withOutline({ ...inp, floorEdits: undefined, ...(!locked && { customSupports: undefined, supportOverrides: {} }) }, ring));
     setTool('move');
     setSide(null);
     setRefused(false);
@@ -130,12 +175,28 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     if (next) commit({ ...inp, ...next });
     setSelected(null);
   };
+  const dropBeam = () => {
+    if (myLine) commit(cutBeam(inp, myLine));
+    setBeam(null);
+  };
+  const dropPost = () => {
+    if (myPost) commit(removePost(inp, myPost));
+    setPost(null);
+  };
   useEffect(() => {
-    if (!chosen || locked) return;
+    if (!first) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFirst(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [first]);
+  useEffect(() => {
+    if (!(chosen && !locked) && !myLine && !myPost) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'Delete' && e.key !== 'Backspace') || /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
       e.preventDefault();
-      drop(chosen.id);
+      if (myPost) dropPost();
+      else if (myLine) dropBeam();
+      else if (chosen) drop(chosen.id);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -159,7 +220,8 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   const down = (e: ReactPointerEvent, start?: Drag) => {
     // Imported columns stay where they are, but the outline over them can still be drawn
     const onOutline = tool === 'outline' || start?.kind === 'side' || start?.kind === 'corner';
-    if (e.button !== 0 || (locked && !onOutline)) return;
+    const onFloor = tool === 'beam' || tool === 'post' || start?.kind === 'beam' || start?.kind === 'post';
+    if (e.button !== 0 || (locked && !onOutline && !onFloor)) return;
     e.stopPropagation();
     const p = at(e);
     if (tool === 'outline') {
@@ -168,6 +230,20 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
       if (path.length > 2 && Math.hypot(p.x - first.x, p.y - first.y) < 1.5 * reach) return closePath(path);
       const last = path[path.length - 1];
       if (!last || Math.hypot(q.x - last.x, q.y - last.y) > 0.2) setPath([...path, q]);
+      return;
+    }
+    if (tool === 'beam') {
+      const q = beamSpot(model, columns, first, p, step, reach);
+      if (!first) return setFirst(q);
+      if (Math.hypot(q.x - first.x, q.y - first.y) < 0.3) return;
+      commit(addBeam(inp, [first, q]));
+      setFirst(null);
+      return;
+    }
+    if (tool === 'post') {
+      const q = postSpot(model, p, step, 2 * reach);
+      setRefused(!q);
+      if (q) commit(addPost(inp, q));
       return;
     }
     if (tool === 'column' && start?.kind !== 'column') {
@@ -181,16 +257,17 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     }
     let d = start;
     if (tool === 'body' || tool === 'wing') d = { kind: 'draw', from: p, to: p };
-    if (!d) {
-      setSelected(null);
-      setSide(null);
-      setCorner(null);
-      return;
-    }
+    if (!d) return clear();
+    setRefused(false);
     if (d.kind === 'column') {
+      clear();
       setSelected(d.id);
-      setSide(null);
-      setCorner(null);
+    } else if (d.kind === 'beam') {
+      clear();
+      setBeam({ at: d.at, whole: d.whole });
+    } else if (d.kind === 'post') {
+      clear();
+      setPost(d.from);
     }
     svg.current!.setPointerCapture(e.pointerId);
     setDrag(d);
@@ -199,6 +276,8 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     const p = at(e);
     if (!drag) {
       if (tool === 'column' && !locked) setHover(columnSpot(inp, columns, p, step, reach));
+      else if (tool === 'beam') setHover(beamSpot(model, columns, first, p, step, reach));
+      else if (tool === 'post') setHover(postSpot(model, p, step, 2 * reach));
       else if (tool === 'outline') setHover(nextCorner(path, p, step, anyAngle, reach));
       return;
     }
@@ -215,6 +294,12 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     } else if (drag.kind === 'corner') {
       const next = Math.hypot(p.x - drag.from.x, p.y - drag.from.y) > reach / 2 && moveCorner(edges0, drag.i, { x: snapTo(p.x, step), y: snapTo(p.y, step) });
       if (next) setDraft(withOutline(inp, next));
+    } else if (drag.kind === 'beam') {
+      const by = pushOf(drag.line, drag.from, p);
+      if (by !== drag.by) setDrag({ ...drag, by });
+    } else if (drag.kind === 'post') {
+      const far = Math.hypot(p.x - drag.from.x, p.y - drag.from.y) > reach / 2;
+      setDrag({ ...drag, to: far || drag.to ? postSpot(model, p, step, 3 * reach) : null });
     } else {
       const cols = planColumns(inp, model);
       const spot = columnSpot(inp, cols.filter((c) => c.id !== drag.id), p, step, reach);
@@ -231,6 +316,13 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
         commit(reshapeRoof(inp, drawn));
         setTool('move');
       }
+    } else if (drag?.kind === 'beam') {
+      if (drag.by) shift(drag.line, drag.whole, drag.by, drag.at);
+    } else if (drag?.kind === 'post') {
+      if (drag.to) {
+        commit(addPost(removePost(inp, drag.from), drag.to));
+        setPost(drag.to);
+      }
     } else {
       // A press without a real movement picks the side or the corner
       if (!draft && drag?.kind === 'side') pick(drag.i, toEdge(edges0[drag.i], edges0[(drag.i + 1) % edges0.length], drag.from).t);
@@ -239,9 +331,8 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
         const near = h && edges0.map((a, i) => ({ i, ...toEdge(a, edges0[(i + 1) % edges0.length], { x: h[1], y: h[2] }) })).sort((a, b) => a.off - b.off)[0];
         if (near) pick(near.i, near.t);
       } else if (!draft && drag?.kind === 'corner') {
+        clear();
         setCorner(drag.i);
-        setSide(null);
-        setSelected(null);
       }
       commit(draft);
     }
@@ -254,23 +345,35 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   };
 
   const tools: Array<[Tool, ReactNode, string]> = [
-    ['move', <IconPick key="i" />, tr('ปรับขอบ / ย้ายเสา', 'Pull edges / move columns', 'ປັບຂອບ / ຍ້າຍເສົາ')],
+    ['move', <IconPick key="i" />, tr('เลือก / ย้าย', 'Select / move', 'ເລືອກ / ຍ້າຍ')],
     ['body', <IconDrawBody key="i" />, tr('ลากขอบเขต', 'Draw outline', 'ລາກຂອບເຂດ')],
     ['outline', <IconSketch key="i" />, tr('วาดทีละมุม', 'Draw corners', 'ແຕ້ມທີລະມຸມ')],
     ...(free ? [] : ([['wing', <IconDrawWing key="i" />, tr('ลากปีก', 'Draw wing', 'ລາກປີກ')]] as Array<[Tool, ReactNode, string]>)),
     ['column', <IconAddColumn key="i" />, tr('เพิ่มเสา', 'Add columns', 'ເພີ່ມເສົາ')],
+    ['beam', <IconAddBeam key="i" />, tr('เพิ่มอเส', 'Add beam', 'ເພີ່ມອະເສ')],
+    ['post', <IconAddPost key="i" />, tr('เพิ่มเสาดั้ง', 'Add king post', 'ເພີ່ມເສົາດັ້ງ')],
   ];
-  const hint = refused
+  const hint = refused && (tool === 'post' || post)
+    ? tr('เสาดั้งต้องอยู่ใต้สันหลังคา ตะเข้ หรือสะพานรับจันทัน', 'A king post stands under a ridge, hip, valley or rafter beam', 'ເສົາດັ້ງຕ້ອງຢູ່ໃຕ້ສັນຫຼັງຄາ')
+    : refused && beam
+    ? tr('ย้ายไปตรงนั้นไม่ได้ เพราะเสาบนแนวนี้จะชนเสาอื่นหรือออกนอกผัง', 'It cannot go there: a column on this line would meet another one or leave the plan')
+    : refused
     ? tr('ทำแบบนั้นไม่ได้ เส้นขอบจะตัดกันหรือด้านจะสั้นเกินไป', 'That does not work: the outline would cross itself or a side would get too short', 'ເຮັດບໍ່ໄດ້ ເສັ້ນຂອບຈະຕັດກັນ')
     : tool === 'outline'
     ? path.length
       ? tr('แตะมุมถัดไป แตะมุมแรกหรือกด Enter เพื่อปิดรูป', 'Tap the next corner; tap the first one or press Enter to close', 'ແຕະມຸມຖັດໄປ ແຕະມຸມທຳອິດເພື່ອປິດ')
       : tr('แตะมุมแรกของแนวผนังหรือแนวเสา แล้วไล่ไปรอบหลังคา', 'Tap the first corner on the column line, then go round the roof', 'ແຕະມຸມທຳອິດ ແລ້ວໄລ່ໄປຮອບຫຼັງຄາ')
+    : tool === 'beam'
+    ? first
+      ? tr('แตะปลายอีกด้าน เส้นจะเข้าหาเสา ผนัง หรืออเสที่อยู่ใกล้ กด Esc เพื่อยกเลิก', 'Tap the other end. It snaps to columns, walls and beams. Esc cancels.', 'ແຕະປາຍອີກດ້ານ')
+      : tr('แตะจุดเริ่มของอเสเส้นใหม่', 'Tap where the new beam starts', 'ແຕະຈຸດເລີ່ມຂອງອະເສ')
+    : tool === 'post'
+    ? tr('แตะบนสันหลังคา ตะเข้ หรือสะพานรับจันทัน เพื่อวางเสาดั้ง ถ้าไม่มีอเสรับจะเพิ่มให้', 'Tap a ridge, hip, valley or rafter beam to stand a king post there. A beam is added under it when there is none.', 'ແຕະສັນຫຼັງຄາເພື່ອວາງເສົາດັ້ງ')
     : locked
     ? tr('ผังเสานำเข้าจาก RC-FloorFEM ล็อกพิกัดไว้ให้ตรงกัน', 'These columns come from RC-FloorFEM and are locked to match it', 'ຜັງເສົາຈາກ RC-FloorFEM ຖືກລັອກໄວ້')
     : {
-        move: tr('คลิกเส้นขอบเพื่อเลือกลาด จั่ว หรือใส่ความชัน ลากจุดกลางขอบเพื่อปรับขนาด', 'Click a side to make it slope or a gable; drag its middle to resize', 'ຄລິກເສັ້ນຂອບເພື່ອເລືອກຄວາມຊັນ ລາກເພື່ອປັບຂະໜາດ'),
-        outline: '',
+        move: tr('คลิกเส้นขอบเพื่อตั้งความชัน คลิกอเส เสาดั้ง หรือเสา เพื่อลบหรือลากย้าย', 'Click a side to set its slope. Click a beam, king post or column to delete it, or drag to move it.', 'ຄລິກເສັ້ນຂອບເພື່ອເລືອກຄວາມຊັນ ລາກເພື່ອປັບຂະໜາດ'),
+        outline: '', beam: '', post: '',
         body: tr('ลากจากมุมหนึ่งไปอีกมุมเพื่อกำหนดตัวหลังคา', 'Drag from corner to corner for the main roof', 'ລາກຈາກມຸມໜຶ່ງໄປອີກມຸມ'),
         wing: tr('ลากจากขอบขวาของตัวหลังคาออกไป ใกล้มุมล่างได้ตัว L ใกล้กลางได้ตัว T', 'Drag out from the right edge: near the lower corner gives an L, near the middle a T', 'ລາກອອກຈາກຂອບຂວາ'),
         column: tr('แตะตำแหน่งที่ต้องการวางเสา จะเข้าแนวกับขอบและเสาต้นอื่นให้', 'Tap where a column goes. It lines up with edges and other columns.', 'ແຕະຕຳແໜ່ງວາງເສົາ'),
@@ -325,15 +428,15 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     <div className="viewport-stage sketch">
       <div className="viewport-toolbar">
         {tools.map(([id, icon, name]) => (
-          <button key={id} type="button" className={`btn-sm ${tool === id ? 'active' : ''}`} aria-pressed={tool === id} disabled={locked && id !== 'outline' && id !== 'move'} onClick={() => { setTool(id); setHover(null); setPath([]); setRefused(false); }}>
+          <button key={id} type="button" className={`btn-sm ${tool === id ? 'active' : ''}`} aria-pressed={tool === id} disabled={locked && !['outline', 'move', 'beam', 'post'].includes(id)} onClick={() => { setTool(id); setHover(null); setPath([]); setFirst(null); clear(); setRefused(false); }}>
             {icon} {name}
           </button>
         ))}
         <select
           className="sk-template" value="" disabled={locked} aria-label={tr('เริ่มจากแม่แบบ', 'Start from a template')}
           onChange={(e) => {
-            commit(withOutline({ ...inp, customSupports: undefined, supportOverrides: {} }, outlineTemplate(e.target.value as TemplateId)));
-            setSide(null);
+            commit(withOutline({ ...inp, floorEdits: undefined, customSupports: undefined, supportOverrides: {} }, outlineTemplate(e.target.value as TemplateId)));
+            clear();
             setTool('move');
           }}
         >
@@ -357,6 +460,11 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
         <button type="button" className="btn-sm" aria-label={tr('ย่อ', 'Zoom out', 'ຫຍໍ້')} onClick={() => setZoom((z) => Math.max(0.2, z / 1.25))}><IconZoomOut /></button>
         <button type="button" className="btn-sm" aria-label={tr('พอดีจอ', 'Fit', 'ພໍດີຈໍ')} onClick={() => setZoom(1)}><IconFit /></button>
         <button type="button" className="btn-sm" aria-label={tr('ขยาย', 'Zoom in', 'ຂະຫຍາຍ')} onClick={() => setZoom((z) => Math.min(4, z * 1.25))}><IconZoomIn /></button>
+        {inp.floorEdits && (
+          <button type="button" className="btn-sm" onClick={() => { clear(); commit({ ...inp, floorEdits: undefined }); }}>
+            <IconAuto /> {tr('คืนอเสและเสาดั้งอัตโนมัติ', 'Automatic beams and posts', 'ອະເສ ແລະ ເສົາດັ້ງອັດຕະໂນມັດ')}
+          </button>
+        )}
         {locked ? (
           <button type="button" className="btn-sm" onClick={onUnlock}><IconUnlock /> {tr('ปลดล็อกผังเสา', 'Unlock columns', 'ປົດລັອກ')}</button>
         ) : (
@@ -457,6 +565,31 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
               ? dim(`x${i}`, [X(line[i]), Y(0) + 24], [X(v), Y(0) + 24], (v - line[i]).toFixed(2))
               : dim(`y${i}`, [X(0) - 24, Y(line[i])], [X(0) - 24, Y(v)], (v - line[i]).toFixed(2)));
         })}
+        {!draft && (
+          <g className={`sk-ties ${tool === 'move' ? 'pick' : ''}`}>
+            {beams.map((b, i) => {
+              const on = b === myBeam;
+              return (
+                <g
+                  key={i} className={`${b.wall ? 'wall' : ''} ${on ? 'active' : ''}`}
+                  onPointerDown={b.wall || tool !== 'move' ? undefined : (e) => {
+                    const p = at(e);
+                    const t = toEdge(b.a, b.b, p).t;
+                    const spot = { x: b.a.x + t * (b.b.x - b.a.x), y: b.a.y + t * (b.b.y - b.a.y) };
+                    // Another press on the picked beam keeps the choice of line or span
+                    const whole = on ? beam!.whole : true;
+                    const line: Line = whole ? [b.a, b.b] : near(b.spans, (s) => s, spot) ?? [b.a, b.b];
+                    down(e, { kind: 'beam', line, whole, at: spot, from: p, by: 0 });
+                  }}
+                >
+                  {!b.wall && <line className="hit" x1={X(b.a.x)} y1={Y(b.a.y)} x2={X(b.b.x)} y2={Y(b.b.y)} />}
+                  <line className="show" x1={X(b.a.x)} y1={Y(b.a.y)} x2={X(b.b.x)} y2={Y(b.b.y)} />
+                </g>
+              );
+            })}
+            {myLine && <line className="chosen" x1={X(myLine[0].x)} y1={Y(myLine[0].y)} x2={X(myLine[1].x)} y2={Y(myLine[1].y)} />}
+          </g>
+        )}
         {handles.map(([edge, x, y]) => (
           <g key={edge} className={`sk-handle ${edge === 'top' || edge === 'bottom' || edge === 'wingTop' ? 'ns' : 'ew'}`} onPointerDown={(e) => down(e, { kind: 'edge', edge })}>
             <circle cx={X(x)} cy={Y(y)} r={18} />
@@ -474,20 +607,46 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
             </g>
           );
         })}
-        {inp.gridBeams && !draft && (
-          <g className="sk-ties">
-            {model.elems.filter((e) => e.group === 'eave' && !e.isOverhang && model.nodes[e.n1].z < 0.01 && model.nodes[e.n2].z < 0.01).map((e) => (
-              <line key={e.id} x1={X(model.nodes[e.n1].x)} y1={Y(model.nodes[e.n1].y)} x2={X(model.nodes[e.n2].x)} y2={Y(model.nodes[e.n2].y)} />
-            ))}
-          </g>
-        )}
         {columns.map((c) => (
-          <g key={c.id} className={`sk-col ${c.id === selected ? 'active' : ''} ${insidePlan(cur, c) ? '' : 'bad'}`} onPointerDown={(e) => down(e, { kind: 'column', id: c.id })}>
+          <g key={c.id} className={`sk-col ${c.id === selected ? 'active' : ''} ${insidePlan(cur, c) && !model.idle?.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 0.02) ? '' : 'bad'}`} onPointerDown={(e) => down(e, { kind: 'column', id: c.id })}>
             <circle cx={X(c.x)} cy={Y(c.y)} r={16} />
             <rect x={X(c.x) - 6} y={Y(c.y) - 6} width={12} height={12} />
             <text x={X(c.x) + 10} y={Y(c.y) - 9}>{c.label}</text>
           </g>
         ))}
+        {!draft && posts.map((q, i) => {
+          // Beside the column when it stands on one
+          const s = columns.some((c) => Math.hypot(c.x - q.x, c.y - q.y) < 0.1) ? 12 : 0;
+          const [cx, cy] = [X(q.x) - s, Y(q.y) + s];
+          return (
+            <g key={`p${i}`} className={`sk-post ${q === myPost ? 'active' : ''}`} onPointerDown={tool === 'move' ? (e) => down(e, { kind: 'post', from: { x: q.x, y: q.y }, to: null }) : undefined}>
+              {tool === 'move' && <circle className="hit" cx={cx} cy={cy} r={s ? 8 : 12} />}
+              <circle cx={cx} cy={cy} r={5.5} />
+              <path d={`M${cx - 3.9} ${cy - 3.9}L${cx + 3.9} ${cy + 3.9}M${cx - 3.9} ${cy + 3.9}L${cx + 3.9} ${cy - 3.9}`} />
+            </g>
+          );
+        })}
+        {drag?.kind === 'beam' && drag.by !== 0 && (() => {
+          const [a, b] = drag.line;
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          const [dx, dy] = [(-(b.y - a.y) / len) * drag.by, ((b.x - a.x) / len) * drag.by];
+          const k = axisOf(drag.line);
+          return (
+            <g className="sk-path">
+              <polyline points={[a, b].map((p) => `${X(p.x + dx)},${Y(p.y + dy)}`).join(' ')} />
+              <text x={X((a.x + b.x) / 2 + dx)} y={Y((a.y + b.y) / 2 + dy) - 10}>{k ? `${k.toUpperCase()} = ${(a[k] + (k === 'x' ? dx : dy)).toFixed(2)}` : `${Math.abs(drag.by).toFixed(2)} ${tr('ม.', 'm', 'ມ.')}`}</text>
+            </g>
+          );
+        })()}
+        {drag?.kind === 'post' && drag.to && <circle className="sk-spot post" cx={X(drag.to.x)} cy={Y(drag.to.y)} r={6} />}
+        {tool === 'beam' && first && (
+          <g className="sk-path">
+            {hover && <polyline points={`${X(first.x)},${Y(first.y)} ${X(hover.x)},${Y(hover.y)}`} />}
+            <circle cx={X(first.x)} cy={Y(first.y)} r={5} />
+            {hover && <text x={X(hover.x)} y={Y(hover.y) - 12}>{Math.hypot(hover.x - first.x, hover.y - first.y).toFixed(2)} {tr('ม.', 'm', 'ມ.')}</text>}
+          </g>
+        )}
+        {tool === 'post' && hover && <circle className="sk-spot post" cx={X(hover.x)} cy={Y(hover.y)} r={6} />}
         {free && tool === 'move' && edges.map((p, i) => {
           // Corner grips stand clear of the column on the corner
           const n = edges.length;
@@ -512,7 +671,7 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
             {hover && <text x={X(hover.x)} y={Y(hover.y) - 12}>{Math.hypot(hover.x - path[path.length - 1].x, hover.y - path[path.length - 1].y).toFixed(2)} {tr('ม.', 'm', 'ມ.')}</text>}
           </g>
         )}
-        {tool === 'outline' && hover && <circle className="sk-spot" cx={X(hover.x)} cy={Y(hover.y)} r={4} />}
+        {(tool === 'outline' || tool === 'beam') && hover && <circle className="sk-spot" cx={X(hover.x)} cy={Y(hover.y)} r={4} />}
         {tool === 'column' && hover && <rect className="sk-ghost" x={X(hover.x) - 6} y={Y(hover.y) - 6} width={12} height={12} />}
         {rect && (
           <g className="sk-draw">
@@ -530,7 +689,7 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
       </svg>
 
       {own && tool === 'move' && (
-        <div className="sk-card" role="group" aria-label={tr(`ตั้งค่าด้าน ${own.i + 1}`, `Settings of side ${own.i + 1}`)}>
+        <div className={cardAt(sideMid(own.i))} role="group" aria-label={tr(`ตั้งค่าด้าน ${own.i + 1}`, `Settings of side ${own.i + 1}`)}>
           <div className="sk-card-head">
             <strong>{tr(`ด้าน ${own.i + 1}`, `Side ${own.i + 1}`, `ດ້ານ ${own.i + 1}`)}</strong>
             <button type="button" className="btn-sm" aria-label={tr('ปิด', 'Close', 'ປິດ')} onClick={() => setSide(null)}><IconClose /></button>
@@ -566,10 +725,68 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
         </div>
       )}
 
+      {myLine && tool === 'move' && (() => {
+        const k = axisOf(myLine);
+        const along = beam!.whole && !locked ? colsOn(myLine).filter((c) => !outline.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < 0.02)).length : 0;
+        const len = Math.hypot(myLine[1].x - myLine[0].x, myLine[1].y - myLine[0].y);
+        const n = k === 'x' ? -(myLine[1].y - myLine[0].y) / len : (myLine[1].x - myLine[0].x) / len;
+        return (
+          <div className={cardAt({ x: (myLine[0].x + myLine[1].x) / 2, y: (myLine[0].y + myLine[1].y) / 2 })} role="group" aria-label={tr('อเสที่เลือก', 'Selected beam')}>
+            <div className="sk-card-head">
+              <strong>{tr('อเส', 'Beam', 'ອະເສ')} {k && `${k.toUpperCase()} = ${myLine[0][k].toFixed(2)}`}</strong>
+              <button type="button" className="btn-sm" aria-label={tr('ปิด', 'Close', 'ປິດ')} onClick={() => setBeam(null)}><IconClose /></button>
+            </div>
+            <div className="sk-card-row" role="radiogroup" aria-label={tr('ส่วนที่แก้', 'Part to change')}>
+              <button type="button" role="radio" aria-checked={beam!.whole} className={`btn-sm ${beam!.whole ? 'active' : ''}`} onClick={() => setBeam({ ...beam!, whole: true })}>{tr('ทั้งแนว', 'Whole line', 'ທັງແນວ')}</button>
+              <button type="button" role="radio" aria-checked={!beam!.whole} disabled={myBeam!.spans.length < 2} className={`btn-sm ${beam!.whole ? '' : 'active'}`} onClick={() => setBeam({ ...beam!, whole: false })}>{tr('เฉพาะช่วงนี้', 'This span', 'ສະເພາະຊ່ວງນີ້')}</button>
+            </div>
+            <div className="sk-card-row">
+              {k && (
+                <label>{tr('ตำแหน่ง', 'Position', 'ຕຳແໜ່ງ')} {k.toUpperCase()} ({tr('ม.', 'm', 'ມ.')})
+                  <NumberInput step="0.05" value={Math.round(myLine[0][k] * 100) / 100} limits={{ min: -120, max: 240 }} onCommit={(v) => shift(myLine, beam!.whole, (v - myLine[0][k]) * n, beam!.at)} />
+                </label>
+              )}
+              <div>{tr('ยาว', 'Length', 'ຍາວ')}<br /><strong>{len.toFixed(2)} {tr('ม.', 'm', 'ມ.')}</strong></div>
+            </div>
+            <div className="sk-card-row">
+              <button type="button" className="btn-sm" onClick={dropBeam}><IconDelete /> {beam!.whole ? tr('ลบทั้งแนว', 'Delete line', 'ລຶບທັງແນວ') : tr('ลบช่วงนี้', 'Delete span', 'ລຶບຊ່ວງນີ້')}</button>
+            </div>
+            <p className="tip">{along > 0 ? tr(`ลากเส้นเพื่อย้าย เสา ${along} ต้นบนแนวนี้จะย้ายตาม`, `Drag the line to move it. ${along} columns on it go along.`) : tr('ลากเส้นเพื่อย้าย', 'Drag the line to move it.', 'ລາກເພື່ອຍ້າຍ')}</p>
+          </div>
+        );
+      })()}
+
+      {myPost && tool === 'move' && (
+        <div className={cardAt(myPost)} role="group" aria-label={tr('เสาดั้งที่เลือก', 'Selected king post')}>
+          <div className="sk-card-head">
+            <strong>{tr('เสาดั้ง', 'King post', 'ເສົາດັ້ງ')} {tr('สูง', 'height', 'ສູງ')} {myPost.h.toFixed(2)} {tr('ม.', 'm', 'ມ.')}</strong>
+            <button type="button" className="btn-sm" aria-label={tr('ปิด', 'Close', 'ປິດ')} onClick={() => setPost(null)}><IconClose /></button>
+          </div>
+          <div className="sk-card-row">
+            {(['x', 'y'] as const).map((k) => (
+              <label key={k}>{k.toUpperCase()} ({tr('ม.', 'm', 'ມ.')})
+                <NumberInput step="0.05" value={Math.round(myPost[k] * 100) / 100} limits={{ min: -120, max: 240 }} onCommit={(v) => {
+                  const to = postSpot(model, { x: myPost.x, y: myPost.y, [k]: v }, 0.01, 0.05);
+                  setRefused(!to);
+                  if (!to) return;
+                  commit(addPost(removePost(inp, myPost), to));
+                  setPost(to);
+                }} />
+              </label>
+            ))}
+          </div>
+          <div className="sk-card-row">
+            <button type="button" className="btn-sm" onClick={dropPost}><IconDelete /> {tr('ลบเสาดั้งนี้', 'Delete post', 'ລຶບເສົາດັ້ງນີ້')}</button>
+          </div>
+          <p className="tip">{tr('ลากไปตามสันหลังคาหรือตะเข้เพื่อย้าย', 'Drag it along the ridge or hip to move it.', 'ລາກໄປຕາມສັນຫຼັງຄາເພື່ອຍ້າຍ')}</p>
+        </div>
+      )}
+
       <div className={`viewport-hint ${refused ? 'refused' : ''}`}>
         {locked && <IconLock />} {hint}
       </div>
       <div className="viewport-legend">
+        <span className="sk-key"><i className="beam" />{tr('อเส', 'Beam', 'ອະເສ')} <i className="post" />{tr(`เสาดั้ง ${posts.length} ต้น`, `${posts.length} king posts`, `ເສົາດັ້ງ ${posts.length} ຕົ້ນ`)}</span>{' · '}
         {cur.W.toFixed(2)} × {cur.L.toFixed(2)} {tr('ม.', 'm', 'ມ.')}
         {hasWing(cur) && ` + ${tr('ปีก', 'wing', 'ປີກ')} ${(cur.wingL ?? 5).toFixed(2)} × ${(cur.wingW ?? 4).toFixed(2)}`}
         {' · '}{tr(`เสา ${columns.length} ต้น · ช่วงขอบยาวสุด ${span.toFixed(2)} ม.`, `${columns.length} columns · longest edge span ${span.toFixed(2)} m`, `ເສົາ ${columns.length} ຕົ້ນ · ຊ່ວງຍາວສຸດ ${span.toFixed(2)} ມ.`)}

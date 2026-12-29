@@ -238,7 +238,7 @@ export default function App() {
   );
 
   /** Whole new roof from the drawing board; settings changed elsewhere meanwhile are kept */
-  const updateRoofTo = useCallback(({ W, L, wingW, wingL, roofType, outline, customSupports, supportOverrides }: RoofInputs) => updateRoof({ W, L, wingW, wingL, roofType, outline, customSupports, supportOverrides }), [updateRoof]);
+  const updateRoofTo = useCallback(({ W, L, wingW, wingL, roofType, outline, customSupports, supportOverrides, floorEdits }: RoofInputs) => updateRoof({ W, L, wingW, wingL, roofType, outline, customSupports, supportOverrides, floorEdits }), [updateRoof]);
 
   const updateTruss = useCallback(
     (patch: Partial<TrussInputs> | ((prev: TrussInputs) => TrussInputs)) => {

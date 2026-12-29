@@ -635,6 +635,86 @@ body {
   pointer-events: none;
 }
 
+.sk-ties .wall line {
+  stroke-opacity: 0.55;
+}
+
+.sk-ties line.hit {
+  stroke: transparent;
+  stroke-width: 16;
+}
+
+.sk-ties.pick line.hit {
+  pointer-events: stroke;
+  cursor: move;
+}
+
+.sk-ties.pick g:hover > line.show {
+  stroke-width: 4.5;
+}
+
+.sk-ties line.chosen {
+  stroke: #0ea5e9;
+  stroke-width: 6;
+}
+
+.sk-post circle {
+  fill: var(--panel);
+  stroke: #d97706;
+  stroke-width: 2;
+}
+
+.sk-post path {
+  stroke: #d97706;
+  stroke-width: 1.6;
+}
+
+.sk-post circle.hit {
+  fill: transparent;
+  stroke: none;
+}
+
+.tool-move .sk-post {
+  cursor: move;
+}
+
+.sk-post.active circle:not(.hit) {
+  fill: #fde68a;
+  stroke-width: 3.5;
+}
+
+.sk-spot.post {
+  fill: #d97706;
+}
+
+.sketch-svg.tool-beam,
+.sketch-svg.tool-post {
+  cursor: crosshair;
+}
+
+.sk-key {
+  white-space: nowrap;
+}
+
+.sk-key i {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.sk-key i.beam {
+  width: 16px;
+  border-top: 2.5px solid #2563eb;
+}
+
+.sk-key i.post {
+  width: 9px;
+  height: 9px;
+  margin-left: 4px;
+  border: 2px solid #d97706;
+  border-radius: 50%;
+}
+
 .sk-side {
   cursor: pointer;
 }
@@ -751,6 +831,16 @@ body {
   font-size: 12px;
 }
 
+.sk-card.left {
+  right: auto;
+  left: 12px;
+}
+
+.sk-card.up {
+  bottom: auto;
+  top: 68px;
+}
+
 .sk-card-head,
 .sk-card-row {
   display: flex;
@@ -779,6 +869,12 @@ body {
   margin: 8px 0 0;
   color: var(--muted);
   line-height: 1.45;
+}
+
+@media (max-width: 560px) {
+  .sk-card .tip {
+    display: none;
+  }
 }
 
 .viewport-hint.refused {

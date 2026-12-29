@@ -170,6 +170,15 @@ export interface BaseInputs {
   anchorReinf: boolean;
 }
 
+/** Changes made by hand to the level beams inside the walls and the king posts, by position on the plan (m) */
+export interface FloorEdits {
+  /** Beam lines taken out and drawn: x1, y1, x2, y2 */
+  cut: Array<[number, number, number, number]>;
+  add: Array<[number, number, number, number]>;
+  postOff: Array<[number, number]>;
+  postOn: Array<[number, number]>;
+}
+
 export interface RoofInputs {
   projectName?: string;
   engineer?: string;
@@ -191,6 +200,7 @@ export interface RoofInputs {
   /** Bays of the grid from the first line (m); equal bays of colSp when absent. The last line is always the far wall */
   gridX?: number[];
   gridY?: number[];
+  floorEdits?: FloorEdits;
   enablePurlin: boolean;
   purSp: number;
   diagStrut: boolean;

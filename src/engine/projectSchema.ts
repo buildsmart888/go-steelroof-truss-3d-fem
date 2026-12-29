@@ -1,4 +1,4 @@
-import type { BaseInputs, RoofEdge, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
+import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
@@ -247,6 +247,18 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
     if (bays.length) out[k] = bays;
     else issues.push(k);
   });
+  if (raw.floorEdits !== undefined) {
+    const src = asObj(raw.floorEdits);
+    const read = (key: string, size: number) =>
+      (Array.isArray(src[key]) ? src[key] : []).slice(0, 300).filter((v): v is number[] => {
+        const ok = Array.isArray(v) && v.length === size && v.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1000)
+          && (size === 2 || Math.hypot(v[2] - v[0], v[3] - v[1]) > 0.05);
+        if (!ok) issues.push('floorEdits');
+        return ok;
+      });
+    const edits = { cut: read('cut', 4), add: read('add', 4), postOff: read('postOff', 2), postOn: read('postOn', 2) } as FloorEdits;
+    if (Object.values(edits).some((l) => l.length)) out.floorEdits = edits;
+  }
   out.rafterBeam = raw.rafterBeam === true;
   out.purlinUplift = oneOf(raw.purlinUplift, ['lb', 'R'] as const, 'lb');
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;

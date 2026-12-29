@@ -1,6 +1,7 @@
 import type { ModelIssue, Node3D, RoofElement, RoofInputs, RoofMemberGroup, Support3D } from '../types/steel';
 import { applyMemberOverrides, memberKey } from './memberKey';
 import { addRafterBeams } from './roofBridge';
+import { bareColumns, shapeFloor } from './roofFloor';
 import { layoutFree } from './roofFree';
 import { gridBeams, gridColumns } from './roofGrid';
 import { COLUMN_SNAP, importedColumnIssues, placeImportedColumns, resolveSupportType, supportKey } from './roofSupports';
@@ -11,6 +12,8 @@ export interface RoofModel {
   elems: RoofElement[];
   supports: Support3D[];
   issues?: ModelIssue[];
+  /** Columns that no beam reaches; they are on the plan but not in the frame */
+  idle?: Array<{ x: number; y: number; label?: string }>;
 }
 
 export type P3 = [number, number, number];
@@ -552,8 +555,13 @@ function crossing(p: MemberLine, q: MemberLine, tol: number): [number, number] |
 export function buildRoofModel(inp: RoofInputs): RoofModel {
   const own = inp.gridBeams && !inp.customSupports?.length ? { ...inp, customSupports: gridColumns(inp) } : inp;
   const laid = own.roofType === 'free' ? layoutFree(own) : layoutRoof(own);
-  const { supports: columns, issues } = laid;
-  const lines = addRafterBeams(inp, inp.gridBeams ? [...laid.lines, ...gridBeams(inp, laid)] : laid.lines);
+  const { supports: placed, issues } = laid;
+  // Ready-made shapes keep the frame they always had until a grid or an edit asks for more
+  const merge = Boolean(inp.gridBeams) || own.roofType === 'free';
+  const frame = shapeFloor(inp, inp.gridBeams ? [...laid.lines, ...gridBeams(inp, laid)] : laid.lines, placed, { merge, last: false }, issues);
+  const lines = shapeFloor(inp, addRafterBeams(inp, frame), placed, { merge: false, last: true }, issues);
+  const idle = inp.floorEdits ? bareColumns(lines, placed) : [];
+  const columns = placed.filter((c) => !idle.includes(c));
   const nodes: Node3D[] = [];
   const cells = new Map<string, number[]>();
   const cell = (v: number) => Math.floor(v / 0.1);
@@ -651,7 +659,7 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
   elems.forEach((e) => {
     e.key = memberKey(e, nodes);
   });
-  return { inp, nodes, elems, supports, issues };
+  return { inp, nodes, elems, supports, issues, ...(idle.length && { idle: idle.map((c) => ({ x: c.srcX ?? c.x, y: c.srcY ?? c.y, label: c.label })) }) };
 }
 
 /**
