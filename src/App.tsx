@@ -4,6 +4,7 @@ import {
   IconAuto,
   IconBars,
   IconBim,
+  IconBolts,
   IconBoq,
   IconClose,
   IconCloud,
@@ -37,6 +38,7 @@ import {
 } from './components/icons';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { NumberInput } from './components/NumberInput';
+import BasePanel from './components/BasePanel';
 import PlanCanvas2D from './components/PlanCanvas2D';
 import ReportA4 from './components/ReportA4';
 import {
@@ -873,7 +875,10 @@ export default function App() {
           onChange={updateRoof}
         />
 
-        <div className="sec-heading"><IconLoads /> {tr('4. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '4. Loads & Steel Grade')}</div>
+        <div className="sec-heading"><IconBolts /> {tr('4. แผ่นเหล็กหัวเสา & โบลต์สมอ', '4. Column-Head Plate & Anchor Rods')}</div>
+        <BasePanel roof={roofRun} base={roofInp.base} onChange={(base) => updateRoof({ base })} />
+
+        <div className="sec-heading"><IconLoads /> {tr('5. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '5. Loads & Steel Grade')}</div>
         <div className="field-grid">
           <div>
             <label>{tr('เกรดเหล็ก', 'Steel Grade')}</label>
@@ -884,7 +889,7 @@ export default function App() {
               <option value="SS400">SS400 (Fy 2400)</option>
               <option value="A36">ASTM A36 (Fy 2530)</option>
               <option value="SS490">SS490 (Fy 2800)</option>
-              <option value="SM490">SM490 (Fy 3250)</option>
+              <option value="SM490">SM490 (Fy 3200)</option>
             </select>
           </div>
           <div>
@@ -953,7 +958,7 @@ export default function App() {
           </div>
         )}
 
-        <div className="sec-heading"><IconSection /> {tr('5. หน้าตัดเหล็กรูปพรรณ', '5. Steel Sections')}</div>
+        <div className="sec-heading"><IconSection /> {tr('6. หน้าตัดเหล็กรูปพรรณ', '6. Steel Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(
             [
@@ -1160,7 +1165,10 @@ export default function App() {
           </div>
         ))}
 
-        <div className="sec-heading"><IconSection /> {tr('3. หน้าตัดเหล็กรูปพรรณโครงถัก', '3. Truss Sections')}</div>
+        <div className="sec-heading"><IconBolts /> {tr('3. แผ่นเหล็กหัวเสา & โบลต์สมอ', '3. Column-Head Plate & Anchor Rods')}</div>
+        <BasePanel truss={trussRun} base={trussInp.base} onChange={(base) => updateTruss({ base })} />
+
+        <div className="sec-heading"><IconSection /> {tr('4. หน้าตัดเหล็กรูปพรรณโครงถัก', '4. Truss Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(
             [
@@ -1322,7 +1330,7 @@ export default function App() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <h3 style={{ margin: 0, fontSize: 14 }}>
-                  {tr('ตารางปริมาณเหล็กรูปพรรณ (BOQ — เผื่อตัด 7%) & CAD/BIM', 'Steel BOQ (7% Waste) & CAD/BIM')}
+                  {tr('ตารางปริมาณเหล็กรูปพรรณ (BOQ ตัดจริงรายท่อน) & CAD/BIM', 'Steel BOQ (cut per piece) & CAD/BIM')}
                 </h3>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button type="button" className="btn btn-sm" onClick={handleExportCSV}>
@@ -1353,8 +1361,9 @@ export default function App() {
                   <div className="kpi-val">{activeBoq.totalBars6m} เส้น</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label"><IconWeight /> {tr('น้ำหนักรวม (+7%)', 'Total Weight (+7%)')}</div>
+                  <div className="kpi-label"><IconWeight /> {tr('น้ำหนักที่ต้องซื้อ', 'Weight to buy')}</div>
                   <div className="kpi-val">{activeBoq.totalWeightKg.toFixed(0)} kg</div>
+                  <div className="kpi-label">{tr('เศษเหลือ', 'Offcuts')} {activeBoq.wastePct.toFixed(1)}%</div>
                 </div>
                 <div className="kpi">
                   <div className="kpi-label"><IconMoney /> {tr('งบค่าเหล็กประมาณการ', 'Est. Steel Cost')}</div>
@@ -1369,9 +1378,10 @@ export default function App() {
                       <th>{tr('หน้าตัดเหล็ก', 'Section')}</th>
                       <th>{tr('กลุ่มใช้งาน', 'Groups')}</th>
                       <th className="num">{tr('ยาวสุทธิ (ม.)', 'Net (m)')}</th>
-                      <th className="num">{tr('เผื่อ 7% (ม.)', '+7% (m)')}</th>
+                      <th className="num">{tr('จำนวนท่อน', 'Pieces')}</th>
                       <th className="num">{tr('จำนวน (เส้น)', 'Bars (6m)')}</th>
-                      <th className="num">{tr('น้ำหนัก (kg)', 'Weight (kg)')}</th>
+                      <th className="num">{tr('เศษ (%)', 'Offcut (%)')}</th>
+                      <th className="num">{tr('น้ำหนักซื้อ (kg)', 'Weight to buy (kg)')}</th>
                       <th className="num">{tr('ราคา (บาท)', 'Cost (THB)')}</th>
                     </tr>
                   </thead>
@@ -1381,8 +1391,9 @@ export default function App() {
                         <td><strong>{r.sec.name}</strong></td>
                         <td>{r.groups.join(', ')}</td>
                         <td className="num">{r.netLengthM.toFixed(2)}</td>
-                        <td className="num">{r.withWasteM.toFixed(2)}</td>
+                        <td className="num">{r.pieces}</td>
                         <td className="num">{r.bars6m}</td>
+                        <td className="num">{r.wastePct.toFixed(1)}</td>
                         <td className="num">{r.weightKg.toFixed(1)}</td>
                         <td className="num">{Math.round(r.estCostThb).toLocaleString()}</td>
                       </tr>
@@ -1390,6 +1401,22 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
+
+              <div className="support-note">
+                {tr(
+                  'ตัดจากเหล็กเส้นละ 6 ม. ตามความยาวแนวศูนย์กลางของแต่ละท่อน ราคาคิดจากเหล็กที่ซื้อเต็มเส้น ยังไม่รวมแผ่นเหล็ก โบลต์ ลวดเชื่อม และค่าแรง',
+                  'Cut from 6 m bars by the centreline length of each piece. The cost is for whole bars, without plates, rods, welding or labour.'
+                )}
+              </div>
+              <details className="cut-plan">
+                <summary>{tr('แผนการตัดเหล็กต่อเส้น', 'Cutting plan per bar')}</summary>
+                {activeBoq.rows.map((r) => (
+                  <div key={r.sec.id} className="support-note">
+                    <strong>{r.sec.name}</strong>{r.splices > 0 && ` · ${tr(`ต่อเหล็กกลางช่วง ${r.splices} จุด`, `${r.splices} splices inside a span`)}`}:{' '}
+                    {r.plan.map((p) => `${p.count} × [${p.cuts.map((c) => c.toFixed(2)).join(' + ')}]`).join(', ')}
+                  </div>
+                ))}
+              </details>
 
               {/* Truss Auto-Optimize Recommendation Panel */}
               {module === 'truss' && (

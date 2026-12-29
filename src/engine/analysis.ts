@@ -13,7 +13,7 @@ import {
 export function runRoof(inp: RoofInputs) {
   const model = buildRoofModel(inp);
   const result = solve3DFEM(model);
-  return { inp, model, result, exchange: exportRoofReactionsV1(model, result), boq: computeRoofBOQ(result) };
+  return { inp, model, result, exchange: exportRoofReactionsV1(model, result), boq: computeRoofBOQ(model, result) };
 }
 
 export function runTruss(inp: TrussInputs) {
