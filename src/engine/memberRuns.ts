@@ -73,7 +73,7 @@ export function roofRuns(model: RoofModel, result: RoofAnalysisResult): Run<Roof
   const columns = new Set(model.supports.map((s) => s.nodeId));
   const kings = new Set(model.elems.filter((e) => e.group === 'king').flatMap((e) => [e.n1, e.n2]));
   // Eave beams are joined over columns, ridges over king posts, purlins over rafters
-  return straightRuns(result.elemResults, model.nodes, (n, g) => (g === 'eave' ? columns.has(n) : g === 'ridge' ? kings.has(n) : g === 'purlin'));
+  return straightRuns(result.elemResults, model.nodes, (n, g) => (g === 'eave' ? columns.has(n) : g === 'ridge' || g === 'bridge' ? kings.has(n) : g === 'purlin'));
 }
 
 /** Members of one truss; chords are spliced at panel points */

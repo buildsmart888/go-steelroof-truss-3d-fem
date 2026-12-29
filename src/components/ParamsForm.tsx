@@ -2,11 +2,14 @@ import { createElement } from 'react';
 import type { RoofRun, TrussRun } from '../engine/analysis';
 import { getLoadWarnings } from '../engine/loadLimits';
 import { ROOF_LIMITS, TRUSS_LIMITS } from '../engine/projectSchema';
-import { reshapeRoof } from '../engine/roofSketch';
+import { DEFAULT_RAFTER_MAX, longestRafter } from '../engine/roofBridge';
+import { gridLines } from '../engine/roofGrid';
+import { canBeGable, cleanOutline } from '../engine/roofPlanes';
+import { edgeLength, reshapeRoof, setEdge, withOutline } from '../engine/roofSketch';
 import { SECTIONS } from '../engine/sections';
 import type { StepId } from '../engine/workflow';
 import { useI18n } from '../i18n/I18nContext';
-import type { RoofInputs, TrussInputs } from '../types/steel';
+import type { RoofEdge, RoofInputs, TrussInputs } from '../types/steel';
 import BasePanel from './BasePanel';
 import {
   IconBolts, IconDimension, IconImport, IconLoads, IconLock, IconMaterial, IconSection, IconSketch, IconSupport, IconRoof, IconTruss, IconUnlock,
@@ -20,6 +23,7 @@ type Choice<K extends string> = [value: K, th: string, en: string];
 const ROOF_SHAPES: Choice<RoofInputs['roofType']>[] = [
   ['hip', 'ปั้นหยา', 'Hip'], ['gable', 'จั่ว', 'Gable'], ['leanto', 'เพิงหมาแหงน', 'Lean-to'],
   ['manila', 'มะนิลา', 'Manila'], ['L', 'รูปตัว L', 'L-shape'], ['T', 'รูปตัว T', 'T-shape'],
+  ['free', 'ผสม / วาดเอง', 'Mixed / own outline'],
 ];
 const TRUSS_TYPES: Choice<TrussInputs['type']>[] = [
   ['pratt', 'Pratt', 'Pratt'], ['howe', 'Howe', 'Howe'], ['warren', 'Warren', 'Warren'], ['fink', 'Fink', 'Fink'],
@@ -36,6 +40,82 @@ function ChoiceGrid<K extends string>({ value, options, icons, onChange }: { val
           {createElement(icons[id], { size: 32 })}
           {tr(th, en)}
         </button>
+      ))}
+    </div>
+  );
+}
+
+/** Column grid: columns inside the house and beams along every line, with bays typed as "4, 3.5, 4" */
+function GridFields({ inp, onChange }: { inp: RoofInputs; onChange: (patch: Partial<RoofInputs>) => void }) {
+  const { tr } = useI18n();
+  const locked = !!inp.importedFromLabel;
+  const lines = gridLines(inp);
+  // New bays place the columns afresh
+  const reset: Partial<RoofInputs> = locked ? {} : { customSupports: undefined, supportOverrides: {} };
+  const field = (key: 'gridX' | 'gridY', name: string, at: number[]) => {
+    const bays = at.slice(1).map((v, i) => Math.round((v - at[i]) * 100) / 100);
+    const text = bays.join(', ');
+    const read = (s: string) => {
+      if (s.trim() === text) return;
+      const typed = s.split(/[^\d.]+/).map(Number).filter((v) => v >= 0.5 && v <= 40);
+      onChange({ [key]: typed.length ? typed : undefined, ...reset });
+    };
+    return (
+      <div>
+        <label>{name}</label>
+        <input
+          key={text} defaultValue={text} inputMode="decimal" aria-label={name}
+          onBlur={(e) => read(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        />
+      </div>
+    );
+  };
+  return (
+    <>
+      <label className="check-row">
+        <input type="checkbox" checked={!!inp.gridBeams} onChange={(e) => onChange({ gridBeams: e.target.checked })} />
+        {tr('อเสเป็นตารางกริด พร้อมเสากลางบ้าน', 'Beams on a grid, with columns inside')}
+      </label>
+      {inp.gridBeams && !locked && !inp.customSupports?.length && (
+        <div className="field-grid">
+          {field('gridX', tr('ช่วงเสาแนวกว้าง (ม.)', 'Bays across (m)'), lines.xs)}
+          {field('gridY', tr('ช่วงเสาแนวยาว (ม.)', 'Bays along (m)'), lines.ys)}
+        </div>
+      )}
+      {inp.gridBeams && (
+        <div className="support-note">
+          {locked || inp.customSupports?.length
+            ? tr('อเสวิ่งตามแนวเสาที่วางไว้ทั้งสองทาง', 'Beams run along every line of the columns as placed, both ways.')
+            : tr('พิมพ์ช่วงคั่นด้วยจุลภาค เช่น 4, 3.5, 4 หรือลบให้ว่างเพื่อแบ่งเท่ากัน เสาที่ไม่ต้องการคลิกแล้วลบบนผังได้', 'Type bays separated by commas, e.g. 4, 3.5, 4, or clear the box for equal bays. Click a column on the plan to delete it.')}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Every side of a free outline: slope or gable, and its own angle */
+function SideTable({ inp, onChange }: { inp: RoofInputs; onChange: (outline: RoofEdge[]) => void }) {
+  const { tr } = useI18n();
+  const edges = cleanOutline(inp.outline ?? []);
+  return (
+    <div className="side-table" role="table" aria-label={tr('ด้านของหลังคา', 'Sides of the roof')}>
+      <div role="row" className="head">
+        <span role="columnheader">{tr('ด้าน', 'Side')}</span><span role="columnheader">{tr('ยาว (ม.)', 'Length')}</span><span role="columnheader">{tr('ชนิด', 'Kind')}</span><span role="columnheader">{tr('ชัน (°)', 'Slope')}</span>
+      </div>
+      {edges.map((e, i) => (
+        <div role="row" key={i}>
+          <span role="cell">{i + 1}</span>
+          <span role="cell">{edgeLength(edges, i).toFixed(2)}</span>
+          <span role="cell">
+            <select aria-label={tr(`ชนิดของด้าน ${i + 1}`, `Kind of side ${i + 1}`)} value={e.gable ? 'gable' : 'slope'} onChange={(ev) => onChange(setEdge(edges, i, { gable: ev.target.value === 'gable' }))}>
+              <option value="slope">{tr('ลาด', 'Slope')}</option>
+              <option value="gable" disabled={!canBeGable(edges, i)}>{tr('จั่ว', 'Gable')}</option>
+            </select>
+          </span>
+          <span role="cell">
+            {e.gable ? '–' : <NumberInput value={e.slopeDeg ?? inp.slopeDeg} limits={ROOF_LIMITS.slopeDeg} onCommit={(v) => onChange(setEdge(edges, i, { slopeDeg: v === inp.slopeDeg ? undefined : v }))} />}
+          </span>
+        </div>
       ))}
     </div>
   );
@@ -60,6 +140,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
   const guided = step !== null;
   const show = (s: StepId) => !guided || s === step;
   const reshape = (patch: Parameters<typeof reshapeRoof>[1]) => updateRoof((prev) => reshapeRoof(prev, patch));
+  const rafterLen = longestRafter(roofInp);
   const overrideCount = Object.keys(roofInp.memberOverrides || {}).length;
   const names = <ProjectFields inp={module === 'roof' ? roofInp : trussInp} onChange={module === 'roof' ? updateRoof : updateTruss} />;
 
@@ -131,12 +212,14 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         <div className="support-note">
           {tr('ขนาดวัดถึงแนวศูนย์กลางเสา จะลากบนผังแทนการพิมพ์ก็ได้', 'Sizes are to column centrelines. You can also drag them on the plan.')}
         </div>
+        <GridFields inp={roofInp} onChange={updateRoof} />
           </section>
         )}
         {show('shape') && (
           <section>
         <div className="sec-heading"><IconRoof /> {tr('รูปแบบหลังคา', 'Roof shape')}</div>
         <ChoiceGrid value={roofInp.roofType} options={ROOF_SHAPES} icons={ROOF_SHAPE_ICON} onChange={(roofType) => reshape({ roofType })} />
+        {roofInp.roofType === 'free' && <SideTable inp={roofInp} onChange={(outline) => updateRoof((r) => withOutline(r, outline))} />}
         <div className="field-grid">
           {roofInp.roofType === 'manila' && (
             <div style={{ gridColumn: '1 / -1' }}>
@@ -145,7 +228,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
             </div>
           )}
           <div>
-            <label>{tr('ความชัน (°)', 'Slope (°)')}</label>
+            <label>{roofInp.roofType === 'free' ? tr('ความชันทั่วไป (°)', 'General slope (°)') : tr('ความชัน (°)', 'Slope (°)')}</label>
             <NumberInput value={roofInp.slopeDeg} limits={ROOF_LIMITS.slopeDeg} onCommit={(v) => updateRoof({ slopeDeg: v })} />
           </div>
           <div>
@@ -212,6 +295,21 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
           />
           {tr('เพิ่มค้ำยันทแยงเสาดั้ง (Diagonal Struts)', 'Add Diagonal Struts')}
         </label>
+        <label className="check-row">
+          <input type="checkbox" checked={!!roofInp.rafterBeam} onChange={(e) => updateRoof({ rafterBeam: e.target.checked })} />
+          {tr('ใส่สะพานรับจันทันเมื่อจันทันยาว', 'Add beams under long rafters')}
+        </label>
+        {roofInp.rafterBeam && (
+          <div>
+            <label>{tr('ช่วงจันทันไม่เกิน (ม. วัดตามลาด)', 'Longest rafter span (m, along the slope)')}</label>
+            <NumberInput step="0.25" value={roofInp.rafterMax ?? DEFAULT_RAFTER_MAX} limits={ROOF_LIMITS.rafterMax} onCommit={(v) => updateRoof({ rafterMax: v })} />
+          </div>
+        )}
+        <div className="support-note">
+          {roofInp.rafterBeam
+            ? tr(`จันทันยาวสุดเดิม ${rafterLen.toFixed(2)} ม. โปรแกรมแบ่งช่วงให้ไม่เกินค่านี้ พร้อมดั้งรับสะพานลงขื่อ`, `The longest rafter is ${rafterLen.toFixed(2)} m. It is split to this span, with posts down to the tie beams.`)
+            : tr(`จันทันยาวสุด ${rafterLen.toFixed(2)} ม.${rafterLen > 4 ? ' ค่อนข้างยาว แนะนำให้ใส่สะพานรับจันทัน' : ''}`, `The longest rafter is ${rafterLen.toFixed(2)} m.${rafterLen > 4 ? ' That is long; a beam under it is recommended.' : ''}`)}
+        </div>
           </section>
         )}
         {show('material') && (
@@ -254,6 +352,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
           </div>
         </div>
         )}
+        {guided && <GridFields inp={roofInp} onChange={updateRoof} />}
         <SupportPanel
           inp={roofInp}
           model={roofRun.model}
@@ -271,9 +370,10 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(
             [
-              ['eave', tr('อะเส / คานรับหลังคา (Eave)', 'Eave Beam')],
+              ['eave', tr('อเส / คานรับหลังคา (Eave)', 'Eave Beam')],
               ['rafter', tr('จันทัน (Rafter)', 'Rafter')],
               ['ridge', tr('อกไก่ (Ridge)', 'Ridge')],
+              ...(roofInp.rafterBeam ? ([['bridge', tr('สะพานรับจันทัน', 'Rafter beam')]] as const) : []),
               ['king', tr('เสาดั้ง (King Post)', 'King Post')],
               ['hip', tr('ตะเฆ้สัน (Hip)', 'Hip Rafter')],
               ['valley', tr('ตะเฆ้ราง (Valley)', 'Valley Rafter')],

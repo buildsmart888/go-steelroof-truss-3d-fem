@@ -578,7 +578,233 @@ body {
   stroke-dasharray: 6 4;
 }
 
+.sk-face {
+  stroke: none;
+  fill-rule: evenodd;
+  fill: #0284c7;
+  opacity: 0.1;
+  pointer-events: none;
+}
+
+.sk-face.tint1 {
+  opacity: 0.2;
+}
+
+.sk-face.tint2 {
+  opacity: 0.06;
+}
+
+.sk-face.tint3 {
+  opacity: 0.15;
+}
+
+.sk-wall {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+
+.sk-roof.free line {
+  pointer-events: none;
+}
+
+.sk-roof.free .ridge {
+  stroke: #7c3aed;
+  stroke-width: 2.4;
+}
+
+.sk-roof.free .hip {
+  stroke: #e11d48;
+  stroke-width: 1.6;
+}
+
+.sk-roof.free .valley {
+  stroke: #0891b2;
+  stroke-width: 1.6;
+  stroke-dasharray: 6 3;
+}
+
+.sk-roof.free .verge {
+  stroke-width: 1;
+}
+
+.sk-ties line {
+  stroke: #2563eb;
+  stroke-width: 2.2;
+  pointer-events: none;
+}
+
+.sk-side {
+  cursor: pointer;
+}
+
+.sk-side .hit {
+  stroke: transparent;
+  stroke-width: 18;
+}
+
+.sk-side .show {
+  stroke: transparent;
+  stroke-width: 4;
+}
+
+.sk-side:hover .show {
+  stroke: color-mix(in srgb, #0284c7 45%, transparent);
+}
+
+.sk-side.active .show {
+  stroke: #0284c7;
+}
+
+.sk-side-text {
+  pointer-events: none;
+}
+
+.sk-side-text text {
+  text-anchor: middle;
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+  fill: currentColor;
+}
+
+.sk-side-text .slope {
+  fill: #0284c7;
+}
+
+.sk-side-text .gable {
+  fill: var(--warn-fg);
+}
+
+.sk-corner {
+  cursor: move;
+}
+
+.sk-corner circle {
+  fill: var(--panel);
+  stroke: #0284c7;
+  stroke-width: 1.6;
+}
+
+.sk-corner circle.hit {
+  fill: transparent;
+  stroke: none;
+}
+
+.sk-corner.active circle:not(.hit) {
+  fill: #0284c7;
+}
+
+.sk-path {
+  pointer-events: none;
+}
+
+.sk-path polyline {
+  fill: none;
+  stroke: #0284c7;
+  stroke-width: 2.4;
+}
+
+.sk-path circle,
+.sk-spot {
+  fill: #0284c7;
+  pointer-events: none;
+}
+
+.sk-path circle.first {
+  fill: var(--panel);
+  stroke: #0284c7;
+  stroke-width: 2.4;
+}
+
+.sk-path text {
+  text-anchor: middle;
+  font-size: 12px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+}
+
+.sketch-svg.tool-outline {
+  cursor: crosshair;
+}
+
+.sk-template {
+  width: auto;
+}
+
+.sk-card {
+  position: absolute;
+  right: 12px;
+  bottom: 48px;
+  z-index: 12;
+  width: 236px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+  font-size: 12px;
+}
+
+.sk-card-head,
+.sk-card-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sk-card-head {
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.sk-card-row {
+  margin-top: 8px;
+}
+
+.sk-card-row > * {
+  flex: 1;
+}
+
+.sk-card-row:empty {
+  display: none;
+}
+
+.sk-card p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.viewport-hint.refused {
+  color: var(--fail-fg);
+}
+
+.side-table {
+  margin: 10px 0;
+  font-size: 12px;
+}
+
+.side-table [role='row'] {
+  display: grid;
+  grid-template-columns: 30px 48px 1fr 56px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.side-table .head {
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .sk-snap {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;

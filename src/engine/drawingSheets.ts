@@ -7,6 +7,7 @@ import { esc } from './html';
 import type { RoofModel } from './roofGeometry';
 import { heldDirections } from './roofSupports';
 import { sectionOutline } from './sectionOutline';
+import { slopeOf } from './roofPlanes';
 import { STEEL_GRADES } from './sections';
 import { GROUP_INFO, GROUP_ORDER, placePiece, roofPieces, sectionMarks, trussPieces, type SteelGroup, type SteelPiece } from './steelPieces';
 
@@ -325,7 +326,7 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     if (r) {
       const [f, t] = [P(r.from), P(r.to)];
       const right = f[0] + t[0] > X(b.x0) + X(b.x1);
-      s += label((f[0] + t[0]) / 2 + (right ? 16 : -16), (f[1] + t[1]) / 2 - 20, `${model.inp.slopeDeg}°`, INK, 10.5, { anchor: right ? 'start' : 'end', bold: true, halo: true });
+      s += label((f[0] + t[0]) / 2 + (right ? 16 : -16), (f[1] + t[1]) / 2 - 20, `${slopeOf(r.to[axis] - r.from[axis], r.to[2] - r.from[2])}°`, INK, 10.5, { anchor: right ? 'start' : 'end', bold: true, halo: true });
     }
     return heading(area.x + 16, area.y + 20, name) + s;
   };
@@ -429,8 +430,8 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     const atA = closest(kings.length ? kings : frames);
     const atB = ridge ? ridge.from[across] : model.inp.W / 2;
     const cuts: Cut[] = [{ name: 'A', across: along, at: atA }, { name: 'B', across, at: atB }];
-    plan(L('ผังเสาและอะเส', 'Column and eave beam plan'), ['eave', 'king'], { columns: true });
-    plan(L('ผังจันทัน ตะเฆ้ และอกไก่', 'Rafter, hip and ridge plan'), ['rafter', 'hip', 'valley', 'ridge'], { cuts });
+    plan(L('ผังเสาและอเส', 'Column and eave beam plan'), ['eave', 'king'], { columns: true });
+    plan(L('ผังจันทัน ตะเฆ้ และอกไก่', 'Rafter, hip and ridge plan'), ['rafter', 'hip', 'valley', 'ridge', 'bridge'], { cuts });
     if (model.inp.enablePurlin) plan(L('ผังแป', 'Purlin plan'), ['purlin'], { note: L(`ระยะแปไม่เกิน ${model.inp.purSp} ม. วัดตามลาด`, `purlins at ${model.inp.purSp} m or less on the slope`) });
     const size = (axis: 0 | 1) => {
       const v = model.nodes.map((n) => (axis === 0 ? n.x : n.y));

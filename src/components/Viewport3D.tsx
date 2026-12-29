@@ -34,6 +34,7 @@ const ROOF_COLORS: Record<RoofMemberGroup, number> = {
   rafter: 0x059669,
   king: 0xd97706,
   ridge: 0x7c3aed,
+  bridge: 0xf472b6,
   hip: 0xe11d48,
   valley: 0x0891b2,
   purlin: 0x64748b,

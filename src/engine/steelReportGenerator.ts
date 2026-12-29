@@ -22,6 +22,7 @@ import { chainDiagram, memberChains, type MemberChain } from './memberLines';
 import { DEFAULT_SUPPORT_K, SUPPORT_TYPE_LABEL } from './roofSupports';
 import { sectionProps } from './sectionProps';
 import { digits, type CalcStep } from './stepWriter';
+import { roofPlan, roofSlopes, slopeText } from './roofPlanes';
 import { trussHOverL } from './truss2dSolver';
 import { externalCp, facing, GCPI, GUST, netCoefficient, ROOF_WIND_CASES, TRUSS_WIND_CASES, UNIFORM_PRESSURE, UNIFORM_SUCTION } from './wind';
 
@@ -33,7 +34,8 @@ const GROUP_LABELS: Record<RoofMemberGroup | TrussMemberGroup, { th: string; en:
   hip: { th: 'ตะเฆ้สัน (Hip Rafter)', en: 'Hip rafters' },
   valley: { th: 'ตะเฆ้ราง (Valley Rafter)', en: 'Valley rafters' },
   ridge: { th: 'อกไก่ (Ridge Beam)', en: 'Ridge beam' },
-  eave: { th: 'อะเส / คานรัดรอบ (Eave & Tie Beam)', en: 'Eave and tie beams' },
+  bridge: { th: 'สะพานรับจันทัน (Rafter Beam)', en: 'Beams under rafters' },
+  eave: { th: 'อเส / คานรัดรอบ (Eave & Tie Beam)', en: 'Eave and tie beams' },
   king: { th: 'เสาดั้ง (King Post)', en: 'King posts' },
   strut: { th: 'ค้ำยันทแยง (Diagonal Strut)', en: 'Diagonal struts' },
   tc: { th: 'คอร์ดบน (Top Chord)', en: 'Top chord' },
@@ -120,7 +122,7 @@ export function buildBook(params: BookParams): Book {
   const items: Item[] = roof
     ? roof.result.elemResults.map((e, index) => ({ index, id: e.id, group: e.group, sec: e.sec, L: e.L, forces: e.forces, gov: e.govCombo, chk: e.chk, dc: e.dc, pass: e.pass }))
     : truss!.result.memberResults.map((m, index) => ({ index, id: m.id, group: m.group, sec: m.sec, L: m.L, forces: { Pu: m.P, Mux: m.M, Muy: 0, Vu: m.V }, gov: m.govCombo, chk: m.chk, dc: m.dc, pass: m.pass }));
-  const order = roof ? (['purlin', 'rafter', 'hip', 'valley', 'ridge', 'eave', 'king', 'strut'] as const) : (['tc', 'bc', 'vt', 'dg'] as const);
+  const order = roof ? (['purlin', 'rafter', 'hip', 'valley', 'ridge', 'bridge', 'eave', 'king', 'strut'] as const) : (['tc', 'bc', 'vt', 'dg'] as const);
   const groups = order.map((g) => ({ g, all: items.filter((e) => e.group === g) })).filter((x) => x.all.length > 0);
 
   const base: BaseDesign = roof ? designRoofBase(roof.model, roof.result) : designTrussBase(truss!.model, truss!.result);
@@ -181,8 +183,8 @@ export function buildBook(params: BookParams): Book {
           : L('คอร์ดล่างไม่มีค้ำข้าง ใช้ความยาวโก่งเดาะนอกระนาบเท่าช่วงพาด', 'the bottom chord has no lateral brace, so its out-of-plane buckling length is the span')
       }`;
   const size = roof
-    ? L(`ทรงหลังคา <strong>${esc(roof.model.inp.roofType.toUpperCase())}</strong> · กว้าง × ยาว <strong>${num(roof.model.inp.W)} × ${num(roof.model.inp.L)} ม.</strong> · ความชัน ${num(roof.model.inp.slopeDeg)}° · ชายคา ${num(roof.model.inp.oh)} ม. · ระยะจันทัน ${num(roof.model.inp.rafSp)} ม. · ระยะแป ${num(roof.model.inp.purSp)} ม. · ${roof.model.nodes.length} โหนด ${roof.model.elems.length} ชิ้นส่วน ${roof.model.supports.length} หัวเสา`,
-        `<strong>${esc(roof.model.inp.roofType.toUpperCase())}</strong> roof · width × length <strong>${num(roof.model.inp.W)} × ${num(roof.model.inp.L)} m</strong> · slope ${num(roof.model.inp.slopeDeg)}° · overhang ${num(roof.model.inp.oh)} m · rafters at ${num(roof.model.inp.rafSp)} m · purlins at ${num(roof.model.inp.purSp)} m · ${roof.model.nodes.length} nodes, ${roof.model.elems.length} elements, ${roof.model.supports.length} columns`)
+    ? L(`ทรงหลังคา <strong>${esc(roof.model.inp.roofType === 'free' ? 'กำหนดขอบเขตเอง' : roof.model.inp.roofType.toUpperCase())}</strong> · กว้าง × ยาว <strong>${num(roof.model.inp.W)} × ${num(roof.model.inp.L)} ม.</strong> · ความชัน ${slopeText(roof.model.inp)}° · ชายคา ${num(roof.model.inp.oh)} ม. · ระยะจันทัน ${num(roof.model.inp.rafSp)} ม. · ระยะแป ${num(roof.model.inp.purSp)} ม. · ${roof.model.nodes.length} โหนด ${roof.model.elems.length} ชิ้นส่วน ${roof.model.supports.length} หัวเสา`,
+        `<strong>${esc(roof.model.inp.roofType === 'free' ? 'Free outline' : roof.model.inp.roofType.toUpperCase())}</strong> roof · width × length <strong>${num(roof.model.inp.W)} × ${num(roof.model.inp.L)} m</strong> · slope ${slopeText(roof.model.inp)}° · overhang ${num(roof.model.inp.oh)} m · rafters at ${num(roof.model.inp.rafSp)} m · purlins at ${num(roof.model.inp.purSp)} m · ${roof.model.nodes.length} nodes, ${roof.model.elems.length} elements, ${roof.model.supports.length} columns`)
     : L(`โครงถัก <strong>${esc(truss!.model.inp.type.toUpperCase())}</strong> (${esc(truss!.model.inp.modelMode)}) · ช่วงพาด <strong>${num(truss!.model.inp.span)} ม.</strong> · สูง <strong>${num(truss!.model.inp.rise)} ม.</strong> · ชายคา ${num(truss!.model.inp.oh)} ม. · ${num(truss!.model.inp.nBays)} โครง ระยะห่าง ${num(truss!.model.inp.spacing)} ม.`,
         `<strong>${esc(truss!.model.inp.type.toUpperCase())}</strong> truss (${esc(truss!.model.inp.modelMode)}) · span <strong>${num(truss!.model.inp.span)} m</strong> · rise <strong>${num(truss!.model.inp.rise)} m</strong> · overhang ${num(truss!.model.inp.oh)} m · ${num(truss!.model.inp.nBays)} trusses at ${num(truss!.model.inp.spacing)} m`);
   const basis: Array<[string, string]> = [
@@ -225,7 +227,7 @@ export function buildBook(params: BookParams): Book {
   sub(L('น้ำหนักคงที่และน้ำหนักจร', 'Dead and roof live load'));
   eq(`w_D = DL_{\\text{roof}} + DL_{\\text{ceiling}} = ${num(inp.dlRoof)} + ${num(inp.dlCeil)} = ${wD.toFixed(1)}\\text{ kg/m}^2`, L('ต่อผิวหลังคา ไม่รวมน้ำหนักเหล็ก', 'per roof surface, steel not included'));
   const slopes = roof
-    ? [num(roof.model.inp.slopeDeg)]
+    ? roofSlopes(roof.model.inp)
     : [...new Set(truss!.model.members.filter((m) => m.group === 'tc').map((m) => {
         const [a, b] = [truss!.model.nodes[m.n1], truss!.model.nodes[m.n2]];
         return Number(((Math.atan2(Math.abs(b.z - a.z), Math.abs(b.x - a.x)) * 180) / Math.PI).toFixed(1));
@@ -391,11 +393,15 @@ export function buildBook(params: BookParams): Book {
   const area = roof
     ? (() => {
         const i = roof.model.inp;
+        if (i.roofType === 'free') return { latex: 'A = \\textstyle\\sum A_{\\text{slope}}\\cos\\theta', plan: roofPlan(i).area };
         const wing = i.roofType === 'L' || i.roofType === 'T' ? (num(i.wingW ?? 4) + 2 * num(i.oh)) * num(i.wingL ?? 5) : 0;
         return { latex: `A = (${num(i.W)} + 2 \\times ${num(i.oh)})(${num(i.L)} + 2 \\times ${num(i.oh)})${wing ? ` + (${num(i.wingW ?? 4)} + 2 \\times ${num(i.oh)})(${num(i.wingL ?? 5)})` : ''}`, plan: (num(i.W) + 2 * num(i.oh)) * (num(i.L) + 2 * num(i.oh)) + wing };
       })()
     : { latex: `A = (${num(truss!.model.inp.span)} + 2 \\times ${num(truss!.model.inp.oh)})(${num(truss!.model.inp.spacing)})`, plan: (num(truss!.model.inp.span) + 2 * num(truss!.model.inp.oh)) * num(truss!.model.inp.spacing) };
-  const surface = roof
+  const free = roof?.model.inp.roofType === 'free' ? roofPlan(roof.model.inp) : null;
+  const surface = free
+    ? free.surface
+    : roof
     ? area.plan / Math.cos((slopes[0] * Math.PI) / 180)
     : truss!.model.members.filter((m) => m.group === 'tc').reduce((s, m) => s + m.L, 0) * num(truss!.model.inp.spacing);
   const points = truss ? truss.model.inp.ptTop * Math.max(0, truss.model.topIds.length - 2) + truss.model.inp.ptBot * Math.max(0, truss.model.botIds.length - 2) : 0;
@@ -403,7 +409,7 @@ export function buildBook(params: BookParams): Book {
   const feL = -applied('Lr').Fz;
   const feD = -applied('DL').Fz;
   eq(`${area.latex} = ${area.plan.toFixed(2)}\\text{ m}^2`, L('พื้นที่บนพื้นราบ', 'plan area'));
-  eq(`A_s = ${roof ? `\\frac{A}{\\cos\\theta} = \\frac{${area.plan.toFixed(2)}}{\\cos(${slopes[0]}^\\circ)}` : '\\textstyle\\sum L_{tc} \\times s'} = ${surface.toFixed(2)}\\text{ m}^2`, L('พื้นที่ผิวหลังคา', 'roof surface'));
+  eq(`A_s = ${free ? '\\textstyle\\sum A_{\\text{slope}}' : roof ? `\\frac{A}{\\cos\\theta} = \\frac{${area.plan.toFixed(2)}}{\\cos(${slopes[0]}^\\circ)}` : '\\textstyle\\sum L_{tc} \\times s'} = ${surface.toFixed(2)}\\text{ m}^2`, L('พื้นที่ผิวหลังคา', 'roof surface'));
   const handL = num(inp.ll) * area.plan;
   const handD = wD * surface + weightOne + points;
   eq(`W_{Lr} = ${num(inp.ll)} \\times ${area.plan.toFixed(2)} = ${digits(handL)}\\text{ kgf},\\quad \\text{FEM} = ${digits(feL)}\\text{ kgf}\\;(${compare(handL, feL)})`);

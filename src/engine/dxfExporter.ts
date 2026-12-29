@@ -1,6 +1,7 @@
 import type { RoofAnalysisResult, RoofMemberGroup, SteelSection, TrussAnalysisResult, TrussMemberGroup, TrussModel } from '../types/steel';
 import { DxfWriter, wrapText, type DxfLayer } from './dxfWriter';
 import type { RoofModel } from './fem3dSolver';
+import { slopeOf, slopeText } from './roofPlanes';
 import { distinct, gridName, middleFrame, roofSectionElems } from './figures';
 import { roofRuns, trussRuns, type Run } from './memberRuns';
 
@@ -9,6 +10,7 @@ const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
   rafter: { name: 'S_RAFTER', aci: 3 },
   king: { name: 'S_KING_POST', aci: 2 },
   ridge: { name: 'S_RIDGE_BEAM', aci: 6 },
+  bridge: { name: 'S_RAFTER_BEAM', aci: 30 },
   hip: { name: 'S_HIP_RAFTER', aci: 1 },
   valley: { name: 'S_VALLEY_RAFTER', aci: 4 },
   purlin: { name: 'S_PURLIN', aci: 8 },
@@ -32,10 +34,10 @@ const COMMON: DxfLayer[] = [
 
 type Group = RoofMemberGroup | TrussMemberGroup;
 const NAME: Record<Group, string> = {
-  eave: 'อะเส/คานรัด', rafter: 'จันทัน', king: 'ดั้ง', ridge: 'อกไก่', hip: 'ตะเฆ้สัน', valley: 'ตะเฆ้ราง', purlin: 'แป', strut: 'ค้ำยัน',
+  eave: 'อเส/คานรัด', rafter: 'จันทัน', king: 'ดั้ง', ridge: 'อกไก่', bridge: 'สะพานรับจันทัน', hip: 'ตะเฆ้สัน', valley: 'ตะเฆ้ราง', purlin: 'แป', strut: 'ค้ำยัน',
   tc: 'คอร์ดบน', bc: 'คอร์ดล่าง', vt: 'ท่อนตั้ง', dg: 'ท่อนทแยง',
 };
-const ORDER: Group[] = ['eave', 'king', 'ridge', 'hip', 'valley', 'rafter', 'purlin', 'strut', 'tc', 'bc', 'vt', 'dg'];
+const ORDER: Group[] = ['eave', 'king', 'ridge', 'bridge', 'hip', 'valley', 'rafter', 'purlin', 'strut', 'tc', 'bc', 'vt', 'dg'];
 
 const kg = (v: number) => Math.round(v).toLocaleString('en-US');
 const runLength = (r: Run) => r.stations[r.stations.length - 1];
@@ -190,7 +192,7 @@ export function buildRoofDXF(model: RoofModel, result: RoofAnalysisResult, is3D 
   });
   titleBlock(d, x0, y0 - 11 * h, 'แปลนโครงหลังคาเหล็ก', [
     `โครงการ: ${inp.projectName || '-'}`,
-    `หน่วยเมตร · เหล็ก ${inp.steelGrade} · ${inp.method} · ความชัน ${inp.slopeDeg} องศา`,
+    `หน่วยเมตร · เหล็ก ${inp.steelGrade} · ${inp.method} · ความชัน ${slopeText(inp)} องศา`,
     `จันทัน @${inp.rafSp.toFixed(2)} ม.${inp.enablePurlin ? ` · แป @${inp.purSp.toFixed(2)} ม. ตามแนวลาด` : ''}`,
     'Rz คือแรงลงหัวเสาจากน้ำหนักใช้งาน (กก.)',
   ]);
@@ -228,7 +230,7 @@ export function buildRoofDXF(model: RoofModel, result: RoofAnalysisResult, is3D 
     const half = (zs[0] + zs[1]) / 2;
     const slope = cut.map((i) => [nodes[elems[i].n1], nodes[elems[i].n2]]).filter(([p, q]) => Math.abs(p.z - q.z) > 0.02 && Math.abs(p.x - q.x) > 0.02)
       .sort(([p, q], [s, t]) => Math.abs((p.z + q.z) / 2 - half) - Math.abs((s.z + t.z) / 2 - half))[0];
-    if (slope) besideLine(d, [sx(slope[0].x), sz(slope[0].z)], [sx(slope[1].x), sz(slope[1].z)], `${inp.slopeDeg}%%d`, h, -1);
+    if (slope) besideLine(d, [sx(slope[0].x), sz(slope[0].z)], [sx(slope[1].x), sz(slope[1].z)], `${slopeOf(slope[1].x - slope[0].x, slope[1].z - slope[0].z)}%%d`, h, -1);
     below = titleBlock(d, sx(ends[0]), base - 8.5 * h, 'รูปตัดโครงกลางหลังคา', [`ที่ระยะ ${middleFrame(model).toFixed(2)} ม. จากแนวเสา A`]);
   }
   sectionTable(d, right, below - 3 * h, runs, 1);

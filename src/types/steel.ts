@@ -2,7 +2,17 @@ export type DesignMethod = 'LRFD' | 'ASD';
 export type LoadCode = 'thai2566' | 'aisc' | 'both';
 export type SteelGradeId = 'SS400' | 'A36' | 'SS490' | 'SM490';
 export type SectionType = 'C' | 'Z' | '2C' | 'BOX' | 'H' | 'L' | '2L' | 'PIPE';
-export type RoofType = 'leanto' | 'gable' | 'hip' | 'manila' | 'L' | 'T';
+export type RoofType = 'leanto' | 'gable' | 'hip' | 'manila' | 'L' | 'T' | 'free';
+
+/** Corner of a free outline with the settings of the edge that starts there (corners run counter-clockwise) */
+export interface RoofEdge {
+  x: number;
+  y: number;
+  /** Vertical gable wall instead of a slope */
+  gable?: boolean;
+  /** Own slope of this side (degrees); the slope of the whole roof when absent */
+  slopeDeg?: number;
+}
 export type ViewMode3D = 'shaded' | 'hidden' | 'wireframe';
 export type ColorMode3D = 'group' | 'section' | 'dc';
 export type SaveState = 'local' | 'dirty' | 'saving' | 'saved';
@@ -18,6 +28,7 @@ export type RoofMemberGroup =
   | 'rafter'
   | 'king'
   | 'ridge'
+  | 'bridge'
   | 'hip'
   | 'valley'
   | 'purlin'
@@ -168,14 +179,24 @@ export interface RoofInputs {
   L: number;
   wingW?: number;
   wingL?: number;
+  /** Outline of a free roof (roofType 'free'); W and L then hold the size of the box around it */
+  outline?: RoofEdge[];
   manilaRatio?: number; // % (30..80)
   slopeDeg: number;
   oh: number;
   rafSp: number;
   colSp: number;
+  /** Columns on a grid, inside the house too, with level beams along every line both ways */
+  gridBeams?: boolean;
+  /** Bays of the grid from the first line (m); equal bays of colSp when absent. The last line is always the far wall */
+  gridX?: number[];
+  gridY?: number[];
   enablePurlin: boolean;
   purSp: number;
   diagStrut: boolean;
+  /** Beams under long rafters, so that no rafter spans more than rafterMax (m, along the slope) */
+  rafterBeam?: boolean;
+  rafterMax?: number;
   /** Rows of sag rods between rafters: 0, 1 or 2 */
   sagRods?: number;
   /** How the free bottom flange of a purlin is checked under uplift: LTB between sag rods, or the AISI R factor */

@@ -11,6 +11,7 @@ export const STEEL_DENSITY = 7850; // kg/m³
 const KIND: Record<SteelGroup, { entity: 'IFCBEAM' | 'IFCMEMBER'; type: string }> = {
   eave: { entity: 'IFCBEAM', type: 'BEAM' },
   ridge: { entity: 'IFCBEAM', type: 'BEAM' },
+  bridge: { entity: 'IFCBEAM', type: 'BEAM' },
   rafter: { entity: 'IFCMEMBER', type: 'RAFTER' },
   hip: { entity: 'IFCMEMBER', type: 'RAFTER' },
   valley: { entity: 'IFCMEMBER', type: 'RAFTER' },

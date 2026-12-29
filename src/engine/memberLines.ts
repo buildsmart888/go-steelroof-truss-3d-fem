@@ -58,7 +58,9 @@ export function memberChains({ nodes, elems, supports }: RoofModel): MemberChain
   });
   const isSupport = new Set(supports.map((s) => s.nodeId));
   const isBreak = (n: number, group: string) =>
-    isSupport.has(n) || (group === 'ridge' && byNode[n].some((i) => elems[i].group === 'king'));
+    isSupport.has(n) || ((group === 'ridge' || group === 'bridge') && byNode[n].some((i) => elems[i].group === 'king')) ||
+    // A rafter spans between the beams under it
+    (group === 'rafter' && byNode[n].some((i) => elems[i].group === 'bridge'));
   const dir = (a: number, b: number): [number, number, number] => {
     const p = nodes[a];
     const q = nodes[b];

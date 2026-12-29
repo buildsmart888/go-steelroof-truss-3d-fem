@@ -9,8 +9,9 @@ import { barAxes, type V3 } from './sectionOutline';
 export type SteelGroup = RoofMemberGroup | TrussMemberGroup;
 
 export const GROUP_INFO: Record<SteelGroup, { th: string; en: string; color: string; code: string }> = {
-  eave: { th: 'อะเส', en: 'Eave beam', color: GROUP_COLOR.eave, code: 'B' },
+  eave: { th: 'อเส', en: 'Eave beam', color: GROUP_COLOR.eave, code: 'B' },
   ridge: { th: 'อกไก่', en: 'Ridge', color: GROUP_COLOR.ridge, code: 'RG' },
+  bridge: { th: 'สะพานรับจันทัน', en: 'Rafter beam', color: GROUP_COLOR.bridge, code: 'RB' },
   rafter: { th: 'จันทัน', en: 'Rafter', color: GROUP_COLOR.rafter, code: 'R' },
   hip: { th: 'ตะเฆ้สัน', en: 'Hip rafter', color: GROUP_COLOR.hip, code: 'H' },
   valley: { th: 'ตะเฆ้ราง', en: 'Valley rafter', color: GROUP_COLOR.valley, code: 'V' },
@@ -23,7 +24,7 @@ export const GROUP_INFO: Record<SteelGroup, { th: string; en: string; color: str
   dg: { th: 'ท่อนทแยง', en: 'Diagonal', color: '#d97706', code: 'DG' },
 };
 /** Order on drawings and in lists: what carries the roof first */
-export const GROUP_ORDER: SteelGroup[] = ['eave', 'king', 'strut', 'ridge', 'hip', 'valley', 'rafter', 'purlin', 'bc', 'tc', 'vt', 'dg'];
+export const GROUP_ORDER: SteelGroup[] = ['eave', 'king', 'strut', 'ridge', 'bridge', 'hip', 'valley', 'rafter', 'purlin', 'bc', 'tc', 'vt', 'dg'];
 
 export interface SteelPiece {
   /** Key that stays the same between exports, made from the position */

@@ -1,4 +1,4 @@
-import type { BaseInputs, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
+import type { BaseInputs, RoofEdge, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
@@ -26,6 +26,7 @@ export const ROOF_LIMITS = {
   rafSp: { min: 0.6, max: 4 },
   colSp: { min: 2, max: 12 },
   purSp: { min: 0.4, max: 3 },
+  rafterMax: { min: 1.5, max: 8 },
   dlRoof: LOAD,
   dlCeil: LOAD,
   ll: LOAD,
@@ -75,6 +76,9 @@ export const INITIAL_ROOF: RoofInputs = {
   enablePurlin: true,
   purSp: 1.0,
   diagStrut: false,
+  gridBeams: false,
+  rafterBeam: false,
+  rafterMax: 3,
   sagRods: 0,
   purlinUplift: 'lb',
   windByFace: true,
@@ -184,6 +188,36 @@ function readBase(rawIn: unknown, issues: string[]): BaseInputs | undefined {
   return out;
 }
 
+export const MAX_CORNERS = 60;
+/** Size of the box around a free outline */
+export function outlineBox(outline: RoofEdge[]): { W: number; L: number } {
+  const span = (v: number[]) => Math.round((Math.max(...v) - Math.min(...v)) * 100) / 100;
+  return { W: span(outline.map((p) => p.x)), L: span(outline.map((p) => p.y)) };
+}
+
+function readOutline(rawIn: unknown, issues: string[]): RoofEdge[] | undefined {
+  if (rawIn === undefined || rawIn === null) return undefined;
+  const list = Array.isArray(rawIn) ? rawIn.map(asObj) : [];
+  const ok = (v: unknown) => Number.isFinite(toNum(v)) && Math.abs(toNum(v)) <= 500;
+  if (list.length < 3 || list.length > MAX_CORNERS || !list.every((p) => ok(p.x) && ok(p.y))) {
+    issues.push('outline');
+    return undefined;
+  }
+  const out = list.map((p) => {
+    const edge: RoofEdge = { x: toNum(p.x), y: toNum(p.y) };
+    if (p.gable === true) edge.gable = true;
+    const slope = toNum(p.slopeDeg);
+    if (Number.isFinite(slope)) edge.slopeDeg = clampNum(slope, ROOF_LIMITS.slopeDeg);
+    return edge;
+  });
+  const { W, L } = outlineBox(out);
+  if (W < 2 || L < 2 || W > 120 || L > 120) {
+    issues.push('outline');
+    return undefined;
+  }
+  return out;
+}
+
 export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofInputs {
   const raw = asObj(rawIn);
   const base = INITIAL_ROOF;
@@ -191,12 +225,29 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   out.projectName = text(raw.projectName, base.projectName ?? '');
   out.engineer = text(raw.engineer, '');
   out.licenseNo = text(raw.licenseNo, '');
-  out.roofType = oneOf(raw.roofType, ['leanto', 'gable', 'hip', 'manila', 'L', 'T'] as const, base.roofType);
+  out.roofType = oneOf(raw.roofType, ['leanto', 'gable', 'hip', 'manila', 'L', 'T', 'free'] as const, base.roofType);
+  const outline = readOutline(raw.outline, issues);
+  if (outline) out.outline = outline;
+  if (out.roofType === 'free') {
+    if (outline) Object.assign(out, outlineBox(outline));
+    else {
+      issues.push('outline');
+      out.roofType = base.roofType;
+    }
+  }
   out.method = oneOf(raw.method, ['LRFD', 'ASD'] as const, base.method);
   out.loadCode = oneOf(raw.loadCode, ['thai2566', 'aisc', 'both'] as const, base.loadCode);
   out.steelGrade = oneOf(raw.steelGrade, ['SS400', 'A36', 'SS490', 'SM490'] as const, base.steelGrade);
   out.enablePurlin = typeof raw.enablePurlin === 'boolean' ? raw.enablePurlin : base.enablePurlin;
   out.diagStrut = typeof raw.diagStrut === 'boolean' ? raw.diagStrut : base.diagStrut;
+  out.gridBeams = raw.gridBeams === true;
+  (['gridX', 'gridY'] as const).forEach((k) => {
+    if (raw[k] === undefined) return;
+    const bays = Array.isArray(raw[k]) ? raw[k].map(toNum).filter((v) => v >= 0.5 && v <= 40).slice(0, 40) : [];
+    if (bays.length) out[k] = bays;
+    else issues.push(k);
+  });
+  out.rafterBeam = raw.rafterBeam === true;
   out.purlinUplift = oneOf(raw.purlinUplift, ['lb', 'R'] as const, 'lb');
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
@@ -264,7 +315,13 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
 /** Upper-bound member count, computed without building the model. */
 export function estimateRoofMembers(inp: RoofInputs): number {
   const wing = inp.roofType === 'L' || inp.roofType === 'T' ? ((inp.wingW ?? 4) + 2 * inp.oh) * (inp.wingL ?? 5) : 0;
-  const area = (inp.W + 2 * inp.oh) * (inp.L + 2 * inp.oh) + wing;
+  // A free outline: its own area and a strip of overhang all round
+  const own = inp.roofType === 'free' && inp.outline ? inp.outline : null;
+  const ring = own ? own.reduce((s, p, i) => {
+    const q = own[(i + 1) % own.length];
+    return { area: s.area + (p.x * q.y - q.x * p.y) / 2, around: s.around + Math.hypot(q.x - p.x, q.y - p.y) };
+  }, { area: 0, around: 0 }) : null;
+  const area = ring ? Math.abs(ring.area) + (ring.around + 4 * inp.oh) * inp.oh : (inp.W + 2 * inp.oh) * (inp.L + 2 * inp.oh) + wing;
   const cos = Math.cos((inp.slopeDeg * Math.PI) / 180);
   const cell = Math.max(0.6, inp.rafSp) * (inp.enablePurlin ? inp.purSp * cos : 2);
   return Math.round((2.5 * area) / cell);

@@ -82,6 +82,7 @@ export const DEFAULT_ROOF_SECS: Record<Exclude<RoofMemberGroup, 'strut'>, string
   rafter: 'BOX-100x50x3.2',
   king: 'BOX-100x100x3.2',
   ridge: 'BOX-150x100x4.5',
+  bridge: '2C-150x50x3.2',
   hip: '2C-125x50x3.2',
   valley: '2C-125x50x3.2',
   purlin: 'GC-100x50x15x1.2',

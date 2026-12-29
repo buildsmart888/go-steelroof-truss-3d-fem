@@ -2,12 +2,13 @@ import type { RoofMemberGroup, TrussModel } from '../types/steel';
 import type { BaseDesign } from './baseConnection';
 import { esc } from './html';
 import { forcesAt, type DiagramPoint } from './memberLines';
+import { slopeText } from './roofPlanes';
 import type { RoofModel } from './roofGeometry';
 
 /** Line drawings as SVG text, shared by the calculation book and the 2D view. */
 
 export const GROUP_COLOR: Record<RoofMemberGroup, string> = {
-  eave: '#2563eb', rafter: '#059669', king: '#d97706', ridge: '#7c3aed', hip: '#e11d48', valley: '#0891b2', purlin: '#94a3b8', strut: '#9333ea',
+  eave: '#2563eb', rafter: '#059669', king: '#d97706', ridge: '#7c3aed', bridge: '#f472b6', hip: '#e11d48', valley: '#0891b2', purlin: '#94a3b8', strut: '#9333ea',
 };
 export type ForceKey = 'N' | 'V' | 'M';
 export const FORCE_COLOR: Record<ForceKey, string> = { N: '#7c3aed', V: '#0369a1', M: '#be123c' };
@@ -123,7 +124,8 @@ export function roofFrameLines({ nodes, elems }: RoofModel): number[] {
   return distinct(elems.filter((e) => e.group === 'rafter' && Math.abs(nodes[e.n1].y - nodes[e.n2].y) < 0.01).map((e) => nodes[e.n1].y));
 }
 export function middleFrame(model: RoofModel): number {
-  const half = model.inp.L / 2;
+  const ys = model.supports.map((s) => s.y);
+  const half = model.inp.roofType === 'free' ? (Math.min(...ys) + Math.max(...ys)) / 2 : model.inp.L / 2;
   return roofFrameLines(model).reduce((a, v) => (Math.abs(v - half) < Math.abs(a - half) ? v : a), Infinity);
 }
 
@@ -161,7 +163,7 @@ export function roofSectionFigure(model: RoofModel, title: string, W = 660, H = 
   s += dimChain('x', distinct([b.x0, ...cols, b.x1]), X, yd, PAPER_INK) + dimChain('x', [b.x0, b.x1], X, yd + 18, PAPER_INK);
   s += dimChain('y', [eave, b.y1], Y, X(b.x0) - 16, PAPER_INK);
   const ridge = cut.flatMap((i) => [nodes[elems[i].n1], nodes[elems[i].n2]]).reduce((a, n) => (n.z > a.z ? n : a), nodes[0]);
-  s += label(X((ridge.x + b.x1) / 2) + 8, Y((ridge.z + b.y0) / 2) - 10, `${inp.slopeDeg}°`, PAPER_INK, 10.5, { bold: true, halo: true, anchor: 'start' });
+  s += label(X((ridge.x + b.x1) / 2) + 8, Y((ridge.z + b.y0) / 2) - 10, `${slopeText(inp)}°`, PAPER_INK, 10.5, { bold: true, halo: true, anchor: 'start' });
   return svg(W, H, s, title);
 }
 

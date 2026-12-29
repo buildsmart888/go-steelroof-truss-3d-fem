@@ -29,6 +29,7 @@ import { buildRoofModel } from './engine/fem3dSolver';
 import { generateSteelIFC4 } from './engine/ifcExporter';
 import { parseRcTopColumnsJSON, roofOnColumns } from './engine/rcColumnsImport';
 import { getLoadWarnings } from './engine/loadLimits';
+import { reshapeRoof } from './engine/roofSketch';
 import {
   estimateRoofMembers,
   INITIAL_ROOF,
@@ -237,7 +238,7 @@ export default function App() {
   );
 
   /** Whole new roof from the drawing board; settings changed elsewhere meanwhile are kept */
-  const updateRoofTo = useCallback(({ W, L, wingW, wingL, roofType, customSupports, supportOverrides }: RoofInputs) => updateRoof({ W, L, wingW, wingL, roofType, customSupports, supportOverrides }), [updateRoof]);
+  const updateRoofTo = useCallback(({ W, L, wingW, wingL, roofType, outline, customSupports, supportOverrides }: RoofInputs) => updateRoof({ W, L, wingW, wingL, roofType, outline, customSupports, supportOverrides }), [updateRoof]);
 
   const updateTruss = useCallback(
     (patch: Partial<TrussInputs> | ((prev: TrussInputs) => TrussInputs)) => {
@@ -1405,15 +1406,14 @@ export default function App() {
             module: opts.module,
             roofInp:
               opts.module === 'roof'
-                ? {
+                ? reshapeRoof({
                     ...INITIAL_ROOF,
                     projectName: opts.projectName,
                     engineer: opts.engineer,
                     licenseNo: opts.licenseNo,
-                    roofType: opts.roofType,
                     W: opts.W,
                     L: opts.L,
-                  }
+                  }, { roofType: opts.roofType })
                 : s.roofInp,
             trussInp:
               opts.module === 'truss'

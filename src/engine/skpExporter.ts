@@ -45,7 +45,7 @@ function prism(def: ComponentDefinitionBuilder, outer: Pt[], hole: Pt[] | undefi
 }
 
 /** Tag of a member group: numbered from 01 for a roof and for a truss, so the tag list in SketchUp keeps this order */
-export const skpTag = (g: SteelGroup): string => `${String((GROUP_ORDER.indexOf(g) % 8) + 1).padStart(2, '0')}_${GROUP_INFO[g].th}_${GROUP_INFO[g].en}`;
+export const skpTag = (g: SteelGroup): string => `${String(GROUP_ORDER.indexOf(g) - (GROUP_ORDER.indexOf(g) >= GROUP_ORDER.indexOf('bc') ? GROUP_ORDER.indexOf('bc') : 0) + 1).padStart(2, '0')}_${GROUP_INFO[g].th}_${GROUP_INFO[g].en}`;
 const PLATE_TAG = '20_แผ่นเหล็กหัวเสา_Base plate';
 
 /**

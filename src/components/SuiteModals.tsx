@@ -410,6 +410,7 @@ export const NewProjectModal: React.FC<{
                   <option value="manila">มะนิลา (Manila)</option>
                   <option value="L">รูปตัว L (L-Shape)</option>
                   <option value="T">รูปตัว T (T-Shape)</option>
+                  <option value="free">ผสม / วาดเอง (Mixed outline)</option>
                 </select>
               </div>
               <div className="field-grid" style={{ margin: 0 }}>
@@ -647,6 +648,8 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
             <strong className="with-icon"><IconSketch /> {tr('ทำงานตามแถบขั้นตอน 11 ขั้น', 'Follow the 11 work steps', 'ເຮັດວຽກຕາມ 11 ຂັ້ນຕອນ')}</strong>
             <ol style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text-secondary)' }}>
               <li>{tr('ขอบเขต: ลากขอบหลังคา ลากปีก L หรือ T และวางเสาบนผัง หรือนำเข้าผังเสาจาก RC-FloorFEM', 'Outline: drag out the roof, an L or T wing and the columns, or import columns from RC-FloorFEM')}</li>
+              <li>{tr('หลังคาผสม: วาดทีละมุมหรือเริ่มจากแม่แบบ L T U C แล้วคลิกเส้นขอบเพื่อเลือกลาดหรือจั่ว ใส่ความชันของด้านนั้น หรือเพิ่มมุข', 'Mixed roof: draw corner by corner or start from an L, T, U or C template, then click a side to make it slope or a gable, set its angle, or add a porch')}</li>
+              <li>{tr('บ้านที่มีเสากลาง: ติ๊ก "อเสเป็นตารางกริด" แล้วพิมพ์ช่วงเสา ส่วนจันทันยาวให้ติ๊ก "ใส่สะพานรับจันทัน" ในขั้นรูปแบบ', 'Columns inside the house: tick "Beams on a grid" and type the bays. For long rafters tick "Add beams under long rafters" in the shape step')}</li>
               <li>{tr('รูปแบบ วัสดุ จุดรองรับ หน้าตัด แรงกระทำ: กรอกทีละหัวข้อแล้วกด "ถัดไป"', 'Shape, material, supports, sections, loads: fill in one at a time and press Next')}</li>
               <li>{tr('กดวิเคราะห์ แล้วกดออกแบบ ถ้าขึ้นสีแดงให้ดูทางแก้ในแถบซ้าย', 'Press Analyse, then Design. If a step turns red, the left panel says how to fix it')}</li>
               <li>{tr('ตรวจรายการคำนวณ A4 และแบบก่อสร้าง A3 บนจอก่อนพิมพ์เป็น PDF', 'Check the A4 report and the A3 drawings on screen before printing to PDF')}</li>
