@@ -1,0 +1,433 @@
+import React, { useRef } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Box,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Cloud,
+  Copy,
+  Download,
+  FilePlus2,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  HelpCircle,
+  Home,
+  Layers,
+  Moon,
+  MoreHorizontal,
+  Redo2,
+  Save,
+  Sparkles,
+  Sun,
+  Triangle,
+  Undo2,
+  Upload,
+  User,
+} from 'lucide-react';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { LOCALE_META, useI18n, type Locale } from '../i18n/I18nContext';
+import type { SuiteMemberUser } from '../services/authService';
+import type { SaveState } from '../types/steel';
+import { APP_VERSION, APP_VERSION_FULL } from '../version';
+import { Menu, MenuItem, MenuSection } from './Menu';
+
+export interface TopBarStatus {
+  allOk: boolean;
+  failCount: number;
+  maxDC: number;
+  isStable: boolean;
+}
+
+interface TopBarProps {
+  projectName: string;
+  module: 'roof' | 'truss';
+  theme: 'dark' | 'light';
+  member: SuiteMemberUser | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  saveState: SaveState;
+  status: TopBarStatus;
+  onChangeModule: (mod: 'roof' | 'truss') => void;
+  onToggleTheme: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onSave: () => void;
+  onSaveAs: () => void;
+  onNewProject: () => void;
+  onOpenCloud: () => void;
+  onOpenAuth: () => void;
+  onAutoOptimize: () => void;
+  onOpenStatusIssues: () => void;
+  onOpenGuide: () => void;
+  onExportReactions: () => void;
+  onImportRcColumns: (file: File) => void;
+  onExportDXF: (is3D: boolean) => void;
+  onExportIFC: () => void;
+  onExportCSV: () => void;
+  onExportProjectJSON: () => void;
+  onImportProjectJSON: (file: File) => void;
+  onPrintA4: () => void;
+}
+
+export const TopBar: React.FC<TopBarProps> = ({
+  projectName,
+  module,
+  theme,
+  member,
+  canUndo,
+  canRedo,
+  saveState,
+  status,
+  onChangeModule,
+  onToggleTheme,
+  onUndo,
+  onRedo,
+  onSave,
+  onSaveAs,
+  onNewProject,
+  onOpenCloud,
+  onOpenAuth,
+  onAutoOptimize,
+  onOpenStatusIssues,
+  onOpenGuide,
+  onExportReactions,
+  onImportRcColumns,
+  onExportDXF,
+  onExportIFC,
+  onExportCSV,
+  onExportProjectJSON,
+  onImportProjectJSON,
+  onPrintA4,
+}) => {
+  const isMobile = useIsMobile();
+  const { locale, setLocale, tr } = useI18n();
+  const prjFileRef = useRef<HTMLInputElement>(null);
+  const rcColFileRef = useRef<HTMLInputElement>(null);
+
+  const memberName = member ? member.fullName.split(' ')[0] || member.email : '';
+
+  const statusBadge = (
+    <button
+      id="btnStatusIssues"
+      type="button"
+      className={`status-badge ${status.allOk && status.isStable ? 'pass' : 'fail'}`}
+      onClick={onOpenStatusIssues}
+      title={tr('คลิกเพื่อดูรายการชิ้นส่วนที่ไม่ผ่านทั้งหมด', 'Click to view all status issues', 'ຄລິກເພື່ອເບິ່ງລາຍການທີ່ບໍ່ຜ່ານ')}
+    >
+      {status.allOk && status.isStable ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+      <span className="tabular">
+        {!status.isStable
+          ? tr('ไม่เสถียร', 'Unstable', 'ບໍ່ສະຖຽນ')
+          : status.allOk
+          ? `${tr('ผ่าน', 'Pass', 'ຜ່ານ')} · ${status.maxDC.toFixed(2)}`
+          : tr(`ไม่ผ่าน ${status.failCount}`, `${status.failCount} fail`, `ບໍ່ຜ່ານ ${status.failCount}`)}
+      </span>
+    </button>
+  );
+
+  const saveButton = (
+    <button
+      id="btnSaveProject"
+      type="button"
+      className={isMobile ? 'btn btn-icon' : 'btn btn-sm'}
+      disabled={saveState === 'saving'}
+      onClick={onSave}
+      title={tr('บันทึกโครงการ (Ctrl+S)', 'Save project (Ctrl+S)', 'ບັນທຶກໂຄງການ (Ctrl+S)')}
+    >
+      <Save size={isMobile ? 16 : 13} />
+      {!isMobile && <span className="tb-label">{tr('บันทึก', 'Save', 'ບັນທຶກ')}</span>}
+      {saveState === 'saved' ? <Check size={12} className="save-ok" /> : <span className="save-dot" />}
+    </button>
+  );
+
+  const projectItems = (
+    <>
+      <MenuSection title={projectName || tr('โครงการยังไม่ตั้งชื่อ', 'Untitled project', 'ໂຄງການຍັງບໍ່ມີຊື່')}>
+        <MenuItem icon={<FilePlus2 size={13} />} onSelect={onNewProject}>
+          {tr('สร้างโครงการใหม่...', 'New project...', 'ສ້າງໂຄງການໃໝ່...')}
+        </MenuItem>
+        <MenuItem icon={<Cloud size={13} />} onSelect={member ? onOpenCloud : onOpenAuth}>
+          {tr('เปิดโครงการบนคลาวด์', 'Open cloud project', 'ເປີດໂຄງການເທິງຄລາວ')}
+        </MenuItem>
+        <MenuItem icon={<Save size={13} />} hint="Ctrl+S" onSelect={onSave}>
+          {tr('บันทึกขึ้นคลาวด์', 'Save to cloud', 'ບັນທຶກຂຶ້ນຄລາວ')}
+        </MenuItem>
+        <MenuItem icon={<Copy size={13} />} onSelect={onSaveAs}>
+          {tr('บันทึกเป็นโครงการใหม่...', 'Save as new project...', 'ບັນທຶກເປັນໂຄງການໃໝ່...')}
+        </MenuItem>
+      </MenuSection>
+      <MenuSection title={tr('เชื่อมโยงกับ RC-FloorFEM', 'RC-FloorFEM Suite Exchange', 'ເຊື່ອມຕໍ່ RC-FloorFEM')}>
+        <MenuItem icon={<Upload size={13} />} onSelect={() => rcColFileRef.current?.click()}>
+          {tr('นำเข้าผังเสา RC (rc-columns.v1.json)', 'Import RC columns (.json)', 'ນຳເຂົ້າຜັງເສົາ RC (.json)')}
+        </MenuItem>
+        <MenuItem icon={<Download size={13} />} onSelect={onExportReactions}>
+          {tr('ส่งออกแรงหัวเสา (roof-reactions.v1.json)', 'Export roof reactions (.json)', 'ສົ່ງອອກແຮງຫົວເສົາ (.json)')}
+        </MenuItem>
+      </MenuSection>
+      <MenuSection title={tr('ไฟล์ในเครื่อง', 'Local files', 'ໄຟລ໌ໃນເຄື່ອງ')}>
+        <MenuItem icon={<Download size={13} />} onSelect={onExportProjectJSON}>
+          {tr('ดาวน์โหลดไฟล์โครงการ (.json)', 'Download project (.json)', 'ດາວໂຫຼດໂຄງການ (.json)')}
+        </MenuItem>
+        <MenuItem icon={<Upload size={13} />} onSelect={() => prjFileRef.current?.click()}>
+          {tr('เปิดไฟล์โครงการ (.json)', 'Open project (.json)', 'ເປີດໄຟລ໌ໂຄງການ (.json)')}
+        </MenuItem>
+      </MenuSection>
+    </>
+  );
+
+  const exportItems = (
+    <>
+      <MenuSection title={tr('ส่งออกเชื่อม RC-FloorFEM', 'RC-FloorFEM Sync', 'ເຊື່ອມ RC-FloorFEM')}>
+        <MenuItem icon={<Download size={13} />} tag="v1" onSelect={onExportReactions}>
+          {tr('แรงหัวเสา roof-reactions.v1.json', 'Roof Reactions (.json)', 'ແຮງຫົວເສົາ (.json)')}
+        </MenuItem>
+      </MenuSection>
+      <MenuSection title={tr('CAD / BIM & รายการคำนวณ', 'CAD / BIM & Deliverables', 'CAD / BIM & ລາຍງານ')}>
+        <MenuItem icon={<FileText size={13} />} onSelect={onPrintA4}>
+          {tr('พิมพ์ / PDF รายการคำนวณ (A4)', 'Print / PDF Report (A4)', 'ພິມລາຍການຄຳນວນ (A4)')}
+        </MenuItem>
+        <MenuItem icon={<FileSpreadsheet size={13} />} onSelect={() => onExportDXF(false)}>
+          {tr('AutoCAD 2D แปลนโครงสร้าง (.DXF)', 'AutoCAD 2D Plan (.DXF)', 'AutoCAD 2D (.DXF)')}
+        </MenuItem>
+        <MenuItem icon={<Box size={13} />} onSelect={() => onExportDXF(true)}>
+          {tr('AutoCAD 3D Wireframe (.DXF)', 'AutoCAD 3D Wireframe (.DXF)', 'AutoCAD 3D (.DXF)')}
+        </MenuItem>
+        <MenuItem icon={<Layers size={13} />} tag="BIM" onSelect={onExportIFC}>
+          {tr('openBIM IFC4 3D (.ifc)', 'openBIM IFC4 (.ifc)', 'openBIM IFC4 (.ifc)')}
+        </MenuItem>
+        <MenuItem icon={<FileSpreadsheet size={13} />} onSelect={onExportCSV}>
+          {tr('ตาราง BOQ ปริมาณเหล็ก (.CSV)', 'Steel BOQ Table (.CSV)', 'ຕາຕະລາງ BOQ (.CSV)')}
+        </MenuItem>
+      </MenuSection>
+    </>
+  );
+
+  const accountItems = (
+    <>
+      <MenuSection title={member ? member.email : tr('สมาชิก BuildSmart Suite', 'BuildSmart Suite Member', 'ສະມາຊິກ')}>
+        <MenuItem icon={member ? <Cloud size={13} /> : <User size={13} />} onSelect={member ? onOpenCloud : onOpenAuth}>
+          {member
+            ? tr('จัดการโครงการบนคลาวด์ / บัญชี', 'Cloud Projects & Account', 'ຈັດການໂຄງການ / ບັນຊີ')
+            : tr('เข้าสู่ระบบ / สมัครสมาชิก (Open Beta ฟรี)', 'Sign in / Register (Free Beta)', 'ເຂົ້າສູ່ລະບົບ / ສະໝັກ')}
+        </MenuItem>
+      </MenuSection>
+      <MenuSection title={tr('ภาษา / Language', 'Language', 'ພາສາ')}>
+        {(Object.keys(LOCALE_META) as Locale[]).map((code) => (
+          <MenuItem key={code} kind="radio" checked={locale === code} onSelect={() => setLocale(code)}>
+            {LOCALE_META[code].flag} {LOCALE_META[code].label}
+          </MenuItem>
+        ))}
+      </MenuSection>
+      <MenuSection title={tr('การแสดงผล', 'Appearance', 'ການສະແດງຜົນ')}>
+        <MenuItem icon={theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />} onSelect={onToggleTheme}>
+          {theme === 'dark'
+            ? tr('ใช้ธีมสว่าง (Light CAD)', 'Use Light Theme', 'ໃຊ້ທີມສະຫວ່າງ')
+            : tr('ใช้ธีมมืด (Dark CAD)', 'Use Dark Theme', 'ໃຊ້ທີມມືດ')}
+        </MenuItem>
+        <MenuItem icon={<BookOpen size={13} />} onSelect={onOpenGuide}>
+          {tr('คู่มือ & คีย์ลัด / อัปเดตใหม่', 'Guide, Shortcuts & Updates', 'ຄູ່ມື & ອັບເດດໃໝ່')}
+        </MenuItem>
+      </MenuSection>
+    </>
+  );
+
+  const hiddenInputs = (
+    <>
+      <input
+        ref={prjFileRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onImportProjectJSON(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={rcColFileRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onImportRcColumns(f);
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <header className="topbar no-print">
+        <div className="brand-mark" title={APP_VERSION_FULL}>
+          GO
+        </div>
+        <strong className="topbar-project">{projectName}</strong>
+        {statusBadge}
+        {saveButton}
+        {hiddenInputs}
+        <Menu
+          id="btnMobileMenu"
+          align="right"
+          hideCaret
+          triggerClassName="btn btn-icon"
+          ariaLabel={tr('คำสั่งทั้งหมด', 'All commands', 'ຄຳສັ່ງທັງໝົດ')}
+          label={<MoreHorizontal size={18} />}
+        >
+          <MenuSection title={tr('สลับโมดูล', 'Switch Module', 'ສະຫຼັບໂມດູນ')}>
+            <MenuItem kind="radio" checked={module === 'roof'} onSelect={() => onChangeModule('roof')}>
+              {tr('โครงหลังคา 3D Space Frame', '3D Steel Roof Frame', 'ໂຄງຫຼັງຄາ 3D')}
+            </MenuItem>
+            <MenuItem kind="radio" checked={module === 'truss'} onSelect={() => onChangeModule('truss')}>
+              {tr('โครงถัก 2D/3D Truss Studio', '2D/3D Steel Truss Studio', 'ໂຄງຖັກ Truss')}
+            </MenuItem>
+          </MenuSection>
+          <MenuSection title={tr('ออกแบบอัตโนมัติ & ย้อนกลับ', 'Auto-Design & History', 'ອອກແບບອັດຕະໂນມັດ')}>
+            <MenuItem icon={<Sparkles size={13} />} onSelect={onAutoOptimize}>
+              {tr('Auto-Pass ปรับหน้าตัดให้ผ่านอัตโนมัติ', 'Auto-Pass Optimize Sections', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}
+            </MenuItem>
+            <MenuItem icon={<Undo2 size={13} />} disabled={!canUndo} keepOpen onSelect={onUndo}>
+              {tr('ย้อนกลับ (Undo)', 'Undo', 'ຍ້ອນກັບ')}
+            </MenuItem>
+            <MenuItem icon={<Redo2 size={13} />} disabled={!canRedo} keepOpen onSelect={onRedo}>
+              {tr('ทำซ้ำ (Redo)', 'Redo', 'ເຮັດຊ້ຳ')}
+            </MenuItem>
+          </MenuSection>
+          {projectItems}
+          {exportItems}
+          {accountItems}
+        </Menu>
+      </header>
+    );
+  }
+
+  return (
+    <header className="topbar no-print">
+      {/* Zone 1: Brand + Module Switch + Project + Save + Undo/Redo */}
+      <div className="topbar-zone">
+        <div className="brand" title={APP_VERSION_FULL}>
+          <div className="brand-mark">GO</div>
+          <h1 className="brand-title">
+            GO SteelRoof <span>3D FEM</span>
+          </h1>
+          <span className="brand-tag">{APP_VERSION}</span>
+        </div>
+
+        <div className="mod-switch" role="group" aria-label={tr('เลือกโมดูล', 'Module switcher', 'ເລືອກໂມດູນ')}>
+          <button
+            type="button"
+            className={`mod-btn ${module === 'roof' ? 'active' : ''}`}
+            onClick={() => onChangeModule('roof')}
+          >
+            <Home size={12} /> {tr('โครงหลังคา', 'Roof', 'ຫຼັງຄາ')}
+          </button>
+          <button
+            type="button"
+            className={`mod-btn ${module === 'truss' ? 'active' : ''}`}
+            onClick={() => onChangeModule('truss')}
+          >
+            <Triangle size={12} /> {tr('โครงถัก', 'Truss', 'ໂຄງຖັກ')}
+          </button>
+        </div>
+
+        <Menu
+          id="btnProjectMenu"
+          ariaLabel={tr('โครงการ', 'Project', 'ໂຄງການ')}
+          label={
+            <>
+              <FolderOpen size={13} />
+              <span className="tb-label">{tr('โครงการ', 'Project', 'ໂຄງການ')}</span>
+            </>
+          }
+        >
+          {projectItems}
+        </Menu>
+        {saveButton}
+        {hiddenInputs}
+        <button
+          type="button"
+          className="btn btn-sm btn-icon"
+          disabled={!canUndo}
+          onClick={onUndo}
+          title={tr('ย้อนกลับ (Ctrl+Z)', 'Undo (Ctrl+Z)', 'ຍ້ອນກັບ')}
+        >
+          <Undo2 size={13} />
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-icon"
+          disabled={!canRedo}
+          onClick={onRedo}
+          title={tr('ทำซ้ำ (Ctrl+Y)', 'Redo (Ctrl+Y)', 'ເຮັດຊ້ຳ')}
+        >
+          <Redo2 size={13} />
+        </button>
+      </div>
+
+      {/* Zone 2: Workflow Steps + Pass/Fail Badge */}
+      <div className="topbar-zone">
+        <div className="workflow">
+          <span className="workflow-pill done">
+            <Check size={12} /> FEM
+          </span>
+          <ChevronRight size={12} className="workflow-sep" />
+          <button
+            id="btnAutoOptimize"
+            type="button"
+            className={`btn btn-sm ${!status.allOk ? 'btn-primary' : ''}`}
+            onClick={onAutoOptimize}
+            title={tr('ปรับขนาดหน้าตัดเหล็กอัตโนมัติให้ผ่านเกณฑ์ AISC 360-22', 'Auto-optimize steel sections to pass AISC 360-22', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}
+          >
+            <Sparkles size={12} /> {tr('ออกแบบอัตโนมัติ', 'Auto-Pass', 'ອອກແບບອັດຕະໂນມັດ')}
+          </button>
+        </div>
+        {statusBadge}
+      </div>
+
+      {/* Zone 3: Export + Help + Account */}
+      <div className="topbar-zone topbar-zone-end">
+        <Menu
+          id="btnExportMenu"
+          align="right"
+          ariaLabel={tr('ส่งออก', 'Export', 'ສົ່ງອອກ')}
+          label={
+            <>
+              <Download size={13} />
+              <span className="tb-label">{tr('ส่งออก', 'Export', 'ສົ່ງອອກ')}</span>
+            </>
+          }
+        >
+          {exportItems}
+        </Menu>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-icon"
+          onClick={onOpenGuide}
+          title={tr('คู่มือ & คีย์ลัด', 'Guide & Shortcuts', 'ຄູ່ມື')}
+        >
+          <HelpCircle size={14} />
+        </button>
+
+        <Menu
+          id="btnAccountMenu"
+          align="right"
+          ariaLabel={tr('บัญชีและการตั้งค่า', 'Account & Settings', 'ບັນຊີ')}
+          label={
+            <>
+              <User size={13} />
+              <span className="tb-label">{memberName || tr('บัญชี', 'Account', 'ບັນຊີ')}</span>
+            </>
+          }
+        >
+          {accountItems}
+        </Menu>
+      </div>
+    </header>
+  );
+};

@@ -41,12 +41,16 @@ export const SECTIONS: SteelSection[] = [
   { id: 'BOX-125x75x3.2', name: 'BOX 125×75×3.2', type: 'BOX', d: 125, b: 75, t: 3.2, A: 12.18, Ix: 263.0, Iy: 119.0, Sx: 42.1, Sy: 31.7, Zx: 50.7, Zy: 36.6, rx: 4.65, ry: 3.13, w: 9.56, priceKg: 34 },
   { id: 'BOX-150x75x3.2', name: 'BOX 150×75×3.2', type: 'BOX', d: 150, b: 75, t: 3.2, A: 13.78, Ix: 414.0, Iy: 141.0, Sx: 55.2, Sy: 37.6, Zx: 67.2, Zy: 43.2, rx: 5.48, ry: 3.20, w: 10.8, priceKg: 34 },
   { id: 'BOX-150x100x4.5', name: 'BOX 150×100×4.5', type: 'BOX', d: 150, b: 100, t: 4.5, A: 21.10, Ix: 669.0, Iy: 353.0, Sx: 89.2, Sy: 70.6, Zx: 107.0, Zy: 80.7, rx: 5.63, ry: 4.09, w: 16.6, priceKg: 34 },
+  { id: 'BOX-200x100x4.5', name: 'BOX 200×100×4.5', type: 'BOX', d: 200, b: 100, t: 4.5, A: 25.60, Ix: 1360.0, Iy: 454.0, Sx: 136.0, Sy: 90.8, Zx: 164.0, Zy: 103.0, rx: 7.29, ry: 4.21, w: 20.1, priceKg: 34 },
 
-  // Wide Flange / H-Beams (H)
+  // Wide Flange / H-Beams (H - Thai SYS Standard)
   { id: 'H-100x100x6x8', name: 'H-100×100×6×8', type: 'H', d: 100, b: 100, tw: 6, tf: 8, t: 8, A: 21.59, Ix: 378, Iy: 134, Sx: 75.6, Sy: 26.7, Zx: 86.4, Zy: 41.2, rx: 4.18, ry: 2.49, w: 17.2, priceKg: 36 },
   { id: 'H-125x125x6.5x9', name: 'H-125×125×6.5×9', type: 'H', d: 125, b: 125, tw: 6.5, tf: 9, t: 9, A: 30.00, Ix: 839, Iy: 293, Sx: 134.0, Sy: 46.9, Zx: 152.0, Zy: 72.1, rx: 5.29, ry: 3.13, w: 23.8, priceKg: 36 },
   { id: 'H-150x150x7x10', name: 'H-150×150×7×10', type: 'H', d: 150, b: 150, tw: 7, tf: 10, t: 10, A: 39.65, Ix: 1620, Iy: 563, Sx: 216.0, Sy: 75.1, Zx: 244.0, Zy: 115.0, rx: 6.39, ry: 3.77, w: 31.5, priceKg: 36 },
   { id: 'H-200x100x5.5x8', name: 'H-200×100×5.5×8', type: 'H', d: 200, b: 100, tw: 5.5, tf: 8, t: 8, A: 27.16, Ix: 1840, Iy: 134, Sx: 184.0, Sy: 26.8, Zx: 209.0, Zy: 42.1, rx: 8.23, ry: 2.22, w: 21.3, priceKg: 36 },
+  { id: 'H-250x125x6x9', name: 'H-250×125×6×9', type: 'H', d: 250, b: 125, tw: 6, tf: 9, t: 9, A: 37.66, Ix: 4050, Iy: 294, Sx: 324.0, Sy: 47.0, Zx: 367.0, Zy: 73.1, rx: 10.4, ry: 2.79, w: 29.6, priceKg: 36 },
+  { id: 'H-300x150x6.5x9', name: 'H-300×150×6.5×9', type: 'H', d: 300, b: 150, tw: 6.5, tf: 9, t: 9, A: 46.78, Ix: 7210, Iy: 508, Sx: 481.0, Sy: 67.7, Zx: 542.0, Zy: 105.0, rx: 12.4, ry: 3.29, w: 36.7, priceKg: 36 },
+  { id: 'H-200x200x8x12', name: 'H-200×200×8×12', type: 'H', d: 200, b: 200, tw: 8, tf: 12, t: 12, A: 63.53, Ix: 4720, Iy: 1600, Sx: 472.0, Sy: 160.0, Zx: 526.0, Zy: 244.0, rx: 8.62, ry: 5.02, w: 49.9, priceKg: 36 },
 
   // Equal Angles (L) & Double Angles (2L)
   { id: 'L-40x40x4', name: 'L-40×40×4', type: 'L', d: 40, b: 40, t: 4, A: 3.08, Ix: 4.47, Iy: 4.47, Sx: 1.55, Sy: 1.55, Zx: 2.75, Zy: 2.75, rx: 1.21, ry: 0.78, w: 2.42, priceKg: 33 },
@@ -74,10 +78,10 @@ export const SEC_MAP: Record<string, SteelSection> = Object.fromEntries(
 );
 
 export const DEFAULT_ROOF_SECS: Record<Exclude<RoofMemberGroup, 'strut'>, string> = {
-  eave: 'BOX-125x75x3.2',
+  eave: '2C-150x50x3.2',
   rafter: 'BOX-100x50x3.2',
   king: 'BOX-100x100x3.2',
-  ridge: 'BOX-150x75x3.2',
+  ridge: 'BOX-150x100x4.5',
   hip: '2C-125x50x3.2',
   valley: '2C-125x50x3.2',
   purlin: 'GC-100x50x15x1.2',

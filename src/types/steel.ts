@@ -2,6 +2,16 @@ export type DesignMethod = 'LRFD' | 'ASD';
 export type LoadCode = 'thai2566' | 'aisc' | 'both';
 export type SteelGradeId = 'SS400' | 'A36' | 'SS490' | 'SM490';
 export type SectionType = 'C' | 'Z' | '2C' | 'BOX' | 'H' | 'L' | '2L' | 'PIPE';
+export type RoofType = 'leanto' | 'gable' | 'hip' | 'manila' | 'L' | 'T';
+export type ViewMode3D = 'shaded' | 'hidden' | 'wireframe';
+export type ColorMode3D = 'group' | 'section' | 'dc';
+export type SaveState = 'local' | 'dirty' | 'saving' | 'saved';
+
+export interface ToastMessage {
+  id: number;
+  text: string;
+  type: 'info' | 'success' | 'warn' | 'error';
+}
 
 export type RoofMemberGroup =
   | 'eave'
@@ -96,9 +106,14 @@ export interface RoofElement {
 
 export interface RoofInputs {
   projectName?: string;
-  roofType: 'leanto' | 'gable' | 'hip';
+  engineer?: string;
+  licenseNo?: string;
+  roofType: RoofType;
   W: number;
   L: number;
+  wingW?: number;
+  wingL?: number;
+  manilaRatio?: number; // % (30..80)
   slopeDeg: number;
   oh: number;
   rafSp: number;
@@ -114,6 +129,14 @@ export interface RoofInputs {
   ll: number;      // kg/m^2
   wl: number;      // kg/m^2 (basic design wind pressure)
   sections: Record<Exclude<RoofMemberGroup, 'strut'>, string>;
+  /** Optional per-member section overrides keyed by member id */
+  memberOverrides?: Record<string, string>;
+  /** Optional world origin (m) from RC-FloorFEM rc-columns.v1.json for zero-offset round-trip export */
+  planOrigin?: { x: number; y: number };
+  /** Optional exact RC column coordinates relative to planOrigin */
+  customSupports?: Array<{ id: string; label: string; x: number; y: number }>;
+  /** Metadata label of imported RC storey */
+  importedFromLabel?: string;
 }
 
 export interface MemberForces {
@@ -195,6 +218,8 @@ export type TrussType = 'pratt' | 'howe' | 'warren' | 'fink' | 'flat-pratt' | 'm
 
 export interface TrussInputs {
   projectName?: string;
+  engineer?: string;
+  licenseNo?: string;
   type: TrussType;
   modelMode: 'truss' | 'frame';
   support: 'pin-roller' | 'pin-pin';
@@ -274,4 +299,21 @@ export interface TrussAnalysisResult {
   deflCm: number;
   deflAllowCm: number;
   deflPass: boolean;
+}
+
+export interface TrussGroupRecommendation {
+  group: TrussMemberGroup;
+  curSec: SteelSection;
+  bestSec: SteelSection;
+  worstDC: number;
+  bestDC: number;
+  status: 'fail' | 'over' | 'optimal';
+  diffKg: number;
+}
+
+export interface SuiteProjectState {
+  version: string;
+  module: 'roof' | 'truss';
+  roofInp: RoofInputs;
+  trussInp: TrussInputs;
 }

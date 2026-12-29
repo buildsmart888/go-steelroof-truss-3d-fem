@@ -1,7 +1,7 @@
 {
   "name": "go-steelroof-truss-3d-fem",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.9.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.0",
+    "@types/katex": "^0.16.8",
+    "katex": "^0.19.4",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

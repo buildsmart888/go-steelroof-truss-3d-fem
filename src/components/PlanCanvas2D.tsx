@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import type { RoofModel } from '../engine/fem3dSolver';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { useI18n } from '../i18n/I18nContext';
 import type {
   RoofAnalysisResult,
   RoofMemberGroup,
@@ -14,7 +16,7 @@ const ROOF_CSS: Record<RoofMemberGroup, string> = {
   ridge: '#7c3aed',
   hip: '#e11d48',
   valley: '#0891b2',
-  purlin: '#64748b',
+  purlin: '#94a3b8',
   strut: '#9333ea',
 };
 
@@ -39,70 +41,103 @@ export default function PlanCanvas2D({
   selectedId,
   onSelectMember,
 }: PlanCanvas2DProps) {
+  const isMobile = useIsMobile();
+  const { tr } = useI18n();
   const [showReactions, setShowReactions] = useState(true);
-  const [showLabels, setShowLabels] = useState(true);
+  const [showLabels, setShowLabels] = useState(false);
+  const [showPurlins, setShowPurlins] = useState(true);
   const [zoom, setZoom] = useState(1.0);
 
   const bg = theme === 'dark' ? '#020617' : '#ffffff';
   const ink = theme === 'dark' ? '#e2e8f0' : '#0f172a';
+  const mutedInk = theme === 'dark' ? '#94a3b8' : '#475569';
   const gridColor = theme === 'dark' ? '#1e293b' : '#e2e8f0';
 
   if (mode === 'roof' && roofModel && roofResult) {
-    const { nodes, supports, inp } = roofModel;
-    const pad = 2.2;
-    const minX = -inp.oh - pad;
-    const maxX = inp.W + inp.oh + pad;
-    const minY = -pad;
-    const maxY = inp.L + pad;
-    const spanX = maxX - minX;
-    const spanY = maxY - minY;
-    const vbW = 900;
-    const vbH = 580;
-    const sc = Math.min((vbW - 80) / spanX, (vbH - 80) / spanY) * zoom;
-    const ox = (vbW - spanX * sc) / 2 - minX * sc;
-    const oy = (vbH - spanY * sc) / 2 - minY * sc;
+    const { nodes, supports } = roofModel;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const padX = Math.max(1.2, (maxX - minX) * 0.14);
+    const padY = Math.max(1.2, (maxY - minY) * 0.14);
+    const bMinX = minX - padX;
+    const bMaxX = maxX + padX;
+    const bMinY = minY - padY;
+    const bMaxY = maxY + padY;
+    const spanX = Math.max(1, bMaxX - bMinX);
+    const spanY = Math.max(1, bMaxY - bMinY);
+
+    const vbW = isMobile ? 640 : 960;
+    const vbH = isMobile ? 760 : 620;
+    const sc = Math.min((vbW - 56) / spanX, (vbH - 96) / spanY) * zoom;
+    const ox = (vbW - spanX * sc) / 2 - bMinX * sc;
+    const oy = (vbH - spanY * sc) / 2 - bMinY * sc;
     const sx = (x: number) => ox + x * sc;
     const sy = (y: number) => vbH - (oy + y * sc);
 
+    // Distinct support grid coordinates for crisp architectural gridlines
+    const gridXs = Array.from(new Set(supports.map((s) => Number(s.x.toFixed(2))))).sort((a, b) => a - b);
+    const gridYs = Array.from(new Set(supports.map((s) => Number(s.y.toFixed(2))))).sort((a, b) => a - b);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+
+    // Draw order: purlins first (underneath), then rafters, then eave/ridge/hip/valley on top
+    const drawOrder = (g: RoofMemberGroup) =>
+      g === 'purlin' ? 0 : g === 'king' || g === 'strut' ? 1 : g === 'rafter' ? 2 : 3;
+    const orderedElems = [...roofResult.elemResults]
+      .filter((e) => showPurlins || e.group !== 'purlin')
+      .sort((a, b) => drawOrder(a.group) - drawOrder(b.group));
+
     return (
-      <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 480, background: bg }}>
+      <div className="viewport-stage" style={{ background: bg }}>
         <div className="viewport-toolbar">
-          <button className={`btn-sm ${showReactions ? 'active' : ''}`} onClick={() => setShowReactions((v) => !v)}>
-            แรงปฏิกิริยาหัวเสา (SLS)
+          <button type="button" className={`btn-sm ${showReactions ? 'active' : ''}`} onClick={() => setShowReactions((v) => !v)}>
+            {tr('แรงหัวเสา', 'Reactions')}
           </button>
-          <button className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
-            ป้ายชื่อชิ้นส่วน
+          <button type="button" className={`btn-sm ${showPurlins ? 'active' : ''}`} onClick={() => setShowPurlins((v) => !v)}>
+            {tr('แป', 'Purlins')}
+          </button>
+          <button type="button" className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
+            {tr('ชื่อชิ้นส่วน', 'Labels')}
           </button>
           <span className="toolbar-sep" />
-          <button className="btn-sm" onClick={() => setZoom((z) => Math.max(0.5, z - 0.15))}>−</button>
-          <button className="btn-sm" onClick={() => setZoom(1.0)}>Fit</button>
-          <button className="btn-sm" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))}>+</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}>−</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom(1.0)}>Fit</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))}>+</button>
         </div>
 
-        <svg viewBox={`0 0 ${vbW} ${vbH}`} style={{ width: '100%', height: '100%', minHeight: 480 }}>
-          {/* Grid lines */}
-          {[0, inp.W / 2, inp.W].map((gx, i) => (
+        <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" className="plan-svg">
+          {/* Column Grid lines */}
+          {gridXs.map((gx, i) => (
             <g key={`gx-${i}`}>
-              <line x1={sx(gx)} y1={24} x2={sx(gx)} y2={vbH - 24} stroke={gridColor} strokeDasharray="4,4" />
-              <text x={sx(gx)} y={18} textAnchor="middle" fill={ink} fontSize={11} fontWeight={700}>
-                X={gx.toFixed(1)}m
+              <line x1={sx(gx)} y1={44} x2={sx(gx)} y2={vbH - 22} stroke={gridColor} strokeDasharray="4,4" />
+              <text x={sx(gx)} y={36} textAnchor="middle" fill={mutedInk} fontSize={10.5} fontWeight={700}>
+                {gx.toFixed(1)}m
               </text>
             </g>
           ))}
-          {[0, inp.L / 2, inp.L].map((gy, i) => (
+          {gridYs.map((gy, i) => (
             <g key={`gy-${i}`}>
-              <line x1={24} y1={sy(gy)} x2={vbW - 24} y2={sy(gy)} stroke={gridColor} strokeDasharray="4,4" />
-              <text x={14} y={sy(gy) + 4} fill={ink} fontSize={10} fontWeight={600}>
+              <line x1={38} y1={sy(gy)} x2={vbW - 18} y2={sy(gy)} stroke={gridColor} strokeDasharray="4,4" />
+              <text x={6} y={sy(gy) + 4} fill={mutedInk} fontSize={10} fontWeight={600}>
                 {gy.toFixed(1)}m
               </text>
             </g>
           ))}
 
           {/* Structural members */}
-          {roofResult.elemResults.map((e) => {
+          {orderedElems.map((e) => {
             const a = nodes[e.n1];
             const b = nodes[e.n2];
             const isSel = e.id === selectedId;
+            const isPurlin = e.group === 'purlin';
             const stroke = isSel ? '#eab308' : !e.pass ? '#e11d48' : ROOF_CSS[e.group];
             const mx = (sx(a.x) + sx(b.x)) / 2;
             const my = (sy(a.y) + sy(b.y)) / 2;
@@ -114,10 +149,11 @@ export default function PlanCanvas2D({
                   x2={sx(b.x)}
                   y2={sy(b.y)}
                   stroke={stroke}
-                  strokeWidth={isSel ? 5 : e.group === 'eave' || e.group === 'ridge' ? 3.2 : 2.1}
+                  strokeWidth={isSel ? 5.5 : isPurlin ? 1.15 : e.group === 'eave' || e.group === 'ridge' || e.group === 'hip' || e.group === 'valley' ? 3.2 : 2.1}
+                  strokeOpacity={isPurlin && !isSel ? 0.65 : 1}
                   strokeLinecap="round"
                 />
-                {showLabels && e.group !== 'king' && (
+                {showLabels && !isPurlin && e.group !== 'king' && (
                   <text x={mx} y={my - 4} textAnchor="middle" fill={ink} fontSize={8.5} fontWeight={600}>
                     {e.id}
                   </text>
@@ -126,26 +162,34 @@ export default function PlanCanvas2D({
             );
           })}
 
-          {/* Column Supports & Reactions */}
+          {/* Column Supports & Smart Non-overlapping Reactions */}
           {supports.map((s) => {
             const rSls = roofResult.reactionsByCase['SLS']?.[s.id]?.Rz ?? 0;
+            const dx = s.x < cx ? -1 : 1;
+            const dy = s.y < cy ? 1 : -1;
+            const px = sx(s.x);
+            const py = sy(s.y);
+            const boxW = 68;
+            const boxH = 18;
+            const bx = px + (dx < 0 ? -boxW - 6 : 6);
+            const by = py + (dy > 0 ? 7 : -boxH - 7);
             return (
               <g key={s.id}>
-                <circle cx={sx(s.x)} cy={sy(s.y)} r={6.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.8} />
+                <circle cx={px} cy={py} r={5.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.6} />
                 {showReactions && (
                   <g>
                     <rect
-                      x={sx(s.x) - 34}
-                      y={sy(s.y) + 9}
-                      width={68}
-                      height={17}
-                      rx={3}
+                      x={bx}
+                      y={by}
+                      width={boxW}
+                      height={boxH}
+                      rx={4}
                       fill={theme === 'dark' ? '#0f172a' : '#fef2f2'}
                       stroke="#ef4444"
-                      strokeWidth={0.8}
+                      strokeWidth={0.9}
                     />
-                    <text x={sx(s.x)} y={sy(s.y) + 21} textAnchor="middle" fill="#dc2626" fontSize={9.5} fontWeight={700}>
-                      {s.label}: {Math.round(rSls)} kg
+                    <text x={bx + boxW / 2} y={by + 12.5} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={9.5} fontWeight={700}>
+                      {s.label}: {Math.round(rSls)}
                     </text>
                   </g>
                 )}
@@ -162,13 +206,13 @@ export default function PlanCanvas2D({
     const { nodes, inp } = trussModel;
     const xs = nodes.map((n) => n.x);
     const zs = nodes.map((n) => n.z);
-    const minX = Math.min(...xs) - 1.0;
-    const maxX = Math.max(...xs) + 1.0;
-    const minZ = Math.min(...zs) - 0.8;
-    const maxZ = Math.max(...zs) + 1.0;
-    const vbW = 900;
-    const vbH = 480;
-    const sc = Math.min((vbW - 100) / (maxX - minX), (vbH - 110) / (maxZ - minZ)) * zoom;
+    const minX = Math.min(...xs) - 0.8;
+    const maxX = Math.max(...xs) + 0.8;
+    const minZ = Math.min(...zs) - 0.7;
+    const maxZ = Math.max(...zs) + 0.9;
+    const vbW = 920;
+    const vbH = 520;
+    const sc = Math.min((vbW - 76) / Math.max(1, maxX - minX), (vbH - 110) / Math.max(1, maxZ - minZ)) * zoom;
     const ox = (vbW - (maxX - minX) * sc) / 2 - minX * sc;
     const oy = (vbH - (maxZ - minZ) * sc) / 2 - minZ * sc;
     const sx = (x: number) => ox + x * sc;
@@ -176,18 +220,18 @@ export default function PlanCanvas2D({
     const rSls = trussResult.reactByCase['SLS'];
 
     return (
-      <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 480, background: bg }}>
+      <div className="viewport-stage" style={{ background: bg }}>
         <div className="viewport-toolbar">
-          <button className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
-            แสดงแรงในแกน P (kgf)
+          <button type="button" className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
+            {tr('แรงในแกน P (kgf)', 'Axial P (kgf)')}
           </button>
           <span className="toolbar-sep" />
-          <button className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}>−</button>
-          <button className="btn-sm" onClick={() => setZoom(1.0)}>Fit</button>
-          <button className="btn-sm" onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}>+</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}>−</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom(1.0)}>Fit</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}>+</button>
         </div>
 
-        <svg viewBox={`0 0 ${vbW} ${vbH}`} style={{ width: '100%', height: '100%', minHeight: 480 }}>
+        <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" className="plan-svg">
           {trussResult.memberResults.map((m) => {
             const a = nodes[m.n1];
             const b = nodes[m.n2];
@@ -197,8 +241,8 @@ export default function PlanCanvas2D({
               : !m.pass
               ? '#dc2626'
               : m.P < 0
-              ? '#e11d48' // compression
-              : '#2563eb'; // tension
+              ? '#e11d48'
+              : '#2563eb';
             const mx = (sx(a.x) + sx(b.x)) / 2;
             const mz = (sz(a.z) + sz(b.z)) / 2;
             return (
@@ -209,13 +253,12 @@ export default function PlanCanvas2D({
                   x2={sx(b.x)}
                   y2={sz(b.z)}
                   stroke={stroke}
-                  strokeWidth={isSel ? 5.5 : 3.2}
+                  strokeWidth={isSel ? 5.5 : 3.4}
                   strokeLinecap="round"
                 />
                 {showLabels && (
                   <text x={mx} y={mz - 5} textAnchor="middle" fill={ink} fontSize={9.5} fontWeight={700}>
-                    {m.id} ({m.P >= 0 ? '+' : ''}
-                    {Math.round(m.P)})
+                    {m.id} ({m.P >= 0 ? '+' : ''}{Math.round(m.P)})
                   </text>
                 )}
               </g>
@@ -223,10 +266,9 @@ export default function PlanCanvas2D({
           })}
 
           {nodes.map((nd) => (
-            <circle key={nd.id} cx={sx(nd.x)} cy={sz(nd.z)} r={3.5} fill={ink} />
+            <circle key={nd.id} cx={sx(nd.x)} cy={sz(nd.z)} r={3.6} fill={ink} />
           ))}
 
-          {/* Left & Right supports */}
           {[
             { nd: nodes[trussModel.supLeftId], lbl: `RL = ${Math.round(rSls.left.Rz)} kg` },
             { nd: nodes[trussModel.supRightId], lbl: `RR = ${Math.round(rSls.right.Rz)} kg` },
@@ -236,14 +278,17 @@ export default function PlanCanvas2D({
                 points={`${sx(sp.nd.x)},${sz(sp.nd.z) + 4} ${sx(sp.nd.x) - 10},${sz(sp.nd.z) + 20} ${sx(sp.nd.x) + 10},${sz(sp.nd.z) + 20}`}
                 fill="#ef4444"
               />
-              <text x={sx(sp.nd.x)} y={sz(sp.nd.z) + 36} textAnchor="middle" fill="#dc2626" fontSize={11} fontWeight={800}>
+              <text x={sx(sp.nd.x)} y={sz(sp.nd.z) + 37} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={11.5} fontWeight={800}>
                 {sp.lbl}
               </text>
             </g>
           ))}
 
-          <text x={vbW / 2} y={vbH - 14} textAnchor="middle" fill={ink} fontSize={11} fontWeight={600}>
-            สีแดง = แรงอัด (Compression) · สีน้ำเงิน = แรงดึง (Tension) · Span = {inp.span} ม. · Rise = {inp.rise} ม.
+          <text x={vbW / 2} y={vbH - 14} textAnchor="middle" fill={mutedInk} fontSize={11} fontWeight={600}>
+            {tr(
+              `แดง = แรงอัด · น้ำเงิน = แรงดึง · Span ${inp.span} ม. · Rise ${inp.rise} ม.`,
+              `Red = Compression · Blue = Tension · Span ${inp.span}m · Rise ${inp.rise}m`
+            )}
           </text>
         </svg>
       </div>

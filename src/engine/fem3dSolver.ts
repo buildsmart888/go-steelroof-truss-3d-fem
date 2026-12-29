@@ -203,21 +203,36 @@ function solveLDLT(
 }
 
 /**
- * Build a clean parametric 3D steel roof model (Gable, Lean-to, or Hip)
- * with proper column supports, eaves, tie beams, king posts, ridge, and rafters.
+ * Build a complete parametric 3D steel roof model:
+ * - 6 roof shapes: Lean-to, Gable, Hip, Manila, L-Shape, T-Shape
+ * - Full overhang tails (`oh`) on ALL rafters, hip rafters, jack rafters, and gable ends
+ * - Continuous 360-degree 3D purlins cleanly sharing exact FEM nodes with every common/jack/hip rafter
+ * - Exact RC-FloorFEM column coordinates when `customSupports` is provided
  */
 export function buildRoofModel(inp: RoofInputs): RoofModel {
   const nodes: Node3D[] = [];
   const elems: RoofElement[] = [];
   const supports: Support3D[] = [];
+  const elemSet = new Set<string>();
 
   const getOrAddNode = (x: number, y: number, z: number): number => {
     for (const nd of nodes) {
-      if (Math.hypot(nd.x - x, nd.y - y, nd.z - z) < 1e-3) return nd.id;
+      if (Math.hypot(nd.x - x, nd.y - y, nd.z - z) < 0.012) return nd.id;
     }
     const id = nodes.length;
     nodes.push({ id, x, y, z, label: `N${id + 1}` });
     return id;
+  };
+
+  const uniqueSorted = (vals: number[], tol = 0.025): number[] => {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const out: number[] = [];
+    for (const v of sorted) {
+      if (out.length === 0 || Math.abs(v - out[out.length - 1]) > tol) {
+        out.push(Number(v.toFixed(4)));
+      }
+    }
+    return out;
   };
 
   const cnt: Record<RoofMemberGroup, number> = {
@@ -234,136 +249,356 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
     tribW = 0,
     designSpan?: number,
     isOverhang = false,
-    unbracedLbM?: number
+    unbracedLbM?: number,
+    roofNormal?: [number, number, number]
   ) => {
     if (n1 === n2) return;
+    const key = n1 < n2 ? `${n1}_${n2}` : `${n2}_${n1}`;
+    if (elemSet.has(key)) return;
     const p1 = nodes[n1];
     const p2 = nodes[n2];
     const L = Math.hypot(p2.x - p1.x, p2.y - p1.y, p2.z - p1.z);
-    if (L < 0.05) return;
+    if (L < 0.04) return;
+    elemSet.add(key);
     cnt[group]++;
+    const id = `${codeMap[group]}${cnt[group]}`;
     const secKey = group === 'strut' ? 'king' : group;
+    const secId = inp.memberOverrides?.[id] || inp.sections[secKey];
     elems.push({
-      id: `${codeMap[group]}${cnt[group]}`,
+      id,
       group,
       n1,
       n2,
       L,
-      secId: inp.sections[secKey],
+      secId,
       tribW,
       designSpan: designSpan ?? L,
       isOverhang,
       unbracedLbM,
+      roofNormal,
     });
+  };
+
+  const addPointChain = (
+    pts: Array<[number, number, number]>,
+    group: RoofMemberGroup,
+    tribFn: (i: number) => number,
+    designSpanFn: (i: number) => number,
+    isOverhangFn: (i: number) => boolean,
+    unbracedLbM?: number
+  ): number[] => {
+    const ids = pts.map(([x, y, z]) => getOrAddNode(x, y, z));
+    for (let i = 0; i < ids.length - 1; i++) {
+      addElem(ids[i], ids[i + 1], group, tribFn(i), designSpanFn(i), isOverhangFn(i), unbracedLbM);
+    }
+    return ids;
+  };
+
+  // Connect all existing nodes lying on a line (constant axis + constant z) into purlin elements
+  const connectNodesOnLine = (
+    axis: 'x' | 'y',
+    fixedCoord: number,
+    zTarget: number,
+    rangeMin: number,
+    rangeMax: number,
+    tribW: number,
+    designSpan: number,
+    roofNormal?: [number, number, number],
+    skipMidFn?: (mid: number) => boolean
+  ) => {
+    const matched = nodes.filter((n) => {
+      const coord = axis === 'x' ? n.x : n.y;
+      const run = axis === 'x' ? n.y : n.x;
+      return (
+        Math.abs(coord - fixedCoord) < 0.02 &&
+        Math.abs(n.z - zTarget) < 0.025 &&
+        run >= rangeMin - 0.02 &&
+        run <= rangeMax + 0.02
+      );
+    });
+    matched.sort((a, b) => (axis === 'x' ? a.y - b.y : a.x - b.x));
+    for (let i = 0; i < matched.length - 1; i++) {
+      const a = matched[i];
+      const b = matched[i + 1];
+      const mid = axis === 'x' ? (a.y + b.y) / 2 : (a.x + b.x) / 2;
+      if (skipMidFn && skipMidFn(mid)) continue;
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      if (segLen < 0.04) continue;
+      addElem(a.id, b.id, 'purlin', tribW, Math.max(segLen, designSpan), false, 0, roofNormal);
+    }
   };
 
   const W = inp.W;
   const L = inp.L;
-  const tanS = Math.tan((inp.slopeDeg * Math.PI) / 180);
-  const nY = Math.max(2, Math.round(L / Math.max(0.6, inp.rafSp)));
+  const oh = Math.max(0, inp.oh || 0);
+  const slopeRad = (inp.slopeDeg * Math.PI) / 180;
+  const tanS = Math.tan(slopeRad);
+  const cosS = Math.cos(slopeRad);
+  const sinS = Math.sin(slopeRad);
+  const nLeftSlope: [number, number, number] = [-sinS, 0, cosS];
+  const nRightSlope: [number, number, number] = [sinS, 0, cosS];
+  const nFrontSlope: [number, number, number] = [0, -sinS, cosS];
+  const nRearSlope: [number, number, number] = [0, sinS, cosS];
+  const rafSp = Math.max(0.6, inp.rafSp);
+  const nY = Math.max(2, Math.round(L / rafSp));
   const dy = L / nY;
   const nColY = Math.max(1, Math.round(L / Math.max(2.0, inp.colSp)));
   const colStepY = L / nColY;
-  const lbRafter = inp.enablePurlin ? inp.purSp : undefined;
+  const purSp = Math.max(0.5, inp.purSp || 1.0);
+  const lbRafter = inp.enablePurlin ? purSp : undefined;
 
   // Perimeter column supports along left (x=0) and right (x=W) eaves
-  const supCoords: Array<[number, number]> = [];
-  for (let i = 0; i <= nColY; i++) {
-    const y = Number((i * colStepY).toFixed(4));
-    supCoords.push([0, y], [W, y]);
-  }
-  supCoords.forEach(([sx, sy], idx) => {
-    const nid = getOrAddNode(sx, sy, 0);
-    supports.push({ id: `S${idx + 1}`, nodeId: nid, x: sx, y: sy, z: 0, label: `C${idx + 1}` });
-  });
+  const customEaveCols =
+    inp.customSupports && inp.customSupports.length >= 2
+      ? inp.customSupports.filter((c) => Math.abs(c.x) <= 0.15 || Math.abs(c.x - W) <= 0.15)
+      : [];
 
-  // Collect all unique Y stations (rafter stations + column stations)
   const ySet = new Set<number>();
-  for (let i = 0; i <= nY; i++) ySet.add(Number((i * dy).toFixed(4)));
-  for (let i = 0; i <= nColY; i++) ySet.add(Number((i * colStepY).toFixed(4)));
-  const yStations = Array.from(ySet).sort((a, b) => a - b);
 
-  // Longitudinal eave beams on x=0 and x=W
-  for (let i = 0; i < yStations.length - 1; i++) {
-    const y1 = yStations[i];
-    const y2 = yStations[i + 1];
-    addElem(getOrAddNode(0, y1, 0), getOrAddNode(0, y2, 0), 'eave', 0, colStepY);
-    addElem(getOrAddNode(W, y1, 0), getOrAddNode(W, y2, 0), 'eave', 0, colStepY);
+  let colYStations: number[];
+  if (customEaveCols.length >= 2) {
+    customEaveCols.forEach((c, idx) => {
+      const sx = Math.abs(c.x) <= 0.15 ? 0 : Math.abs(c.x - W) <= 0.15 ? W : c.x;
+      const sy = Number(c.y.toFixed(4));
+      const nid = getOrAddNode(sx, sy, 0);
+      supports.push({ id: `S${idx + 1}`, nodeId: nid, x: sx, y: sy, z: 0, label: c.label || c.id });
+      ySet.add(sy);
+    });
+    colYStations = uniqueSorted(customEaveCols.map((c) => c.y));
+  } else {
+    const supCoords: Array<[number, number]> = [];
+    for (let i = 0; i <= nColY; i++) {
+      const y = Number((i * colStepY).toFixed(4));
+      supCoords.push([0, y], [W, y]);
+      ySet.add(y);
+    }
+    supCoords.forEach(([sx, sy], idx) => {
+      const nid = getOrAddNode(sx, sy, 0);
+      supports.push({ id: `S${idx + 1}`, nodeId: nid, x: sx, y: sy, z: 0, label: `C${idx + 1}` });
+    });
+    colYStations = Array.from({ length: nColY + 1 }, (_, i) => Number((i * colStepY).toFixed(4)));
   }
 
   if (inp.roofType === 'leanto') {
+    for (let i = 0; i <= nY; i++) ySet.add(Number((i * dy).toFixed(4)));
+    const yStations = uniqueSorted(Array.from(ySet));
+
     const hHigh = W * tanS;
-    const highColIds: number[] = [];
-    for (let i = 0; i <= nColY; i++) {
-      const y = Number((i * colStepY).toFixed(4));
-      const bot = getOrAddNode(W, y, 0);
-      const top = getOrAddNode(W, y, hHigh);
-      highColIds.push(top);
-      addElem(bot, top, 'king', 0, hHigh);
+    const rafSpan = Math.hypot(W, hHigh);
+    const nPurSlope = inp.enablePurlin ? Math.max(2, Math.round(rafSpan / purSp)) : 1;
+    const actualPurStep = rafSpan / nPurSlope;
+    const ohSlopeLen = oh / cosS;
+    const nPurOh = oh > 0.05 ? (inp.enablePurlin ? Math.max(1, Math.round(ohSlopeLen / purSp)) : 1) : 0;
+    const ohStep = nPurOh > 0 ? ohSlopeLen / nPurOh : 0;
+
+    // Purlin horizontal x stations across low overhang, main slope, and high overhang
+    const xOhL = nPurOh > 0 ? Array.from({ length: nPurOh }, (_, k) => -oh + (k / nPurOh) * oh) : [];
+    const xSlopeInt = Array.from({ length: nPurSlope - 1 }, (_, k) => ((k + 1) / nPurSlope) * W);
+    const xOhR = nPurOh > 0 ? Array.from({ length: nPurOh }, (_, k) => W + ((k + 1) / nPurOh) * oh) : [];
+    const xAllRafter = uniqueSorted([...xOhL, 0, ...xSlopeInt, W, ...xOhR]);
+
+    const eaveTrib = inp.enablePurlin ? 0.5 * (actualPurStep + ohStep) : 0;
+    for (let i = 0; i < yStations.length - 1; i++) {
+      addElem(getOrAddNode(0, yStations[i], 0), getOrAddNode(0, yStations[i + 1], 0), 'eave', eaveTrib, colStepY);
+      addElem(getOrAddNode(W, yStations[i], 0), getOrAddNode(W, yStations[i + 1], 0), 'eave', 0, colStepY);
     }
+
+    colYStations.forEach((y) => {
+      addElem(getOrAddNode(W, y, 0), getOrAddNode(W, y, hHigh), 'king', 0, hHigh);
+    });
+    const ridgeYs = oh > 0.05 ? uniqueSorted([-oh, ...yStations, L + oh]) : yStations;
+    for (let i = 0; i < ridgeYs.length - 1; i++) {
+      const isOhEnd = ridgeYs[i] < -1e-3 || ridgeYs[i + 1] > L + 1e-3;
+      addElem(
+        getOrAddNode(W, ridgeYs[i], hHigh),
+        getOrAddNode(W, ridgeYs[i + 1], hHigh),
+        'ridge',
+        eaveTrib,
+        isOhEnd ? oh : colStepY,
+        isOhEnd
+      );
+    }
+    // Low-eave gable outriggers when oh > 0.05
+    if (oh > 0.05) {
+      addElem(getOrAddNode(0, -oh, 0), getOrAddNode(0, 0, 0), 'eave', eaveTrib, oh, true);
+      addElem(getOrAddNode(0, L, 0), getOrAddNode(0, L + oh, 0), 'eave', eaveTrib, oh, true);
+    }
+
+    const rafterYs = oh > 0.05 ? uniqueSorted([-oh, ...Array.from({ length: nY + 1 }, (_, i) => i * dy), L + oh]) : Array.from({ length: nY + 1 }, (_, i) => Number((i * dy).toFixed(4)));
+    rafterYs.forEach((y, idx) => {
+      const prevGap = idx > 0 ? y - rafterYs[idx - 1] : dy;
+      const nextGap = idx < rafterYs.length - 1 ? rafterYs[idx + 1] - y : dy;
+      const trib = (prevGap + nextGap) * 0.5;
+      const rafTrib = inp.enablePurlin ? 0 : trib;
+      const pts: Array<[number, number, number]> = xAllRafter.map((x) => [x, y, x * tanS]);
+      addPointChain(
+        pts,
+        'rafter',
+        () => rafTrib,
+        (k) => (xAllRafter[k] < -1e-3 || xAllRafter[k + 1] > W + 1e-3 ? oh : rafSpan),
+        (k) => xAllRafter[k] < -1e-3 || xAllRafter[k + 1] > W + 1e-3,
+        lbRafter
+      );
+      if (Math.abs(y) < 1e-3 || Math.abs(y - L) < 1e-3) {
+        addElem(getOrAddNode(0, y, 0), getOrAddNode(W, y, 0), 'eave', 0, W);
+      }
+    });
+
+    if (inp.enablePurlin) {
+      const yMin = oh > 0.05 ? -oh : 0;
+      const yMax = oh > 0.05 ? L + oh : L;
+      xOhL.forEach((x, idx) => {
+        const ptrib = idx === 0 ? 0.5 * ohStep : ohStep;
+        connectNodesOnLine('x', x, x * tanS, yMin, yMax, ptrib, dy, nLeftSlope);
+      });
+      xSlopeInt.forEach((x) => {
+        connectNodesOnLine('x', x, x * tanS, yMin, yMax, actualPurStep, dy, nLeftSlope);
+      });
+      xOhR.forEach((x, idx) => {
+        const ptrib = idx === xOhR.length - 1 ? 0.5 * ohStep : ohStep;
+        connectNodesOnLine('x', x, x * tanS, yMin, yMax, ptrib, dy, nLeftSlope);
+      });
+    }
+  } else {
+    // Gable, Hip, Manila, L-Shape, T-Shape (main body along Y, symmetric ridge at x = W/2)
+    const halfW = W / 2;
+    const hRidge = halfW * tanS;
+    const isHip = (inp.roofType === 'hip' || inp.roofType === 'L' || inp.roofType === 'T') && L >= W - 0.01;
+    const isManila = inp.roofType === 'manila' && L > W;
+    const manilaFrac = Math.max(0.3, Math.min(0.8, (inp.manilaRatio ?? 55) / 100));
+    const hipSetback = isHip ? Math.min(halfW, L / 2) : isManila ? Math.min(halfW * manilaFrac, L * 0.35) : 0;
+    const yHip1 = Number(hipSetback.toFixed(4));
+    const yHip2 = Number((L - hipSetback).toFixed(4));
+
+    // Slope & overhang purlin contour distances `s` inward from wall line (s = -oh at fascia, s = 0 at wall, s = halfW at ridge)
+    const rafSpan = Math.hypot(halfW, hRidge);
+    const nPurSlope = inp.enablePurlin ? Math.max(2, Math.round(rafSpan / purSp)) : 1;
+    const actualPurStep = rafSpan / nPurSlope;
+    const ohSlopeLen = oh / cosS;
+    const nPurOh = oh > 0.05 ? (inp.enablePurlin ? Math.max(1, Math.round(ohSlopeLen / purSp)) : 1) : 0;
+    const ohStep = nPurOh > 0 ? ohSlopeLen / nPurOh : 0;
+
+    const sOh: number[] =
+      nPurOh > 0
+        ? Array.from({ length: nPurOh }, (_, k) => Number((-oh + (k / nPurOh) * oh).toFixed(4)))
+        : [];
+    const sSlopeInt: number[] =
+      nPurSlope > 1
+        ? Array.from({ length: nPurSlope - 1 }, (_, k) => Number((((k + 1) / nPurSlope) * halfW).toFixed(4)))
+        : [];
+    const purlinS: number[] = inp.enablePurlin ? [...sOh, ...sSlopeInt] : [];
+
+    // Wing geometry for L-Shape / T-Shape
+    const wingW = Math.min(W, Math.max(3, inp.wingW ?? 4.0));
+    const wingL = Math.max(3, inp.wingL ?? 5.0);
+    const hasWing = inp.roofType === 'L' || inp.roofType === 'T';
+    const yWingStart = inp.roofType === 'T' ? Number(((L - wingW) / 2).toFixed(4)) : 0;
+    const yWingEnd = Number(Math.min(L, yWingStart + wingW).toFixed(4));
+    const yWingMid = Number(((yWingStart + yWingEnd) / 2).toFixed(4));
+
+    // Side Y rafter stations (uniformly covering hip end zones + main middle zone!)
+    const nHipEnd = hipSetback > 0.2 ? Math.max(2, Math.round(hipSetback / rafSp)) : 0;
+    const jackDs: number[] = [];
+    for (let k = 1; k < nHipEnd; k++) {
+      jackDs.push(Number(((hipSetback * k) / nHipEnd).toFixed(4)));
+    }
+    const midSpanY = Math.max(0, yHip2 - yHip1);
+    const nMidY = midSpanY > 0.2 ? Math.max(1, Math.round(midSpanY / rafSp)) : 0;
+    const commonYsRaw: number[] = [yHip1, yHip2];
+    for (let k = 1; k < nMidY; k++) {
+      commonYsRaw.push(yHip1 + (midSpanY * k) / nMidY);
+    }
+    const commonYs = uniqueSorted(commonYsRaw);
+
+    const sideJackFrontYs = jackDs;
+    const sideJackRearYs = jackDs.map((d) => Number((L - d).toFixed(4)));
+
+    // All Y stations along eave beams
+    ySet.add(0);
+    ySet.add(L);
+    if (hipSetback > 0.05) {
+      ySet.add(yHip1);
+      ySet.add(yHip2);
+    }
+    commonYs.forEach((y) => ySet.add(y));
+    sideJackFrontYs.forEach((y) => ySet.add(y));
+    sideJackRearYs.forEach((y) => ySet.add(y));
+    if (hasWing) {
+      ySet.add(yWingStart);
+      ySet.add(yWingMid);
+      ySet.add(yWingEnd);
+    }
+    const yStations = uniqueSorted(Array.from(ySet));
+
+    // Front/Rear end X jack rafter stations
+    const endXRaw: number[] = [0, halfW, W];
+    jackDs.forEach((d) => {
+      endXRaw.push(d);
+      endXRaw.push(W - d);
+    });
+    // If Manila has a wide center apron between hipSetback and W - hipSetback, add intermediate end rafters
+    if (isManila && W - 2 * hipSetback > rafSp * 1.4) {
+      const centerW = W - 2 * hipSetback;
+      const nCenter = Math.max(2, Math.round(centerW / rafSp));
+      for (let k = 1; k < nCenter; k++) {
+        endXRaw.push(hipSetback + (centerW * k) / nCenter);
+      }
+    }
+    const sortedEndXs = uniqueSorted(endXRaw);
+
+    const eaveTrib = inp.enablePurlin ? 0.5 * (actualPurStep + ohStep) : 0;
+
+    // 1. Longitudinal eave beams on x=0 and x=W
     for (let i = 0; i < yStations.length - 1; i++) {
       const y1 = yStations[i];
       const y2 = yStations[i + 1];
-      addElem(getOrAddNode(W, y1, hHigh), getOrAddNode(W, y2, hHigh), 'ridge', 0, colStepY);
+      const yMid = (y1 + y2) / 2;
+      addElem(getOrAddNode(0, y1, 0), getOrAddNode(0, y2, 0), 'eave', eaveTrib, colStepY);
+      const rightInsideWing = hasWing && yMid > yWingStart + 0.02 && yMid < yWingEnd - 0.02;
+      addElem(getOrAddNode(W, y1, 0), getOrAddNode(W, y2, 0), 'eave', rightInsideWing ? 0 : eaveTrib, colStepY);
     }
-    const rafSpan = Math.hypot(W, hHigh);
-    for (let i = 0; i <= nY; i++) {
-      const y = Number((i * dy).toFixed(4));
-      const trib = i === 0 || i === nY ? dy * 0.5 : dy;
-      const nL = getOrAddNode(0, y, 0);
-      const nR = getOrAddNode(W, y, hHigh);
-      const nTieR = getOrAddNode(W, y, 0);
-      addElem(nL, nR, 'rafter', trib, rafSpan, false, lbRafter);
-      if (i === 0 || i === nY) {
-        addElem(nL, nTieR, 'eave', 0, W);
-      }
-      if (inp.oh > 0.05) {
-        const nOhL = getOrAddNode(-inp.oh, y, -inp.oh * tanS);
-        const nOhR = getOrAddNode(W + inp.oh, y, hHigh + inp.oh * tanS);
-        addElem(nOhL, nL, 'rafter', trib, inp.oh, true, inp.oh);
-        addElem(nR, nOhR, 'rafter', trib, inp.oh, true, inp.oh);
-      }
+
+    // 2. Front (y=0) and Rear (y=L) transverse eave beams
+    for (let i = 0; i < sortedEndXs.length - 1; i++) {
+      const endBeamTrib = isHip || isManila ? eaveTrib : 0;
+      addElem(getOrAddNode(sortedEndXs[i], 0, 0), getOrAddNode(sortedEndXs[i + 1], 0, 0), 'eave', endBeamTrib, halfW);
+      addElem(getOrAddNode(sortedEndXs[i], L, 0), getOrAddNode(sortedEndXs[i + 1], L, 0), 'eave', endBeamTrib, halfW);
     }
-  } else {
-    // Gable or Hip (symmetric ridge at x = W/2)
-    const hRidge = (W / 2) * tanS;
-    const isHip = inp.roofType === 'hip' && L > W;
-    const yHip1 = isHip ? W / 2 : 0;
-    const yHip2 = isHip ? L - W / 2 : L;
 
-    const ridgeYs = yStations.filter((y) => y >= yHip1 - 1e-3 && y <= yHip2 + 1e-3);
-    if (!ridgeYs.some((y) => Math.abs(y - yHip1) < 1e-3)) ridgeYs.unshift(yHip1);
-    if (!ridgeYs.some((y) => Math.abs(y - yHip2) < 1e-3)) ridgeYs.push(yHip2);
-    ridgeYs.sort((a, b) => a - b);
-
-    // Ridge beam
+    // 3. Ridge beam (extended to -oh and L+oh on Gable roofs!)
+    const isGable = !isHip && !isManila;
+    const ridgeYRaw = yStations.filter((y) => y >= yHip1 - 0.02 && y <= yHip2 + 0.02);
+    ridgeYRaw.push(yHip1, yHip2);
+    if (isGable && oh > 0.05) {
+      ridgeYRaw.push(-oh, L + oh);
+    }
+    const ridgeYs = uniqueSorted(ridgeYRaw);
+    const ridgeTrib = inp.enablePurlin ? actualPurStep : 0;
     for (let i = 0; i < ridgeYs.length - 1; i++) {
+      const isGableOh = ridgeYs[i] < -1e-3 || ridgeYs[i + 1] > L + 1e-3;
       addElem(
-        getOrAddNode(W / 2, ridgeYs[i], hRidge),
-        getOrAddNode(W / 2, ridgeYs[i + 1], hRidge),
+        getOrAddNode(halfW, ridgeYs[i], hRidge),
+        getOrAddNode(halfW, ridgeYs[i + 1], hRidge),
         'ridge',
-        0,
-        colStepY
+        ridgeTrib,
+        isGableOh ? oh : colStepY,
+        isGableOh
       );
     }
 
-    // Tie beams & King posts at column lines (plus hip ridge endpoints)
-    const trussYs = Array.from(
-      new Set([
-        ...Array.from({ length: nColY + 1 }, (_, i) => Number((i * colStepY).toFixed(4))),
-        yHip1,
-        yHip2,
-      ])
-    ).sort((a, b) => a - b);
-
+    // 4. Tie beams & King posts at column lines (+ hip ridge ends)
+    const trussYs = uniqueSorted([...colYStations, yHip1, yHip2]);
     trussYs.forEach((y) => {
-      const nL = getOrAddNode(0, y, 0);
-      const nM = getOrAddNode(W / 2, y, 0);
-      const nR = getOrAddNode(W, y, 0);
-      addElem(nL, nM, 'eave', 0, W / 2);
-      addElem(nM, nR, 'eave', 0, W / 2);
-      if (y >= yHip1 - 1e-3 && y <= yHip2 + 1e-3) {
-        const nTop = getOrAddNode(W / 2, y, hRidge);
+      if (y > 0.05 && y < L - 0.05) {
+        const nL = getOrAddNode(0, y, 0);
+        const nM = getOrAddNode(halfW, y, 0);
+        const nR = getOrAddNode(W, y, 0);
+        addElem(nL, nM, 'eave', 0, halfW);
+        addElem(nM, nR, 'eave', 0, halfW);
+      }
+      if (y >= yHip1 - 0.02 && y <= yHip2 + 0.02) {
+        const nM = getOrAddNode(halfW, y, 0);
+        const nTop = getOrAddNode(halfW, y, hRidge);
         addElem(nM, nTop, 'king', 0, hRidge);
         if (inp.diagStrut) {
           const nMidL = getOrAddNode(W / 4, y, hRidge / 2);
@@ -374,33 +609,341 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
       }
     });
 
-    // Hip rafters at both ends if hip roof
-    if (isHip) {
-      const nRidge1 = getOrAddNode(W / 2, yHip1, hRidge);
-      const nRidge2 = getOrAddNode(W / 2, yHip2, hRidge);
-      const hipLen = Math.hypot(W / 2, W / 2, hRidge);
-      addElem(getOrAddNode(0, 0, 0), nRidge1, 'hip', dy * 0.7, hipLen, false, lbRafter);
-      addElem(getOrAddNode(W, 0, 0), nRidge1, 'hip', dy * 0.7, hipLen, false, lbRafter);
-      addElem(getOrAddNode(0, L, 0), nRidge2, 'hip', dy * 0.7, hipLen, false, lbRafter);
-      addElem(getOrAddNode(W, L, 0), nRidge2, 'hip', dy * 0.7, hipLen, false, lbRafter);
+    // 5. Common Rafters along main zone [yHip1 .. yHip2] (+ gable verge rafters at -oh & L+oh)
+    const allMainRafterYs = isGable && oh > 0.05 ? uniqueSorted([-oh, ...commonYs, L + oh]) : commonYs;
+    if (isGable && oh > 0.05) {
+      // Outrigger eave beams supporting gable verge rafters
+      addElem(getOrAddNode(0, -oh, 0), getOrAddNode(0, 0, 0), 'eave', eaveTrib, oh, true);
+      addElem(getOrAddNode(W, -oh, 0), getOrAddNode(W, 0, 0), 'eave', eaveTrib, oh, true);
+      addElem(getOrAddNode(0, L, 0), getOrAddNode(0, L + oh, 0), 'eave', eaveTrib, oh, true);
+      addElem(getOrAddNode(W, L, 0), getOrAddNode(W, L + oh, 0), 'eave', eaveTrib, oh, true);
     }
 
-    // Common rafters along main ridge
-    const rafSpan = Math.hypot(W / 2, hRidge);
-    for (let i = 0; i <= nY; i++) {
-      const y = Number((i * dy).toFixed(4));
-      if (y < yHip1 - 1e-3 || y > yHip2 + 1e-3) continue;
-      const trib = i === 0 || i === nY ? dy * 0.5 : dy;
-      const nL = getOrAddNode(0, y, 0);
-      const nR = getOrAddNode(W, y, 0);
-      const nTop = getOrAddNode(W / 2, y, hRidge);
-      addElem(nL, nTop, 'rafter', trib, rafSpan, false, lbRafter);
-      addElem(nR, nTop, 'rafter', trib, rafSpan, false, lbRafter);
-      if (inp.oh > 0.05) {
-        const nOhL = getOrAddNode(-inp.oh, y, -inp.oh * tanS);
-        const nOhR = getOrAddNode(W + inp.oh, y, -inp.oh * tanS);
-        addElem(nOhL, nL, 'rafter', trib, inp.oh, true, inp.oh);
-        addElem(nR, nOhR, 'rafter', trib, inp.oh, true, inp.oh);
+    const sMainFull = uniqueSorted([...sOh, 0, ...sSlopeInt, halfW]);
+    const sMainNoOh = uniqueSorted([0, ...sSlopeInt, halfW]);
+
+    allMainRafterYs.forEach((y, idx) => {
+      const prevGap = idx > 0 ? y - allMainRafterYs[idx - 1] : rafSp;
+      const nextGap = idx < allMainRafterYs.length - 1 ? allMainRafterYs[idx + 1] - y : rafSp;
+      const trib = (prevGap + nextGap) * 0.5;
+      const rafTrib = inp.enablePurlin ? 0 : trib;
+
+      // Left slope common rafter (full overhang to -oh!)
+      addPointChain(
+        sMainFull.map((s) => [s, y, s * tanS]),
+        'rafter',
+        () => rafTrib,
+        (k) => (sMainFull[k] < -1e-3 ? oh : rafSpan),
+        (k) => sMainFull[k] < -1e-3,
+        lbRafter
+      );
+
+      // Right slope common rafter (skip right overhang inside L/T wing cutout)
+      const rightInsideWing = hasWing && y > yWingStart + 0.02 && y < yWingEnd - 0.02;
+      const sR = rightInsideWing ? sMainNoOh : sMainFull;
+      addPointChain(
+        sR.map((s) => [W - s, y, s * tanS]),
+        'rafter',
+        () => rafTrib,
+        (k) => (sR[k] < -1e-3 ? oh : rafSpan),
+        (k) => sR[k] < -1e-3,
+        lbRafter
+      );
+    });
+
+    // 6. Hip / Manila: Full-overhang 4 Hip Rafters + ALL Side Jack Rafters + ALL Front/Rear Jack Rafters!
+    if (isHip || isManila) {
+      const hHipTop = isManila ? hipSetback * tanS : hRidge;
+      const hipLen = Math.hypot(hipSetback, hipSetback, hHipTop);
+      const jackStep = hipSetback / Math.max(1, nHipEnd);
+      const rafTribJack = inp.enablePurlin ? 0 : jackStep;
+      const hipTrib = inp.enablePurlin ? 0 : jackStep * 0.4;
+
+      // Exact s stations along all 4 Hip Rafters: overhang + eave + every purlin contour + every jack rafter + apex
+      const sHipStations = uniqueSorted([
+        ...sOh,
+        0,
+        ...sSlopeInt.filter((s) => s < hipSetback - 0.02),
+        ...jackDs,
+        hipSetback,
+      ]);
+
+      const buildHipRafter = (ptFn: (s: number) => [number, number, number]) => {
+        addPointChain(
+          sHipStations.map(ptFn),
+          'hip',
+          () => hipTrib,
+          (k) => (sHipStations[k] < -1e-3 ? oh * Math.SQRT2 : hipLen),
+          (k) => sHipStations[k] < -1e-3,
+          lbRafter
+        );
+      };
+
+      // Front-Left, Front-Right, Rear-Left, Rear-Right Hip Rafters (extending out to (-oh, -oh)!)
+      buildHipRafter((s) => [s, s, s * tanS]);
+      buildHipRafter((s) => [W - s, s, s * tanS]);
+      buildHipRafter((s) => [s, L - s, s * tanS]);
+      buildHipRafter((s) => [W - s, L - s, s * tanS]);
+
+      // 8 Corner eave overhang tails at (0,0), (W,0), (0,L), (W,L) so fascia corners are fully framed
+      if (oh > 0.05) {
+        const sCornerOh = uniqueSorted([...sOh, 0]);
+        const addCornerTail = (ptFn: (s: number) => [number, number, number]) =>
+          addPointChain(
+            sCornerOh.map(ptFn),
+            'rafter',
+            () => (inp.enablePurlin ? 0 : jackStep * 0.5),
+            () => oh,
+            () => true,
+            oh
+          );
+        addCornerTail((s) => [s, 0, s * tanS]);
+        addCornerTail((s) => [0, s, s * tanS]);
+        addCornerTail((s) => [W - s, 0, s * tanS]);
+        addCornerTail((s) => [W, s, s * tanS]);
+        addCornerTail((s) => [s, L, s * tanS]);
+        addCornerTail((s) => [0, L - s, s * tanS]);
+        addCornerTail((s) => [W - s, L, s * tanS]);
+        addCornerTail((s) => [W, L - s, s * tanS]);
+      }
+
+      // Side Jack Rafters on Left (x=0) & Right (x=W) in front & rear hip zones — WITH FULL OVERHANG TAILS!
+      jackDs.forEach((d) => {
+        const sSide = uniqueSorted([...sOh, 0, ...sSlopeInt.filter((s) => s < d - 0.02), d]);
+        const jSpan = Math.hypot(d, d * tanS);
+
+        // Front-Left side jack at y = d
+        addPointChain(
+          sSide.map((s) => [s, d, s * tanS]),
+          'rafter',
+          () => rafTribJack,
+          (k) => (sSide[k] < -1e-3 ? oh : jSpan),
+          (k) => sSide[k] < -1e-3,
+          lbRafter
+        );
+        // Front-Right side jack at y = d (skip overhang if inside L/T wing)
+        const fRightInWing = hasWing && d > yWingStart + 0.02 && d < yWingEnd - 0.02;
+        const sFR = fRightInWing ? sSide.filter((s) => s >= -1e-3) : sSide;
+        addPointChain(
+          sFR.map((s) => [W - s, d, s * tanS]),
+          'rafter',
+          () => rafTribJack,
+          (k) => (sFR[k] < -1e-3 ? oh : jSpan),
+          (k) => sFR[k] < -1e-3,
+          lbRafter
+        );
+        // Rear-Left side jack at y = L - d
+        addPointChain(
+          sSide.map((s) => [s, L - d, s * tanS]),
+          'rafter',
+          () => rafTribJack,
+          (k) => (sSide[k] < -1e-3 ? oh : jSpan),
+          (k) => sSide[k] < -1e-3,
+          lbRafter
+        );
+        // Rear-Right side jack at y = L - d
+        const rRightInWing = hasWing && L - d > yWingStart + 0.02 && L - d < yWingEnd - 0.02;
+        const sRR = rRightInWing ? sSide.filter((s) => s >= -1e-3) : sSide;
+        addPointChain(
+          sRR.map((s) => [W - s, L - d, s * tanS]),
+          'rafter',
+          () => rafTribJack,
+          (k) => (sRR[k] < -1e-3 ? oh : jSpan),
+          (k) => sRR[k] < -1e-3,
+          lbRafter
+        );
+      });
+
+      // Front & Rear End Jack Rafters (every x in sortedEndXs strictly inside (0, W)) — WITH FULL OVERHANG TAILS!
+      sortedEndXs.forEach((x) => {
+        if (x <= 0.02 || x >= W - 0.02) return;
+        const sMax = Math.min(x, W - x, hipSetback);
+        const sEnd = uniqueSorted([...sOh, 0, ...sSlopeInt.filter((s) => s < sMax - 0.02), sMax]);
+        const jSpan = Math.hypot(sMax, sMax * tanS);
+
+        // Front end jack rafter (y = -oh -> 0 -> ... -> sMax)
+        addPointChain(
+          sEnd.map((s) => [x, s, s * tanS]),
+          'rafter',
+          () => rafTribJack,
+          (k) => (sEnd[k] < -1e-3 ? oh : jSpan),
+          (k) => sEnd[k] < -1e-3,
+          lbRafter
+        );
+        // Rear end jack rafter (y = L + oh -> L -> ... -> L - sMax)
+        addPointChain(
+          sEnd.map((s) => [x, L - s, s * tanS]),
+          'rafter',
+          () => rafTribJack,
+          (k) => (sEnd[k] < -1e-3 ? oh : jSpan),
+          (k) => sEnd[k] < -1e-3,
+          lbRafter
+        );
+      });
+
+      // Manila upper mini-gable apron beam & upper gable rafters
+      if (isManila) {
+        const apronXs = sortedEndXs.filter((x) => x >= hipSetback - 0.02 && x <= W - hipSetback + 0.02);
+        for (let i = 0; i < apronXs.length - 1; i++) {
+          addElem(
+            getOrAddNode(apronXs[i], yHip1, hHipTop),
+            getOrAddNode(apronXs[i + 1], yHip1, hHipTop),
+            'eave',
+            0,
+            W - 2 * hipSetback
+          );
+          addElem(
+            getOrAddNode(apronXs[i], yHip2, hHipTop),
+            getOrAddNode(apronXs[i + 1], yHip2, hHipTop),
+            'eave',
+            0,
+            W - 2 * hipSetback
+          );
+        }
+        // Upper mini-gable slope rafters from (hipSetback, yHip1, hHipTop) to (halfW, yHip1, hRidge)
+        const sUpper = uniqueSorted([hipSetback, ...sSlopeInt.filter((s) => s > hipSetback + 0.02), halfW]);
+        const upperSpan = Math.hypot(halfW - hipSetback, hRidge - hHipTop);
+        addPointChain(sUpper.map((s) => [s, yHip1, s * tanS]), 'rafter', () => rafTribJack * 0.6, () => upperSpan, () => false, lbRafter);
+        addPointChain(sUpper.map((s) => [W - s, yHip1, s * tanS]), 'rafter', () => rafTribJack * 0.6, () => upperSpan, () => false, lbRafter);
+        addPointChain(sUpper.map((s) => [s, yHip2, s * tanS]), 'rafter', () => rafTribJack * 0.6, () => upperSpan, () => false, lbRafter);
+        addPointChain(sUpper.map((s) => [W - s, yHip2, s * tanS]), 'rafter', () => rafTribJack * 0.6, () => upperSpan, () => false, lbRafter);
+      }
+    }
+
+    // 7. Continuous 360-degree 3D Purlins around ALL slopes + Overhang Fascia Ring!
+    if (inp.enablePurlin) {
+      purlinS.forEach((s) => {
+        const z = s * tanS;
+        const isFascia = s < 0 && Math.abs(s + oh) < 0.02;
+        const ptrib = isFascia ? 0.5 * ohStep : s < 0 ? ohStep : actualPurStep;
+
+        if (isHip || isManila) {
+          if (s < hipSetback - 0.02) {
+            // Full 4-side concentric purlin ring (Left, Right, Front, Rear)!
+            connectNodesOnLine('x', s, z, s, L - s, ptrib, rafSp, nLeftSlope);
+            connectNodesOnLine(
+              'x',
+              W - s,
+              z,
+              s,
+              L - s,
+              ptrib,
+              rafSp,
+              nRightSlope,
+              hasWing && s < wingW / 2 ? (yMid) => yMid > yWingStart + 0.02 && yMid < yWingEnd - 0.02 : undefined
+            );
+            connectNodesOnLine('y', s, z, s, W - s, ptrib, rafSp, nFrontSlope);
+            connectNodesOnLine('y', L - s, z, s, W - s, ptrib, rafSp, nRearSlope);
+          } else {
+            // Upper Manila slopes between yHip1 and yHip2
+            connectNodesOnLine('x', s, z, yHip1, yHip2, ptrib, rafSp, nLeftSlope);
+            connectNodesOnLine('x', W - s, z, yHip1, yHip2, ptrib, rafSp, nRightSlope);
+          }
+        } else {
+          // Gable: purlins run continuously from y = -oh to y = L + oh on both slopes
+          const yMin = oh > 0.05 ? -oh : 0;
+          const yMax = oh > 0.05 ? L + oh : L;
+          connectNodesOnLine('x', s, z, yMin, yMax, ptrib, rafSp, nLeftSlope);
+          connectNodesOnLine(
+            'x',
+            W - s,
+            z,
+            yMin,
+            yMax,
+            ptrib,
+            rafSp,
+            nRightSlope,
+            hasWing && s < wingW / 2 ? (yMid) => yMid > yWingStart + 0.02 && yMid < yWingEnd - 0.02 : undefined
+          );
+        }
+      });
+    }
+
+    // 8. L-Shape / T-Shape Perpendicular Wing on Right Side (x = W .. W + wingL)
+    if (hasWing) {
+      const hWingRidge = (wingW / 2) * tanS;
+      const xEnd = Number((W + wingL).toFixed(4));
+      const xValleyApex = Number((W - wingW / 2).toFixed(4));
+
+      const supIdxBase = supports.length;
+      const nW1 = getOrAddNode(xEnd, yWingStart, 0);
+      const nW2 = getOrAddNode(xEnd, yWingEnd, 0);
+      supports.push(
+        { id: `S${supIdxBase + 1}`, nodeId: nW1, x: xEnd, y: yWingStart, z: 0, label: `CW1` },
+        { id: `S${supIdxBase + 2}`, nodeId: nW2, x: xEnd, y: yWingEnd, z: 0, label: `CW2` }
+      );
+
+      const nWX = Math.max(2, Math.round(wingL / Math.max(0.8, rafSp)));
+      const dxW = wingL / nWX;
+      const wingXsRaw = Array.from({ length: nWX + 1 }, (_, i) => W + i * dxW);
+      if (oh > 0.05) wingXsRaw.push(xEnd + oh);
+      const wingXs = uniqueSorted(wingXsRaw);
+
+      for (let i = 0; i < wingXs.length - 1; i++) {
+        const isWingOh = wingXs[i + 1] > xEnd + 1e-3;
+        addElem(getOrAddNode(wingXs[i], yWingStart, 0), getOrAddNode(wingXs[i + 1], yWingStart, 0), 'eave', eaveTrib, isWingOh ? oh : wingL, isWingOh);
+        addElem(getOrAddNode(wingXs[i], yWingEnd, 0), getOrAddNode(wingXs[i + 1], yWingEnd, 0), 'eave', eaveTrib, isWingOh ? oh : wingL, isWingOh);
+      }
+
+      const nWEndMid = getOrAddNode(xEnd, yWingMid, 0);
+      const nWEndTop = getOrAddNode(xEnd, yWingMid, hWingRidge);
+      addElem(nW1, nWEndMid, 'eave', 0, wingW / 2);
+      addElem(nWEndMid, nW2, 'eave', 0, wingW / 2);
+      addElem(nWEndMid, nWEndTop, 'king', 0, hWingRidge);
+
+      const nValApex = getOrAddNode(Math.max(halfW, xValleyApex), yWingMid, hWingRidge);
+      addElem(getOrAddNode(W, yWingStart, 0), nValApex, 'valley', dxW * 0.5, Math.hypot(wingW / 2, wingW / 2, hWingRidge), false, lbRafter);
+      addElem(getOrAddNode(W, yWingEnd, 0), nValApex, 'valley', dxW * 0.5, Math.hypot(wingW / 2, wingW / 2, hWingRidge), false, lbRafter);
+      addElem(getOrAddNode(Math.max(halfW, xValleyApex), yWingMid, 0), nValApex, 'king', 0, hWingRidge);
+
+      addElem(nValApex, getOrAddNode(W, yWingMid, hWingRidge), 'ridge', ridgeTrib, wingW / 2);
+      for (let i = 0; i < wingXs.length - 1; i++) {
+        const isWingOh = wingXs[i + 1] > xEnd + 1e-3;
+        addElem(
+          getOrAddNode(wingXs[i], yWingMid, hWingRidge),
+          getOrAddNode(wingXs[i + 1], yWingMid, hWingRidge),
+          'ridge',
+          ridgeTrib,
+          isWingOh ? oh : wingL,
+          isWingOh
+        );
+      }
+
+      const wRafSpan = Math.hypot(wingW / 2, hWingRidge);
+      const nWPur = inp.enablePurlin ? Math.max(2, Math.round(wRafSpan / purSp)) : 1;
+      const wPurStep = wRafSpan / nWPur;
+      const swSlope = Array.from({ length: nWPur - 1 }, (_, k) => Number((((k + 1) / nWPur) * (wingW / 2)).toFixed(4)));
+      const swAll = uniqueSorted([...sOh, 0, ...swSlope, wingW / 2]);
+
+      wingXs.forEach((x, idx) => {
+        const trib = idx === 0 || idx === wingXs.length - 1 ? dxW * 0.5 : dxW;
+        const rafTribW = inp.enablePurlin ? 0 : trib;
+        addPointChain(
+          swAll.map((s) => [x, yWingStart + s, s * tanS]),
+          'rafter',
+          () => rafTribW,
+          (k) => (swAll[k] < -1e-3 ? oh : wRafSpan),
+          (k) => swAll[k] < -1e-3,
+          lbRafter
+        );
+        addPointChain(
+          swAll.map((s) => [x, yWingEnd - s, s * tanS]),
+          'rafter',
+          () => rafTribW,
+          (k) => (swAll[k] < -1e-3 ? oh : wRafSpan),
+          (k) => swAll[k] < -1e-3,
+          lbRafter
+        );
+      });
+
+      if (inp.enablePurlin) {
+        const xMaxW = oh > 0.05 ? xEnd + oh : xEnd;
+        [...sOh, ...swSlope].forEach((s) => {
+          const z = s * tanS;
+          const ptrib = s < 0 && Math.abs(s + oh) < 0.02 ? 0.5 * ohStep : s < 0 ? ohStep : wPurStep;
+          connectNodesOnLine('y', yWingStart + s, z, W, xMaxW, ptrib, dxW, nFrontSlope);
+          connectNodesOnLine('y', yWingEnd - s, z, W, xMaxW, ptrib, dxW, nRearSlope);
+        });
       }
     }
   }
@@ -411,7 +954,7 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
 /**
  * Verified 3D Space Frame Direct Stiffness Solver
  * Fixes over prototype:
- * 1. Wind pressure (+W / -W) acts NORMAL to roof member (local ez), generating real horizontal wind thrust.
+ * 1. Wind pressure (+W / -W) acts NORMAL to roof surface (`roofNormal` or local `ez`), generating real horizontal wind thrust.
  * 2. Member service deflection = relative transverse deflection + local midspan uniform-load flexural sag.
  * 3. Explicit StabilityReport detects singular/mechanism DOFs instead of silently hiding them.
  */
@@ -453,24 +996,39 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     const Iy = sec.Ix * 1e-8;
     const Iz = sec.Iy * 1e-8;
     const J = Math.max((Iy + Iz) * 0.25, 1e-9);
-    const kLoc = localStiffness3D(E_kgm2, G_kgm2, A, Iy, Iz, J, fr.L);
+    const isPurlin = e.group === 'purlin';
+    const kLoc = isPurlin
+      ? (() => {
+          // Moment-released (pinned-end) purlin: transfers 100% roof sheet load to rafters
+          // and provides light axial bracing without picking up false differential-sag moments.
+          const k = Array.from({ length: 12 }, () => new Float64Array(12));
+          const kAx = (0.15 * E_kgm2 * A) / fr.L;
+          k[0][0] = kAx; k[0][6] = -kAx; k[6][0] = -kAx; k[6][6] = kAx;
+          return k;
+        })()
+      : localStiffness3D(E_kgm2, G_kgm2, A, Iy, Iz, J, fr.L);
     const { kG, T } = transformKToGlobal(kLoc, fr.R);
 
     const trib = e.tribW || 0;
     const cosSlope = Math.min(1, Math.hypot(fr.ex[0], fr.ex[1]));
     const qDL = -(sec.w + (inp.dlRoof + inp.dlCeil) * trib); // global vertical kg/m
     const qLr = -(inp.ll * trib * cosSlope);                  // global vertical kg/m (horizontal projection)
-    // Normal wind pressure acting perpendicular to roof surface (local ez: +ez points upward-normal)
+    // Normal wind pressure acting perpendicular to roof surface
     const qWpNormal = -(inp.wl * 0.6 * trib);  // downward normal pressure
     const qWmNormal = +(inp.wl * 0.85 * trib); // upward normal suction (uplift)
 
     const buildFEFromLocal = (qx: number, qy: number, qz: number) => {
       const L = fr.L;
       const L2 = L * L;
-      const feLoc = new Float64Array([
-        (-qx * L) / 2, (-qy * L) / 2, (-qz * L) / 2, 0, (qz * L2) / 12, (-qy * L2) / 12,
-        (-qx * L) / 2, (-qy * L) / 2, (-qz * L) / 2, 0, (-qz * L2) / 12, (qy * L2) / 12,
-      ]);
+      const feLoc = isPurlin
+        ? new Float64Array([
+            (-qx * L) / 2, (-qy * L) / 2, (-qz * L) / 2, 0, 0, 0,
+            (-qx * L) / 2, (-qy * L) / 2, (-qz * L) / 2, 0, 0, 0,
+          ])
+        : new Float64Array([
+            (-qx * L) / 2, (-qy * L) / 2, (-qz * L) / 2, 0, (qz * L2) / 12, (-qy * L2) / 12,
+            (-qx * L) / 2, (-qy * L) / 2, (-qz * L) / 2, 0, (-qz * L2) / 12, (qy * L2) / 12,
+          ]);
       const feG = new Float64Array(12);
       for (let i = 0; i < 12; i++) {
         let s = 0;
@@ -482,9 +1040,15 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
 
     const feDL = buildFEFromLocal(qDL * fr.ex[2], qDL * fr.ey[2], qDL * fr.ez[2]);
     const feLr = buildFEFromLocal(qLr * fr.ex[2], qLr * fr.ey[2], qLr * fr.ez[2]);
-    // Wind acts purely along local z (normal to roof slope)
-    const feWp = buildFEFromLocal(0, 0, qWpNormal);
-    const feWm = buildFEFromLocal(0, 0, qWmNormal);
+    // Wind acts along true roofNormal (if provided on horizontal purlins) or member local ez
+    const wn = e.roofNormal;
+    const dot = (a: [number, number, number], b: [number, number, number]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const feWp = wn
+      ? buildFEFromLocal(qWpNormal * dot(wn, fr.ex), qWpNormal * dot(wn, fr.ey), qWpNormal * dot(wn, fr.ez))
+      : buildFEFromLocal(0, 0, qWpNormal);
+    const feWm = wn
+      ? buildFEFromLocal(qWmNormal * dot(wn, fr.ex), qWmNormal * dot(wn, fr.ey), qWmNormal * dot(wn, fr.ez))
+      : buildFEFromLocal(0, 0, qWmNormal);
 
     const map = [
       e.n1 * 6, e.n1 * 6 + 1, e.n1 * 6 + 2, e.n1 * 6 + 3, e.n1 * 6 + 4, e.n1 * 6 + 5,
@@ -755,6 +1319,9 @@ export function exportRoofReactionsV1(
   const strengthCombos = result.combos.filter((c) => c.isStrength);
   let totalServiceDownKgf = 0;
 
+  const ox = inp.planOrigin?.x ?? 0;
+  const oy = inp.planOrigin?.y ?? 0;
+
   const exportedSupports: SupportReactionExport[] = supports.map((s) => {
     const dl = toAction(result.reactionsByCase['DL']?.[s.id]);
     const lr = toAction(result.reactionsByCase['Lr']?.[s.id]);
@@ -778,8 +1345,8 @@ export function exportRoofReactionsV1(
     return {
       id: s.id,
       label: s.label || s.id,
-      x: Number(s.x.toFixed(4)),
-      y: Number(s.y.toFixed(4)),
+      x: Number((s.x + ox).toFixed(4)),
+      y: Number((s.y + oy).toFixed(4)),
       z: Number(s.z.toFixed(4)),
       unfactored: { DL: dl, Lr: lr, Wp: wp, Wm: wm },
       envelope: {
@@ -791,8 +1358,8 @@ export function exportRoofReactionsV1(
     };
   });
 
-  const xs = supports.map((s) => s.x);
-  const ys = supports.map((s) => s.y);
+  const xs = exportedSupports.map((s) => s.x);
+  const ys = exportedSupports.map((s) => s.y);
 
   return {
     schema: 'buildsmart.roof-reactions.v1',
@@ -808,10 +1375,10 @@ export function exportRoofReactionsV1(
     },
     units: { length: 'm', force: 'kgf' },
     planBounds: {
-      minX: xs.length ? Math.min(...xs) : 0,
-      minY: ys.length ? Math.min(...ys) : 0,
-      maxX: xs.length ? Math.max(...xs) : inp.W,
-      maxY: ys.length ? Math.max(...ys) : inp.L,
+      minX: xs.length ? Math.min(...xs) : ox,
+      minY: ys.length ? Math.min(...ys) : oy,
+      maxX: xs.length ? Math.max(...xs) : ox + inp.W,
+      maxY: ys.length ? Math.max(...ys) : oy + inp.L,
     },
     supports: exportedSupports,
     totals: {
@@ -819,5 +1386,91 @@ export function exportRoofReactionsV1(
       totalServiceDownKgf: Number(totalServiceDownKgf.toFixed(2)),
       supportCount: exportedSupports.length,
     },
+  };
+}
+
+/**
+ * Auto-Pass / Auto-Optimize 3D Roof Sections:
+ * Iteratively upgrades any failing member group (D/C > 0.92 or deflection fail)
+ * to the lightest passing section from the Thai standard steel catalog.
+ */
+export function autoOptimizeRoofSections(
+  inp: RoofInputs
+): { nextSections: RoofInputs['sections']; changedGroups: string[]; maxDC: number } {
+  const nextSections = { ...inp.sections };
+  const changed = new Set<string>();
+  const allSorted = Object.values(SEC_MAP).sort((a, b) => a.w - b.w);
+
+  const groups: Array<Exclude<RoofMemberGroup, 'strut'>> = [
+    'eave',
+    'rafter',
+    'ridge',
+    'king',
+    'hip',
+    'valley',
+    'purlin',
+  ];
+
+  let lastRes: RoofAnalysisResult | null = null;
+  for (let pass = 0; pass < 4; pass++) {
+    const curInp: RoofInputs = { ...inp, sections: nextSections, memberOverrides: undefined };
+    const model = buildRoofModel(curInp);
+    const res = solve3DFEM(model);
+    lastRes = res;
+
+    let anyUpgrade = false;
+    groups.forEach((grp) => {
+      const elems = res.elemResults.filter((e) => e.group === grp);
+      if (elems.length === 0) return;
+      const worst = elems.reduce((w, e) => (e.dc > w.dc ? e : w), elems[0]);
+      const anyDeflFail = elems.some((e) => !e.chk.deflPass);
+      if (worst.dc <= 0.95 && worst.pass && !anyDeflFail) return;
+
+      const curSec = SEC_MAP[nextSections[grp]];
+      const candidates = allSorted.filter((s) => {
+        if (grp === 'purlin') return s.type === 'C' || s.type === 'Z' || s.type === 'BOX';
+        return !s.isColdFormed && (s.type === curSec?.type || s.type === 'BOX' || s.type === '2C' || s.type === 'H');
+      });
+
+      const heavier = candidates.filter((s) => s.w > (curSec?.w ?? 0) + 0.05);
+      let upgradedGroup = false;
+      for (const cand of heavier) {
+        const allOk = elems.every((e) => {
+          const chk = checkAISC360(
+            e,
+            cand,
+            e.forces,
+            res.grade,
+            inp.method,
+            (e.chk.deflCm / 100) * (e.sec.Ix / Math.max(1, cand.Ix))
+          );
+          return chk.pass && chk.dc <= 0.88 && chk.deflPass;
+        });
+        if (allOk) {
+          nextSections[grp] = cand.id;
+          changed.add(grp);
+          upgradedGroup = true;
+          anyUpgrade = true;
+          break;
+        }
+      }
+      if (!upgradedGroup && heavier.length > 0 && (worst.dc > 1.0 || anyDeflFail)) {
+        nextSections[grp] = heavier[heavier.length - 1].id;
+        changed.add(grp);
+        anyUpgrade = true;
+      }
+    });
+
+    if (!anyUpgrade) break;
+  }
+
+  if (changed.size > 0) {
+    lastRes = solve3DFEM(buildRoofModel({ ...inp, sections: nextSections, memberOverrides: undefined }));
+  }
+
+  return {
+    nextSections,
+    changedGroups: Array.from(changed),
+    maxDC: lastRes?.maxDC ?? 0,
   };
 }

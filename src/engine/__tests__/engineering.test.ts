@@ -208,5 +208,185 @@ describe('DXF & BOQ Exporters Verification', () => {
     expect(csv).toContain('Section,Groups,NetLength_m');
     expect(csv).toContain('"TOTAL"');
   });
+
+  it('imports buildsmart.rc-columns.v1 and exports reactions back at exact RC world coordinates', async () => {
+    const { parseRcTopColumnsJSON } = await import('../rcColumnsImport');
+    const raw = JSON.stringify({
+      schema: 'buildsmart.rc-columns.v1',
+      exportedAt: '2026-12-25T10:00:00.000Z',
+      sourceApp: 'rc-floorfem-aci318-25',
+      projectName: '2-Storey House',
+      storeyId: 'ST_2F',
+      storeyName: 'ชั้น 2',
+      elevationM: 3.2,
+      units: { length: 'm' },
+      planBounds: { minX: 2, minY: 3, maxX: 10, maxY: 13 },
+      columns: [
+        { id: 'C1', label: 'C1', x: 2, y: 3 },
+        { id: 'C2', label: 'C2', x: 10, y: 3 },
+        { id: 'C3', label: 'C3', x: 2, y: 8 },
+        { id: 'C4', label: 'C4', x: 10, y: 8 },
+        { id: 'C5', label: 'C5', x: 2, y: 13 },
+        { id: 'C6', label: 'C6', x: 10, y: 13 },
+      ],
+    });
+    const parsed = parseRcTopColumnsJSON(raw);
+    const { minX, minY, maxX, maxY } = parsed.planBounds;
+    const model = buildRoofModel({
+      ...BASE_ROOF_INPUT,
+      W: maxX - minX,
+      L: maxY - minY,
+      planOrigin: { x: minX, y: minY },
+      customSupports: parsed.columns.map((c) => ({
+        id: c.id,
+        label: c.label,
+        x: c.x - minX,
+        y: c.y - minY,
+      })),
+    });
+    const res = solve3DFEM(model);
+    expect(res.stability.isStable).toBe(true);
+    expect(model.supports.length).toBe(6);
+
+    const exported = exportRoofReactionsV1(model, res);
+    expect(exported.planBounds.minX).toBeCloseTo(2, 3);
+    expect(exported.planBounds.minY).toBeCloseTo(3, 3);
+    expect(exported.planBounds.maxX).toBeCloseTo(10, 3);
+    expect(exported.planBounds.maxY).toBeCloseTo(13, 3);
+    expect(exported.supports.some((s) => s.label === 'C3' && Math.abs(s.x - 2) < 0.01 && Math.abs(s.y - 8) < 0.01)).toBe(true);
+  });
 });
+
+describe('v0.9.8 Parity: All 6 Roof Shapes, 3D Purlins, Auto-Pass & IFC4 BIM', () => {
+  it('builds complete Hip roof with end/side jack rafters and 3D purlins cleanly connected and stable', () => {
+    const model = buildRoofModel({ ...BASE_ROOF_INPUT, roofType: 'hip', enablePurlin: true, purSp: 1.0 });
+    const res = solve3DFEM(model);
+
+    expect(res.stability.isStable).toBe(true);
+    const purlins = model.elems.filter((e) => e.group === 'purlin');
+    const hips = model.elems.filter((e) => e.group === 'hip');
+    const rafters = model.elems.filter((e) => e.group === 'rafter');
+    expect(purlins.length).toBeGreaterThan(8);
+    expect(hips.length).toBeGreaterThanOrEqual(4);
+    expect(rafters.length).toBeGreaterThan(16);
+  });
+
+  it('builds and solves Manila, L-Shape, and T-Shape roofs with full 3D stability', () => {
+    for (const shape of ['manila', 'L', 'T'] as const) {
+      const model = buildRoofModel({
+        ...BASE_ROOF_INPUT,
+        roofType: shape,
+        wingW: 4.0,
+        wingL: 5.0,
+        manilaRatio: 60,
+        enablePurlin: true,
+      });
+      const res = solve3DFEM(model);
+      expect(res.stability.isStable, `Shape ${shape} should be stable`).toBe(true);
+      expect(res.elemResults.length).toBeGreaterThan(20);
+      if (shape === 'L' || shape === 'T') {
+        expect(model.elems.some((e) => e.group === 'valley')).toBe(true);
+      }
+    }
+  });
+
+  it('auto-optimizes under-designed roof and truss sections to pass AISC 360-22', async () => {
+    const { autoOptimizeRoofSections } = await import('../fem3dSolver');
+    const { autoOptimizeTrussSections } = await import('../truss2dSolver');
+
+    const weakRoof: RoofInputs = {
+      ...BASE_ROOF_INPUT,
+      roofType: 'hip',
+      dlRoof: 45,
+      ll: 50,
+      sections: {
+        ...DEFAULT_ROOF_SECS,
+        eave: 'C-100x50x20x2.3',
+        rafter: 'C-75x45x15x2.3',
+        hip: 'C-100x50x20x2.3',
+      },
+    };
+    const roofOpt = autoOptimizeRoofSections(weakRoof);
+    expect(roofOpt.maxDC).toBeLessThanOrEqual(1.0);
+    expect(roofOpt.changedGroups.length).toBeGreaterThan(0);
+
+    const weakTruss: TrussInputs = {
+      ...BASE_TRUSS_INPUT,
+      span: 14,
+      sections: {
+        tc: 'BOX-50x50x2.3',
+        bc: 'BOX-50x50x2.3',
+        vt: 'L-50x50x4',
+        dg: 'L-50x50x4',
+      },
+    };
+    const trussOpt = autoOptimizeTrussSections(weakTruss);
+    expect(trussOpt.maxDC).toBeLessThanOrEqual(1.0);
+    expect(trussOpt.changedGroups.length).toBeGreaterThan(0);
+  });
+
+  it('generates valid openBIM IFC4 STEP (.ifc) file for both Roof and Truss', async () => {
+    const { generateSteelIFC4 } = await import('../ifcExporter');
+    const roofModel = buildRoofModel({ ...BASE_ROOF_INPUT, roofType: 'hip' });
+    const roofRes = solve3DFEM(roofModel);
+    const roofIfc = generateSteelIFC4({ mode: 'roof', roofModel, roofResult: roofRes });
+
+    expect(roofIfc).toContain('ISO-10303-21;');
+    expect(roofIfc).toContain("FILE_SCHEMA(('IFC4'))");
+    expect(roofIfc).toContain('IFCBEAM(');
+    expect(roofIfc).toContain('IFCCOLUMN(');
+    expect(roofIfc).toContain('END-ISO-10303-21;');
+
+    const trussModel = buildTrussModel(BASE_TRUSS_INPUT);
+    const trussRes = solve2DTruss(trussModel);
+    const trussIfc = generateSteelIFC4({ mode: 'truss', trussModel, trussResult: trussRes });
+    expect(trussIfc).toContain('IFCBEAM(');
+    expect(trussIfc).toContain('IFCCOLUMN(');
+  });
+
+  it('extends Hip roof overhangs on all 4 sides & corners with continuous 360-degree purlins', () => {
+    const inp: RoofInputs = { ...BASE_ROOF_INPUT, roofType: 'hip', W: 8, L: 12, oh: 0.8, enablePurlin: true };
+    const model = buildRoofModel(inp);
+    const res = solve3DFEM(model);
+    expect(res.stability.isStable).toBe(true);
+    expect(res.maxDC).toBeLessThanOrEqual(1.0);
+
+    // Verify all 4 outer hip overhang corner nodes exist at (-oh, -oh), (W+oh, -oh), (-oh, L+oh), (W+oh, L+oh)
+    const hasCorner = (cx: number, cy: number) =>
+      model.nodes.some((n) => Math.abs(n.x - cx) < 0.02 && Math.abs(n.y - cy) < 0.02);
+    expect(hasCorner(-0.8, -0.8)).toBe(true);
+    expect(hasCorner(8.8, -0.8)).toBe(true);
+    expect(hasCorner(-0.8, 12.8)).toBe(true);
+    expect(hasCorner(8.8, 12.8)).toBe(true);
+
+    // Verify front & rear fascia purlins exist at y = -0.8 and y = 12.8
+    const purlins = model.elems.filter((e) => e.group === 'purlin');
+    const hasFrontFascia = purlins.some((e) => Math.abs(model.nodes[e.n1].y + 0.8) < 0.02 && Math.abs(model.nodes[e.n2].y + 0.8) < 0.02);
+    const hasRearFascia = purlins.some((e) => Math.abs(model.nodes[e.n1].y - 12.8) < 0.02 && Math.abs(model.nodes[e.n2].y - 12.8) < 0.02);
+    expect(hasFrontFascia).toBe(true);
+    expect(hasRearFascia).toBe(true);
+  });
+
+  it('generates full KaTeX step-by-step calculation book with equation substitution for every group', async () => {
+    const { buildSteelFullCalcReportHTML } = await import('../steelReportGenerator');
+    const model = buildRoofModel({ ...BASE_ROOF_INPUT, roofType: 'hip' });
+    const res = solve3DFEM(model);
+    const ex = exportRoofReactionsV1(model, res);
+    const html = buildSteelFullCalcReportHTML({
+      mode: 'roof',
+      roofModel: model,
+      roofResult: res,
+      exchange: ex,
+      detailed: true,
+    });
+
+    expect(html).toContain('katex');
+    expect(html).toContain('AISC Eq. H1-1');
+    expect(html).toContain('แปหลังคา (Purlin)');
+    expect(html).toContain('จันทัน');
+    expect(html).toContain('ตะเฆ้สัน');
+    expect(html).toContain('อกไก่');
+  });
+});
+
 

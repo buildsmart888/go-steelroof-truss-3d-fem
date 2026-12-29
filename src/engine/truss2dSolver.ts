@@ -1,6 +1,8 @@
 import type {
+  SectionType,
   StabilityReport,
   TrussAnalysisResult,
+  TrussGroupRecommendation,
   TrussInputs,
   TrussMember,
   TrussMemberGroup,
@@ -11,7 +13,7 @@ import type {
 import type { ForceAction3D, RoofReactionsV1, SupportReactionExport } from '../types/roofReactions';
 import { checkAISC360 } from './aisc360';
 import { getDisplayCases, getLoadCombinations } from './loadCombinations';
-import { SEC_MAP, STEEL_GRADES } from './sections';
+import { SEC_MAP, SECTIONS, STEEL_GRADES } from './sections';
 
 const TRUSS_CODE: Record<TrussMemberGroup, string> = {
   tc: 'TC',
@@ -556,5 +558,117 @@ export function exportTrussReactionsV1(
       totalServiceDownKgf: Number(totalServiceDownKgf.toFixed(2)),
       supportCount: supports.length,
     },
+  };
+}
+
+export function computeTrussRecommendations(
+  model: TrussModel,
+  result: TrussAnalysisResult,
+  prefFamily: 'ALL' | SectionType = 'ALL'
+): TrussGroupRecommendation[] {
+  const candidates = SECTIONS.filter(
+    (s) => !s.isColdFormed && (prefFamily === 'ALL' || s.type === prefFamily)
+  ).sort((a, b) => a.w - b.w);
+
+  const groups: TrussMemberGroup[] = ['tc', 'bc', 'vt', 'dg'];
+  const recs: TrussGroupRecommendation[] = [];
+
+  groups.forEach((g) => {
+    const grpMems = result.memberResults.filter((m) => m.group === g);
+    if (grpMems.length === 0) return;
+
+    const curSec = SEC_MAP[model.inp.sections[g]] || grpMems[0].sec;
+    const worst = grpMems.reduce((b, m) => (m.dc > b.dc ? m : b), grpMems[0]);
+    const allPass = grpMems.every((m) => m.pass);
+    const status: 'fail' | 'over' | 'optimal' = !allPass
+      ? 'fail'
+      : worst.dc < 0.38
+      ? 'over'
+      : 'optimal';
+
+    let bestSec = curSec;
+    let bestDC = worst.dc;
+    let found = false;
+
+    for (const cand of candidates) {
+      let ok = true;
+      let worstCandDC = 0;
+      for (const m of grpMems) {
+        for (const c of result.combos.filter((x) => x.isStrength)) {
+          const fm = m.byCase[c.id];
+          const chk = checkAISC360(
+            { group: m.group, L: m.L, isOverhang: m.isOH, unbracedLbM: m.L },
+            cand,
+            { Pu: fm.P, Mux: fm.M, Muy: 0, Vu: 0, M1: fm.M, M2: fm.M },
+            result.grade,
+            model.inp.method,
+            0
+          );
+          if (!chk.pass || chk.dc > 0.9) {
+            ok = false;
+            break;
+          }
+          if (chk.dc > worstCandDC) worstCandDC = chk.dc;
+        }
+        if (!ok) break;
+      }
+      if (ok) {
+        bestSec = cand;
+        bestDC = worstCandDC;
+        found = true;
+        break;
+      }
+    }
+    if (!found && candidates.length > 0) {
+      bestSec = candidates[candidates.length - 1];
+    }
+
+    const grpLenTotal = grpMems.reduce((s, m) => s + m.L, 0) * model.inp.nBays;
+    recs.push({
+      group: g,
+      curSec,
+      bestSec,
+      worstDC: worst.dc,
+      bestDC,
+      status,
+      diffKg: grpLenTotal * (bestSec.w - curSec.w),
+    });
+  });
+
+  return recs;
+}
+
+export function autoOptimizeTrussSections(
+  inp: TrussInputs,
+  prefFamily: 'ALL' | SectionType = 'ALL'
+): { nextSections: TrussInputs['sections']; changedGroups: string[]; maxDC: number } {
+  const nextSections = { ...inp.sections };
+  const changed = new Set<string>();
+  let lastRes: TrussAnalysisResult | null = null;
+
+  for (let pass = 0; pass < 2; pass++) {
+    const model = buildTrussModel({ ...inp, sections: nextSections });
+    const res = solve2DTruss(model);
+    lastRes = res;
+    const recs = computeTrussRecommendations(model, res, prefFamily);
+    let anyChange = false;
+    recs.forEach((r) => {
+      if (r.bestSec.id !== nextSections[r.group]) {
+        nextSections[r.group] = r.bestSec.id;
+        changed.add(r.group);
+        anyChange = true;
+      }
+    });
+    if (!anyChange) break;
+  }
+
+  if (changed.size > 0) {
+    lastRes = solve2DTruss(buildTrussModel({ ...inp, sections: nextSections }));
+  }
+
+  return {
+    nextSections,
+    changedGroups: Array.from(changed),
+    maxDC: lastRes?.maxDC ?? 0,
   };
 }

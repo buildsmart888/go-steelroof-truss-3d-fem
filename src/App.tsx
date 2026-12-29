@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Box,
@@ -6,28 +6,79 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
-  Home,
+  Layers,
   LayoutGrid,
-  Moon,
-  Sun,
-  Table,
-  Triangle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  SlidersHorizontal,
+  Sparkles,
+  Table2,
+  Upload,
+  X,
 } from 'lucide-react';
+import { BottomNav, type ActiveTab } from './components/BottomNav';
 import PlanCanvas2D from './components/PlanCanvas2D';
 import ReportA4 from './components/ReportA4';
+import {
+  AuthModal,
+  CloudProjectsModal,
+  GuideModal,
+  MemberInspectorModal,
+  NewProjectModal,
+  SaveProjectDialog,
+  StatusIssuesModal,
+} from './components/SuiteModals';
+import { ToastStack } from './components/Toast';
+import { TopBar } from './components/TopBar';
 import Viewport3D from './components/Viewport3D';
 import { buildBoqCSV, computeRoofBOQ, computeTrussBOQ } from './engine/boqEngine';
 import { buildRoofDXF, buildTrussDXF } from './engine/dxfExporter';
-import { buildRoofModel, exportRoofReactionsV1, solve3DFEM } from './engine/fem3dSolver';
+import {
+  autoOptimizeRoofSections,
+  buildRoofModel,
+  exportRoofReactionsV1,
+  solve3DFEM,
+} from './engine/fem3dSolver';
+import { generateSteelIFC4 } from './engine/ifcExporter';
+import { parseRcTopColumnsJSON } from './engine/rcColumnsImport';
 import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SECTIONS } from './engine/sections';
-import { buildTrussModel, exportTrussReactionsV1, solve2DTruss } from './engine/truss2dSolver';
-import type { RoofInputs, TrussInputs } from './types/steel';
+import {
+  autoOptimizeTrussSections,
+  buildTrussModel,
+  computeTrussRecommendations,
+  exportTrussReactionsV1,
+  solve2DTruss,
+} from './engine/truss2dSolver';
+import { useIsMobile } from './hooks/useIsMobile';
+import { useI18n } from './i18n/I18nContext';
+import {
+  getCurrentMember,
+  saveSteelCloudProject,
+  type SteelCloudProject,
+  type SuiteMemberUser,
+} from './services/authService';
+import type {
+  RoofInputs,
+  SaveState,
+  SuiteProjectState,
+  ToastMessage,
+  TrussInputs,
+} from './types/steel';
+import { APP_VERSION } from './version';
+
+const AUTOSAVE_KEY = 'go_steelroof_autosave_v098';
+const MAX_HISTORY = 40;
 
 const INITIAL_ROOF: RoofInputs = {
   projectName: 'Hip Roof 8x12m',
+  engineer: '',
+  licenseNo: '',
   roofType: 'hip',
   W: 8.0,
   L: 12.0,
+  wingW: 4.0,
+  wingL: 5.0,
+  manilaRatio: 60,
   slopeDeg: 25,
   oh: 0.8,
   rafSp: 1.2,
@@ -43,10 +94,13 @@ const INITIAL_ROOF: RoofInputs = {
   ll: 30,
   wl: 50,
   sections: { ...DEFAULT_ROOF_SECS },
+  memberOverrides: {},
 };
 
 const INITIAL_TRUSS: TrussInputs = {
   projectName: 'Pratt Truss 12m',
+  engineer: '',
+  licenseNo: '',
   type: 'pratt',
   modelMode: 'frame',
   support: 'pin-roller',
@@ -71,6 +125,38 @@ const INITIAL_TRUSS: TrussInputs = {
   sections: { ...DEFAULT_TRUSS_SECS },
 };
 
+const DEFAULT_STATE: SuiteProjectState = {
+  version: APP_VERSION,
+  module: 'roof',
+  roofInp: INITIAL_ROOF,
+  trussInp: INITIAL_TRUSS,
+};
+
+function loadInitialState(): SuiteProjectState {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return DEFAULT_STATE;
+    const parsed = JSON.parse(raw) as Partial<SuiteProjectState>;
+    return {
+      version: APP_VERSION,
+      module: parsed.module === 'truss' ? 'truss' : 'roof',
+      roofInp: {
+        ...INITIAL_ROOF,
+        ...(parsed.roofInp || {}),
+        sections: { ...DEFAULT_ROOF_SECS, ...(parsed.roofInp?.sections || {}) },
+        memberOverrides: parsed.roofInp?.memberOverrides || {},
+      },
+      trussInp: {
+        ...INITIAL_TRUSS,
+        ...(parsed.trussInp || {}),
+        sections: { ...DEFAULT_TRUSS_SECS, ...(parsed.trussInp?.sections || {}) },
+      },
+    };
+  } catch {
+    return DEFAULT_STATE;
+  }
+}
+
 function downloadFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -83,20 +169,145 @@ function downloadFile(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-type ActiveTab = '3d' | '2d' | 'report' | 'boq';
-
 export default function App() {
-  const [module, setModule] = useState<'roof' | 'truss'>('roof');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('3d');
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [roofInp, setRoofInp] = useState<RoofInputs>(INITIAL_ROOF);
-  const [trussInp, setTrussInp] = useState<TrussInputs>(INITIAL_TRUSS);
+  const isMobile = useIsMobile();
+  const { tr } = useI18n();
 
+  // Undo / Redo state stack for SuiteProjectState
+  const [history, setHistory] = useState<{
+    past: SuiteProjectState[];
+    present: SuiteProjectState;
+    future: SuiteProjectState[];
+  }>(() => ({
+    past: [],
+    present: loadInitialState(),
+    future: [],
+  }));
+
+  const { module, roofInp, trussInp } = history.present;
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('3d');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    localStorage.getItem('go_steelroof_theme') === 'dark' ? 'dark' : 'light'
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [paramsCollapsed, setParamsCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  // Cloud & Member state
+  const [member, setMember] = useState<SuiteMemberUser | null>(null);
+  const [cloudProjectId, setCloudProjectId] = useState<string | undefined>(undefined);
+  const [saveState, setSaveState] = useState<SaveState>('local');
+
+  // Modals
+  const [authOpen, setAuthOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [statusIssuesOpen, setStatusIssuesOpen] = useState(false);
+  const [inspectorModalOpen, setInspectorModalOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  // Toasts
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastSeq = useRef(1);
+  const pushToast = useCallback((text: string, type: ToastMessage['type'] = 'info') => {
+    const id = toastSeq.current++;
+    setToasts((prev) => [...prev.slice(-3), { id, text, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  }, []);
+
+  // Commit state change into undo/redo stack
+  const commitState = useCallback((updater: (prev: SuiteProjectState) => SuiteProjectState) => {
+    setHistory((h) => {
+      const next = updater(h.present);
+      if (next === h.present) return h;
+      const past = [...h.past, h.present].slice(-MAX_HISTORY);
+      return { past, present: next, future: [] };
+    });
+    setSaveState((s) => (s === 'saved' || s === 'local' ? 'dirty' : s));
+  }, []);
+
+  const updateRoof = useCallback(
+    (patch: Partial<RoofInputs> | ((prev: RoofInputs) => RoofInputs)) => {
+      commitState((s) => ({
+        ...s,
+        roofInp: typeof patch === 'function' ? patch(s.roofInp) : { ...s.roofInp, ...patch },
+      }));
+    },
+    [commitState]
+  );
+
+  const updateTruss = useCallback(
+    (patch: Partial<TrussInputs> | ((prev: TrussInputs) => TrussInputs)) => {
+      commitState((s) => ({
+        ...s,
+        trussInp: typeof patch === 'function' ? patch(s.trussInp) : { ...s.trussInp, ...patch },
+      }));
+    },
+    [commitState]
+  );
+
+  const handleChangeModule = useCallback(
+    (mod: 'roof' | 'truss') => {
+      if (mod === module) return;
+      setSelectedId(null);
+      commitState((s) => ({ ...s, module: mod }));
+    },
+    [module, commitState]
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistory((h) => {
+      if (!h.past.length) return h;
+      const previous = h.past[h.past.length - 1];
+      return {
+        past: h.past.slice(0, -1),
+        present: previous,
+        future: [h.present, ...h.future].slice(0, MAX_HISTORY),
+      };
+    });
+    setSaveState('dirty');
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistory((h) => {
+      if (!h.future.length) return h;
+      const next = h.future[0];
+      return {
+        past: [...h.past, h.present].slice(-MAX_HISTORY),
+        present: next,
+        future: h.future.slice(1),
+      };
+    });
+    setSaveState('dirty');
+  }, []);
+
+  // Theme & local autosave & member boot
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('go_steelroof_theme', theme);
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(history.present));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [history.present]);
+
+  useEffect(() => {
+    void getCurrentMember().then((u) => {
+      if (u) setMember(u);
+    });
+  }, []);
+
+  // Run structural FEM engines
   const roofRun = useMemo(() => {
     const model = buildRoofModel(roofInp);
     const result = solve3DFEM(model);
@@ -110,279 +321,937 @@ export default function App() {
     const result = solve2DTruss(model);
     const exchange = exportTrussReactionsV1(model, result);
     const boq = computeTrussBOQ(model, result);
-    return { model, result, exchange, boq };
+    const recs = computeTrussRecommendations(model, result);
+    return { model, result, exchange, boq, recs };
   }, [trussInp]);
 
+  const activeProjectName =
+    (module === 'roof' ? roofInp.projectName : trussInp.projectName) ||
+    tr('โครงการยังไม่ตั้งชื่อ', 'Untitled project');
   const activeStability = module === 'roof' ? roofRun.result.stability : trussRun.result.stability;
   const activeExchange = module === 'roof' ? roofRun.exchange : trussRun.exchange;
   const activeBoq = module === 'roof' ? roofRun.boq : trussRun.boq;
 
+  const statusSummary = useMemo(() => {
+    if (module === 'roof') {
+      const failCount = roofRun.result.elemResults.filter((e) => !e.pass || !e.chk.deflPass).length;
+      return {
+        allOk: failCount === 0 && roofRun.result.stability.isStable,
+        failCount,
+        maxDC: roofRun.result.maxDC,
+        isStable: roofRun.result.stability.isStable,
+      };
+    }
+    const failCount = trussRun.result.memberResults.filter((m) => !m.pass).length;
+    return {
+      allOk: failCount === 0 && trussRun.result.stability.isStable && trussRun.result.deflPass,
+      failCount,
+      maxDC: trussRun.result.maxDC,
+      isStable: trussRun.result.stability.isStable,
+    };
+  }, [module, roofRun, trussRun]);
+
   const selectedRoofElem = useMemo(
-    () => (module === 'roof' && selectedId ? roofRun.result.elemResults.find((e) => e.id === selectedId) : null),
+    () => (module === 'roof' && selectedId ? roofRun.result.elemResults.find((e) => e.id === selectedId) ?? null : null),
     [module, selectedId, roofRun]
   );
   const selectedTrussMem = useMemo(
-    () => (module === 'truss' && selectedId ? trussRun.result.memberResults.find((m) => m.id === selectedId) : null),
+    () => (module === 'truss' && selectedId ? trussRun.result.memberResults.find((m) => m.id === selectedId) ?? null : null),
     [module, selectedId, trussRun]
   );
 
-  const handleExportReactions = () => {
+  // Auto-Optimize handler
+  const handleAutoOptimize = useCallback(() => {
+    if (module === 'roof') {
+      const opt = autoOptimizeRoofSections(roofInp);
+      updateRoof((prev) => ({ ...prev, sections: opt.nextSections, memberOverrides: {} }));
+      pushToast(
+        opt.changedGroups.length > 0
+          ? tr(
+              `Auto-Pass ปรับหน้าตัด ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
+              `Auto-Pass updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
+            )
+          : tr('หน้าตัดโครงหลังคาทุกกลุ่มผ่านเกณฑ์อยู่แล้ว', 'All roof groups already pass AISC 360-22'),
+        opt.maxDC <= 1.0 ? 'success' : 'warn'
+      );
+    } else {
+      const opt = autoOptimizeTrussSections(trussInp);
+      updateTruss((prev) => ({ ...prev, sections: opt.nextSections }));
+      pushToast(
+        opt.changedGroups.length > 0
+          ? tr(
+              `Auto-Pass โครงถักปรับ ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
+              `Auto-Pass Truss updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
+            )
+          : tr('หน้าตัดโครงถักทุกกลุ่มเหมาะสมและผ่านเกณฑ์อยู่แล้ว', 'All truss sections are already optimal'),
+        opt.maxDC <= 1.0 ? 'success' : 'warn'
+      );
+    }
+  }, [module, roofInp, trussInp, updateRoof, updateTruss, pushToast, tr]);
+
+  // Cloud Save & Save As
+  const performCloudSave = useCallback(
+    async (targetName: string, asNew = false) => {
+      if (!member) {
+        setAuthOpen(true);
+        pushToast(tr('กรุณาเข้าสู่ระบบก่อนบันทึกขึ้นคลาวด์', 'Please sign in to save to cloud'), 'info');
+        return;
+      }
+      setSaveState('saving');
+      const nextState: SuiteProjectState = {
+        ...history.present,
+        roofInp: module === 'roof' ? { ...roofInp, projectName: targetName } : roofInp,
+        trussInp: module === 'truss' ? { ...trussInp, projectName: targetName } : trussInp,
+      };
+      const res = await saveSteelCloudProject({
+        user: member,
+        id: asNew ? undefined : cloudProjectId,
+        name: targetName,
+        appType: module === 'roof' ? 'steel_roof' : 'steel_truss',
+        state: nextState,
+        exchangePayload: activeExchange,
+      });
+      if (res.error) {
+        setSaveState('dirty');
+        pushToast(res.error, 'error');
+        return;
+      }
+      if (res.project) {
+        setCloudProjectId(res.project.id);
+        setSaveState('saved');
+        setSaveAsOpen(false);
+        pushToast(tr(`บันทึกโครงการ "${targetName}" เรียบร้อย`, `Saved "${targetName}"`), 'success');
+      }
+    },
+    [member, history.present, module, roofInp, trussInp, cloudProjectId, activeExchange, pushToast, tr]
+  );
+
+  const handleSave = useCallback(() => {
+    if (!member) {
+      setAuthOpen(true);
+      return;
+    }
+    if (!cloudProjectId) {
+      setSaveAsOpen(true);
+      return;
+    }
+    void performCloudSave(activeProjectName, false);
+  }, [member, cloudProjectId, activeProjectName, performCloudSave]);
+
+  const handleLoadCloudProject = useCallback(
+    (p: SteelCloudProject) => {
+      commitState(() => ({
+        version: APP_VERSION,
+        module: p.state.module || (p.appType === 'steel_truss' ? 'truss' : 'roof'),
+        roofInp: {
+          ...INITIAL_ROOF,
+          ...(p.state.roofInp || {}),
+          sections: { ...DEFAULT_ROOF_SECS, ...(p.state.roofInp?.sections || {}) },
+          memberOverrides: p.state.roofInp?.memberOverrides || {},
+        },
+        trussInp: {
+          ...INITIAL_TRUSS,
+          ...(p.state.trussInp || {}),
+          sections: { ...DEFAULT_TRUSS_SECS, ...(p.state.trussInp?.sections || {}) },
+        },
+      }));
+      setCloudProjectId(p.id);
+      setSaveState('saved');
+      setSelectedId(null);
+      pushToast(tr(`เปิดโครงการ "${p.name}" แล้ว`, `Opened "${p.name}"`), 'success');
+    },
+    [commitState, pushToast, tr]
+  );
+
+  // Import / Export handlers
+  const handleImportRcColumns = useCallback(
+    async (file: File) => {
+      try {
+        const raw = await file.text();
+        const parsed = parseRcTopColumnsJSON(raw);
+        const { minX, minY, maxX, maxY } = parsed.planBounds;
+        const W = Math.max(3, Number((maxX - minX).toFixed(3)));
+        const L = Math.max(4, Number((maxY - minY).toFixed(3)));
+        commitState((s) => ({
+          ...s,
+          module: 'roof',
+          roofInp: {
+            ...s.roofInp,
+            projectName: `${parsed.projectName} (${parsed.storeyName})`,
+            W,
+            L,
+            planOrigin: { x: minX, y: minY },
+            customSupports: parsed.columns.map((c) => ({
+              id: c.id,
+              label: c.label,
+              x: Number((c.x - minX).toFixed(4)),
+              y: Number((c.y - minY).toFixed(4)),
+            })),
+            importedFromLabel: `${parsed.storeyName} · ${parsed.columns.length} ต้น`,
+          },
+        }));
+        setSelectedId(null);
+        pushToast(
+          tr(
+            `นำเข้าผังเสา RC-FloorFEM ${parsed.columns.length} ต้น ล็อกพิกัดเรียบร้อย`,
+            `Imported ${parsed.columns.length} RC columns with locked coordinates`
+          ),
+          'success'
+        );
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ได้', 'error');
+      }
+    },
+    [commitState, pushToast, tr]
+  );
+
+  const handleExportReactions = useCallback(() => {
     const name = module === 'roof' ? 'roof-reactions.v1.json' : 'truss-reactions.v1.json';
     downloadFile(name, JSON.stringify(activeExchange, null, 2), 'application/json;charset=utf-8');
-  };
+    pushToast(tr(`ส่งออก ${name} พร้อมนำเข้าใน RC-FloorFEM`, `Exported ${name}`), 'success');
+  }, [module, activeExchange, pushToast, tr]);
 
-  const handleExportDXF = (is3D: boolean) => {
-    if (module === 'roof') {
-      const dxf = buildRoofDXF(roofRun.model, roofRun.result, is3D);
-      downloadFile(is3D ? 'GO_SteelRoof_3D.dxf' : 'GO_SteelRoof_2D.dxf', dxf, 'application/dxf');
-    } else {
-      const dxf = buildTrussDXF(trussRun.model, trussRun.result, is3D);
-      downloadFile(is3D ? 'GO_SteelTruss_3D.dxf' : 'GO_SteelTruss_2D.dxf', dxf, 'application/dxf');
-    }
-  };
+  const handleExportDXF = useCallback(
+    (is3D: boolean) => {
+      if (module === 'roof') {
+        const dxf = buildRoofDXF(roofRun.model, roofRun.result, is3D);
+        downloadFile(is3D ? 'GO_SteelRoof_3D.dxf' : 'GO_SteelRoof_2D.dxf', dxf, 'application/dxf');
+      } else {
+        const dxf = buildTrussDXF(trussRun.model, trussRun.result, is3D);
+        downloadFile(is3D ? 'GO_SteelTruss_3D.dxf' : 'GO_SteelTruss_2D.dxf', dxf, 'application/dxf');
+      }
+      pushToast(tr(`ส่งออกไฟล์ AutoCAD ${is3D ? '3D' : '2D'} (.DXF) แล้ว`, `Exported ${is3D ? '3D' : '2D'} DXF`), 'success');
+    },
+    [module, roofRun, trussRun, pushToast, tr]
+  );
 
-  const handleExportCSV = () => {
+  const handleExportIFC = useCallback(() => {
+    const ifc = generateSteelIFC4({
+      mode: module,
+      roofModel: roofRun.model,
+      roofResult: roofRun.result,
+      trussModel: trussRun.model,
+      trussResult: trussRun.result,
+    });
+    const filename = module === 'roof' ? 'GO_SteelRoof_IFC4.ifc' : 'GO_SteelTruss_IFC4.ifc';
+    downloadFile(filename, ifc, 'application/x-step;charset=utf-8');
+    pushToast(tr(`ส่งออกโมเดล openBIM ${filename} แล้ว`, `Exported ${filename}`), 'success');
+  }, [module, roofRun, trussRun, pushToast, tr]);
+
+  const handleExportCSV = useCallback(() => {
     const csv = buildBoqCSV(activeBoq);
     downloadFile(
       module === 'roof' ? 'GO_SteelRoof_BOQ.csv' : 'GO_SteelTruss_BOQ.csv',
       csv,
       'text/csv;charset=utf-8'
     );
-  };
+    pushToast(tr('ส่งออกตาราง BOQ (.CSV) เรียบร้อย', 'Exported BOQ CSV'), 'success');
+  }, [activeBoq, module, pushToast, tr]);
 
-  return (
-    <div className="app-shell">
-      <header className="topbar no-print">
-        <div className="brand">
-          <div className="brand-badge">GO</div>
-          <div>
-            <div style={{ fontWeight: 800, fontSize: 13.5 }}>GO SteelRoof &amp; SteelTruss 3D FEM</div>
-            <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-              AISC 360-22 (LTB/FLB) · กฎกระทรวง 2566 · RC-FloorFEM Exchange v1
+  const handleExportProjectJSON = useCallback(() => {
+    downloadFile(
+      `${activeProjectName.replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_')}.steelroof.json`,
+      JSON.stringify(history.present, null, 2),
+      'application/json;charset=utf-8'
+    );
+    pushToast(tr('ดาวน์โหลดไฟล์โครงการ (.json) เรียบร้อย', 'Downloaded project JSON'), 'success');
+  }, [activeProjectName, history.present, pushToast, tr]);
+
+  const handleImportProjectJSON = useCallback(
+    async (file: File) => {
+      try {
+        const raw = await file.text();
+        const parsed = JSON.parse(raw) as Partial<SuiteProjectState>;
+        if (!parsed.roofInp && !parsed.trussInp) {
+          throw new Error(tr('ไม่ใช่ไฟล์โครงการ GO SteelRoof', 'Invalid project JSON file'));
+        }
+        commitState(() => ({
+          version: APP_VERSION,
+          module: parsed.module === 'truss' ? 'truss' : 'roof',
+          roofInp: {
+            ...INITIAL_ROOF,
+            ...(parsed.roofInp || {}),
+            sections: { ...DEFAULT_ROOF_SECS, ...(parsed.roofInp?.sections || {}) },
+            memberOverrides: parsed.roofInp?.memberOverrides || {},
+          },
+          trussInp: {
+            ...INITIAL_TRUSS,
+            ...(parsed.trussInp || {}),
+            sections: { ...DEFAULT_TRUSS_SECS, ...(parsed.trussInp?.sections || {}) },
+          },
+        }));
+        setCloudProjectId(undefined);
+        setSelectedId(null);
+        pushToast(tr('เปิดไฟล์โครงการเรียบร้อย', 'Opened project file'), 'success');
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'เปิดไฟล์ไม่สำเร็จ', 'error');
+      }
+    },
+    [commitState, pushToast, tr]
+  );
+
+  const handlePrintA4 = useCallback(() => {
+    setActiveTab('report');
+    setMobileDrawerOpen(false);
+    window.setTimeout(() => window.print(), 180);
+  }, []);
+
+  // Keyboard shortcuts (Ctrl+S, Ctrl+Z, Ctrl+Y, Esc)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const modKey = e.ctrlKey || e.metaKey;
+      if (modKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSave();
+      } else if (modKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        handleUndo();
+      } else if (modKey && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        handleRedo();
+      } else if (e.key === 'Escape') {
+        if (inspectorModalOpen) setInspectorModalOpen(false);
+        else if (statusIssuesOpen) setStatusIssuesOpen(false);
+        else if (authOpen) setAuthOpen(false);
+        else if (cloudOpen) setCloudOpen(false);
+        else if (saveAsOpen) setSaveAsOpen(false);
+        else if (newProjectOpen) setNewProjectOpen(false);
+        else if (guideOpen) setGuideOpen(false);
+        else if (mobileDrawerOpen) setMobileDrawerOpen(false);
+        else setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleSave,
+    handleUndo,
+    handleRedo,
+    inspectorModalOpen,
+    statusIssuesOpen,
+    authOpen,
+    cloudOpen,
+    saveAsOpen,
+    newProjectOpen,
+    guideOpen,
+    mobileDrawerOpen,
+  ]);
+
+  const overrideCount = Object.keys(roofInp.memberOverrides || {}).length;
+
+  // Shared Parameters Form (used in Desktop left sidebar AND Mobile slide-up drawer)
+  const renderParamsForm = () =>
+    module === 'roof' ? (
+      <>
+        <div className="sec-heading">{tr('1. พิกัดเสา & ข้อมูลโครงการ', '1. Columns & Project')}</div>
+        <div style={{ marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <label className="btn" style={{ width: '100%' }}>
+            <Upload size={13} /> {tr('นำเข้าผังเสา RC-FloorFEM (.json)', 'Import RC Columns (.json)')}
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void handleImportRcColumns(f);
+              }}
+            />
+          </label>
+          {roofInp.importedFromLabel && (
+            <div className="list-row" style={{ padding: '5px 8px' }}>
+              <span style={{ fontSize: 10.5, color: 'var(--pass-fg)', fontWeight: 700 }}>
+                ล็อกพิกัด: {roofInp.importedFromLabel}
+              </span>
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={() =>
+                  updateRoof({
+                    planOrigin: undefined,
+                    customSupports: undefined,
+                    importedFromLabel: undefined,
+                  })
+                }
+              >
+                {tr('ปลดล็อก', 'Unlock')}
+              </button>
             </div>
+          )}
+        </div>
+
+        <div className="field-grid">
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label>{tr('ชื่อโครงการ', 'Project Name')}</label>
+            <input
+              value={roofInp.projectName || ''}
+              onChange={(e) => updateRoof({ projectName: e.target.value })}
+            />
           </div>
-          <div className="mod-switch" style={{ marginLeft: 8 }}>
-            <button
-              className={`btn ${module === 'roof' ? 'btn-primary' : ''}`}
-              onClick={() => {
-                setModule('roof');
-                setSelectedId(null);
-              }}
+          <div>
+            <label>{tr('รูปทรงหลังคา', 'Roof Shape')}</label>
+            <select
+              value={roofInp.roofType}
+              onChange={(e) => updateRoof({ roofType: e.target.value as RoofInputs['roofType'] })}
             >
-              <Home size={13} /> โครงหลังคา
-            </button>
-            <button
-              className={`btn ${module === 'truss' ? 'btn-primary' : ''}`}
-              onClick={() => {
-                setModule('truss');
-                setSelectedId(null);
-              }}
+              <option value="hip">ปั้นหยา (Hip)</option>
+              <option value="gable">จั่ว (Gable)</option>
+              <option value="leanto">เพิงหมาแหงน (Lean-to)</option>
+              <option value="manila">มะนิลา (Manila)</option>
+              <option value="L">รูปตัว L (L-Shape)</option>
+              <option value="T">รูปตัว T (T-Shape)</option>
+            </select>
+          </div>
+          <div>
+            <label>{tr('วิธีออกแบบ', 'Design Method')}</label>
+            <select
+              value={roofInp.method}
+              onChange={(e) => updateRoof({ method: e.target.value as RoofInputs['method'] })}
             >
-              <Triangle size={13} /> โครงถัก Truss
-            </button>
+              <option value="LRFD">LRFD (AISC 360)</option>
+              <option value="ASD">ASD (AISC 360)</option>
+            </select>
           </div>
         </div>
 
-        <nav className="tab-nav">
-          <button className={`cad-tab ${activeTab === '3d' ? 'active' : ''}`} onClick={() => setActiveTab('3d')}>
-            <Box size={14} /> 1. 3D FEM
-          </button>
-          <button className={`cad-tab ${activeTab === '2d' ? 'active' : ''}`} onClick={() => setActiveTab('2d')}>
-            <LayoutGrid size={14} /> 2. แปลน 2D &amp; แรงปฏิกิริยา
-          </button>
-          <button className={`cad-tab ${activeTab === 'report' ? 'active' : ''}`} onClick={() => setActiveTab('report')}>
-            <FileText size={14} /> 3. รายการคำนวณ (A4)
-          </button>
-          <button className={`cad-tab ${activeTab === 'boq' ? 'active' : ''}`} onClick={() => setActiveTab('boq')}>
-            <Table size={14} /> 4. BOQ &amp; DXF
-          </button>
-        </nav>
+        <div className="sec-heading">{tr('2. มิติโครงหลังคา 3D', '2. 3D Roof Geometry')}</div>
+        <div className="field-grid">
+          <div>
+            <label>{tr('กว้าง W (ม.)', 'Width W (m)')}</label>
+            <input
+              type="number"
+              step="0.5"
+              min={3}
+              value={roofInp.W}
+              onChange={(e) => updateRoof({ W: Math.max(3, Number(e.target.value) || 3) })}
+            />
+          </div>
+          <div>
+            <label>{tr('ยาว L (ม.)', 'Length L (m)')}</label>
+            <input
+              type="number"
+              step="0.5"
+              min={4}
+              value={roofInp.L}
+              onChange={(e) => updateRoof({ L: Math.max(4, Number(e.target.value) || 4) })}
+            />
+          </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button className="btn btn-primary" onClick={handleExportReactions}>
-            <Download size={13} /> Export JSON → RC-FloorFEM
-          </button>
-          <button
-            className="btn"
-            title="สลับธีมสว่าง/มืด"
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-          >
-            {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
-          </button>
-        </div>
-      </header>
-
-      <div className="workspace">
-        {/* LEFT SIDEBAR: PARAMETERS */}
-        <aside className="card no-print" style={{ overflowY: 'auto' }}>
-          {module === 'roof' ? (
+          {(roofInp.roofType === 'L' || roofInp.roofType === 'T') && (
             <>
-              <h3 style={{ margin: '0 0 10px 0', fontSize: 12.5 }}>พารามิเตอร์โครงหลังคา 3D</h3>
-              <div className="field-grid">
-                <div>
-                  <label>รูปทรงหลังคา</label>
-                  <select
-                    value={roofInp.roofType}
-                    onChange={(e) => setRoofInp({ ...roofInp, roofType: e.target.value as RoofInputs['roofType'] })}
-                  >
-                    <option value="hip">ปั้นหยา (Hip)</option>
-                    <option value="gable">จั่ว (Gable)</option>
-                    <option value="leanto">เพิงหมาแหงน (Lean-to)</option>
-                  </select>
-                </div>
-                <div>
-                  <label>มาตรฐาน</label>
-                  <select
-                    value={roofInp.method}
-                    onChange={(e) => setRoofInp({ ...roofInp, method: e.target.value as RoofInputs['method'] })}
-                  >
-                    <option value="LRFD">LRFD</option>
-                    <option value="ASD">ASD</option>
-                  </select>
-                </div>
-                <div>
-                  <label>กว้าง W (ม.)</label>
-                  <input type="number" step="0.5" value={roofInp.W} onChange={(e) => setRoofInp({ ...roofInp, W: Math.max(3, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>ยาว L (ม.)</label>
-                  <input type="number" step="0.5" value={roofInp.L} onChange={(e) => setRoofInp({ ...roofInp, L: Math.max(4, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>ความชัน (°)</label>
-                  <input type="number" value={roofInp.slopeDeg} onChange={(e) => setRoofInp({ ...roofInp, slopeDeg: Math.max(5, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>ชายคา OH (ม.)</label>
-                  <input type="number" step="0.1" value={roofInp.oh} onChange={(e) => setRoofInp({ ...roofInp, oh: Math.max(0, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>แอดจันทัน (ม.)</label>
-                  <input type="number" step="0.1" value={roofInp.rafSp} onChange={(e) => setRoofInp({ ...roofInp, rafSp: Math.max(0.6, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>แอดเสา (ม.)</label>
-                  <input type="number" step="0.5" value={roofInp.colSp} onChange={(e) => setRoofInp({ ...roofInp, colSp: Math.max(2, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>วัสดุมุง DL (kg/m²)</label>
-                  <input type="number" value={roofInp.dlRoof} onChange={(e) => setRoofInp({ ...roofInp, dlRoof: Math.max(0, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>แรงลม WL (kg/m²)</label>
-                  <input type="number" value={roofInp.wl} onChange={(e) => setRoofInp({ ...roofInp, wl: Math.max(0, Number(e.target.value)) })} />
-                </div>
+              <div>
+                <label>{tr('ปีกกว้าง Wing W (ม.)', 'Wing W (m)')}</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={2.5}
+                  value={roofInp.wingW ?? 4}
+                  onChange={(e) => updateRoof({ wingW: Math.max(2.5, Number(e.target.value) || 4) })}
+                />
               </div>
-
-              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {(
-                  [
-                    ['eave', 'อะเส (Eave)'],
-                    ['rafter', 'จันทัน (Rafter)'],
-                    ['ridge', 'อกไก่ (Ridge)'],
-                    ['king', 'เสาดั้ง (King Post)'],
-                    ['hip', 'ตะเฆ้สัน (Hip)'],
-                  ] as const
-                ).map(([grp, lbl]) => (
-                  <div key={grp}>
-                    <label>{lbl}</label>
-                    <select
-                      value={roofInp.sections[grp]}
-                      onChange={(e) =>
-                        setRoofInp({ ...roofInp, sections: { ...roofInp.sections, [grp]: e.target.value } })
-                      }
-                    >
-                      {SECTIONS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <h3 style={{ margin: '0 0 10px 0', fontSize: 12.5 }}>พารามิเตอร์โครงถัก Truss</h3>
-              <div className="field-grid">
-                <div>
-                  <label>รูปแบบโครงถัก</label>
-                  <select
-                    value={trussInp.type}
-                    onChange={(e) => setTrussInp({ ...trussInp, type: e.target.value as TrussInputs['type'] })}
-                  >
-                    <option value="pratt">Pratt</option>
-                    <option value="howe">Howe</option>
-                    <option value="warren">Warren</option>
-                    <option value="fink">Fink</option>
-                    <option value="flat-pratt">Flat Pratt</option>
-                    <option value="mono">Mono-slope</option>
-                    <option value="arch">Arch</option>
-                    <option value="scissors">Scissors</option>
-                  </select>
-                </div>
-                <div>
-                  <label>โหมดวิเคราะห์</label>
-                  <select
-                    value={trussInp.modelMode}
-                    onChange={(e) => setTrussInp({ ...trussInp, modelMode: e.target.value as TrussInputs['modelMode'] })}
-                  >
-                    <option value="frame">Frame (มี FEM คอร์ด)</option>
-                    <option value="truss">Pin-Jointed Truss</option>
-                  </select>
-                </div>
-                <div>
-                  <label>Span (ม.)</label>
-                  <input type="number" step="1" value={trussInp.span} onChange={(e) => setTrussInp({ ...trussInp, span: Math.max(4, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>Rise (ม.)</label>
-                  <input type="number" step="0.2" value={trussInp.rise} onChange={(e) => setTrussInp({ ...trussInp, rise: Math.max(0.5, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>ระยะห่าง (ม.)</label>
-                  <input type="number" step="0.5" value={trussInp.spacing} onChange={(e) => setTrussInp({ ...trussInp, spacing: Math.max(1, Number(e.target.value)) })} />
-                </div>
-                <div>
-                  <label>จำนวนโครงถัก</label>
-                  <input type="number" value={trussInp.nBays} onChange={(e) => setTrussInp({ ...trussInp, nBays: Math.max(1, Number(e.target.value)) })} />
-                </div>
-              </div>
-              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {(
-                  [
-                    ['tc', 'คอร์ดบน (Top Chord)'],
-                    ['bc', 'คอร์ดล่าง (Bottom Chord)'],
-                    ['vt', 'แนวดิ่ง (Vertical)'],
-                    ['dg', 'แนวทแยง (Diagonal)'],
-                  ] as const
-                ).map(([grp, lbl]) => (
-                  <div key={grp}>
-                    <label>{lbl}</label>
-                    <select
-                      value={trussInp.sections[grp]}
-                      onChange={(e) =>
-                        setTrussInp({ ...trussInp, sections: { ...trussInp.sections, [grp]: e.target.value } })
-                      }
-                    >
-                      {SECTIONS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
+              <div>
+                <label>{tr('ปีกยาว Wing L (ม.)', 'Wing L (m)')}</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={3}
+                  value={roofInp.wingL ?? 5}
+                  onChange={(e) => updateRoof({ wingL: Math.max(3, Number(e.target.value) || 5) })}
+                />
               </div>
             </>
           )}
-        </aside>
 
-        {/* CENTER WORKSPACE */}
-        <main className="card" style={{ padding: activeTab === '3d' || activeTab === '2d' ? 0 : 14 }}>
+          {roofInp.roofType === 'manila' && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label>{tr('สัดส่วนจั่วมะนิลา (%)', 'Manila Gable Ratio (%)')}</label>
+              <input
+                type="number"
+                step="5"
+                min={30}
+                max={80}
+                value={roofInp.manilaRatio ?? 60}
+                onChange={(e) =>
+                  updateRoof({ manilaRatio: Math.max(30, Math.min(80, Number(e.target.value) || 60)) })
+                }
+              />
+            </div>
+          )}
+
+          <div>
+            <label>{tr('ความชัน (°)', 'Slope (°)')}</label>
+            <input
+              type="number"
+              min={5}
+              max={55}
+              value={roofInp.slopeDeg}
+              onChange={(e) => updateRoof({ slopeDeg: Math.max(5, Math.min(55, Number(e.target.value) || 25)) })}
+            />
+          </div>
+          <div>
+            <label>{tr('ชายคา OH (ม.)', 'Overhang (m)')}</label>
+            <input
+              type="number"
+              step="0.1"
+              min={0}
+              value={roofInp.oh}
+              onChange={(e) => updateRoof({ oh: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>{tr('แอดจันทัน (ม.)', 'Rafter Sp (m)')}</label>
+            <input
+              type="number"
+              step="0.1"
+              min={0.6}
+              value={roofInp.rafSp}
+              onChange={(e) => updateRoof({ rafSp: Math.max(0.6, Number(e.target.value) || 1.2) })}
+            />
+          </div>
+          <div>
+            <label>{tr('แอดเสา (ม.)', 'Col Sp (m)')}</label>
+            <input
+              type="number"
+              step="0.5"
+              min={2}
+              value={roofInp.colSp}
+              onChange={(e) => updateRoof({ colSp: Math.max(2, Number(e.target.value) || 4) })}
+            />
+          </div>
+        </div>
+
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={roofInp.enablePurlin}
+            onChange={(e) => updateRoof({ enablePurlin: e.target.checked })}
+          />
+          {tr('แสดงและคำนวณแป 3D (Purlins)', 'Include 3D Purlins')}
+        </label>
+        {roofInp.enablePurlin && (
+          <div style={{ marginBottom: 6 }}>
+            <label>{tr('ระยะแอดแป (ม.)', 'Purlin Spacing (m)')}</label>
+            <input
+              type="number"
+              step="0.1"
+              min={0.4}
+              value={roofInp.purSp}
+              onChange={(e) => updateRoof({ purSp: Math.max(0.4, Number(e.target.value) || 1.0) })}
+            />
+          </div>
+        )}
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={roofInp.diagStrut}
+            onChange={(e) => updateRoof({ diagStrut: e.target.checked })}
+          />
+          {tr('เพิ่มค้ำยันทแยงเสาดั้ง (Diagonal Struts)', 'Add Diagonal Struts')}
+        </label>
+
+        <div className="sec-heading">{tr('3. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '3. Loads & Steel Grade')}</div>
+        <div className="field-grid">
+          <div>
+            <label>{tr('เกรดเหล็ก', 'Steel Grade')}</label>
+            <select
+              value={roofInp.steelGrade}
+              onChange={(e) => updateRoof({ steelGrade: e.target.value as RoofInputs['steelGrade'] })}
+            >
+              <option value="SS400">SS400 (Fy 2400)</option>
+              <option value="A36">ASTM A36 (Fy 2530)</option>
+              <option value="SS490">SS490 (Fy 2800)</option>
+              <option value="SM490">SM490 (Fy 3250)</option>
+            </select>
+          </div>
+          <div>
+            <label>{tr('รหัสโหลด', 'Load Code')}</label>
+            <select
+              value={roofInp.loadCode}
+              onChange={(e) => updateRoof({ loadCode: e.target.value as RoofInputs['loadCode'] })}
+            >
+              <option value="thai2566">กฎกระทรวง 2566</option>
+              <option value="aisc">ASCE 7 / AISC</option>
+              <option value="both">ทั้งสองมาตรฐาน</option>
+            </select>
+          </div>
+          <div>
+            <label>DL มุง (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={roofInp.dlRoof}
+              onChange={(e) => updateRoof({ dlRoof: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>DL ฝ้า (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={roofInp.dlCeil}
+              onChange={(e) => updateRoof({ dlCeil: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>Lr จร (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={roofInp.ll}
+              onChange={(e) => updateRoof({ ll: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>WL ลม (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={roofInp.wl}
+              onChange={(e) => updateRoof({ wl: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+        </div>
+
+        <div className="sec-heading">{tr('4. หน้าตัดเหล็กรูปพรรณ', '4. Steel Sections')}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {(
+            [
+              ['eave', tr('อะเส / คานรับหลังคา (Eave)', 'Eave Beam')],
+              ['rafter', tr('จันทัน (Rafter)', 'Rafter')],
+              ['ridge', tr('อกไก่ (Ridge)', 'Ridge')],
+              ['king', tr('เสาดั้ง (King Post)', 'King Post')],
+              ['hip', tr('ตะเฆ้สัน (Hip)', 'Hip Rafter')],
+              ['valley', tr('ตะเฆ้ราง (Valley)', 'Valley Rafter')],
+              ['purlin', tr('แปหลังคา (Purlin)', 'Purlin')],
+            ] as const
+          ).map(([grp, lbl]) => (
+            <div key={grp}>
+              <label>{lbl}</label>
+              <select
+                value={roofInp.sections[grp]}
+                onChange={(e) =>
+                  updateRoof((prev) => ({
+                    ...prev,
+                    sections: { ...prev.sections, [grp]: e.target.value },
+                  }))
+                }
+              >
+                {SECTIONS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.w} kg/m)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+
+        {overrideCount > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ marginTop: 8, width: '100%' }}
+            onClick={() => updateRoof({ memberOverrides: {} })}
+          >
+            {tr(`ล้างการเปลี่ยนหน้าตัดรายชิ้น (${overrideCount})`, `Clear ${overrideCount} member overrides`)}
+          </button>
+        )}
+      </>
+    ) : (
+      <>
+        <div className="sec-heading">{tr('1. รูปแบบโครงถัก & โหมด FEM', '1. Truss Geometry')}</div>
+        <div className="field-grid">
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label>{tr('ชื่อโครงการ', 'Project Name')}</label>
+            <input
+              value={trussInp.projectName || ''}
+              onChange={(e) => updateTruss({ projectName: e.target.value })}
+            />
+          </div>
+          <div>
+            <label>{tr('รูปแบบโครงถัก', 'Truss Type')}</label>
+            <select
+              value={trussInp.type}
+              onChange={(e) => updateTruss({ type: e.target.value as TrussInputs['type'] })}
+            >
+              <option value="pratt">Pratt</option>
+              <option value="howe">Howe</option>
+              <option value="warren">Warren</option>
+              <option value="fink">Fink</option>
+              <option value="flat-pratt">Flat Pratt</option>
+              <option value="mono">Mono-slope</option>
+              <option value="arch">Arch</option>
+              <option value="scissors">Scissors</option>
+            </select>
+          </div>
+          <div>
+            <label>{tr('โหมดวิเคราะห์', 'Analysis Mode')}</label>
+            <select
+              value={trussInp.modelMode}
+              onChange={(e) => updateTruss({ modelMode: e.target.value as TrussInputs['modelMode'] })}
+            >
+              <option value="frame">Frame (มีโมเมนต์คอร์ด)</option>
+              <option value="truss">Pin-Jointed Truss</option>
+            </select>
+          </div>
+          <div>
+            <label>{tr('จุดรองรับ', 'Support')}</label>
+            <select
+              value={trussInp.support}
+              onChange={(e) => updateTruss({ support: e.target.value as TrussInputs['support'] })}
+            >
+              <option value="pin-roller">Pin - Roller</option>
+              <option value="pin-pin">Pin - Pin</option>
+            </select>
+          </div>
+          <div>
+            <label>{tr('วิธีออกแบบ', 'Method')}</label>
+            <select
+              value={trussInp.method}
+              onChange={(e) => updateTruss({ method: e.target.value as TrussInputs['method'] })}
+            >
+              <option value="LRFD">LRFD</option>
+              <option value="ASD">ASD</option>
+            </select>
+          </div>
+          <div>
+            <label>Span (ม.)</label>
+            <input
+              type="number"
+              step="1"
+              min={4}
+              value={trussInp.span}
+              onChange={(e) => updateTruss({ span: Math.max(4, Number(e.target.value) || 4) })}
+            />
+          </div>
+          <div>
+            <label>Rise (ม.)</label>
+            <input
+              type="number"
+              step="0.2"
+              min={0.5}
+              value={trussInp.rise}
+              onChange={(e) => updateTruss({ rise: Math.max(0.5, Number(e.target.value) || 0.5) })}
+            />
+          </div>
+          <div>
+            <label>{tr('จำนวนช่อง Panels', 'Panels')}</label>
+            <input
+              type="number"
+              step="2"
+              min={4}
+              max={20}
+              value={trussInp.panels}
+              onChange={(e) => updateTruss({ panels: Math.max(4, Math.min(20, Number(e.target.value) || 8)) })}
+            />
+          </div>
+          <div>
+            <label>{tr('ชายคา OH (ม.)', 'Overhang (m)')}</label>
+            <input
+              type="number"
+              step="0.1"
+              min={0}
+              value={trussInp.oh}
+              onChange={(e) => updateTruss({ oh: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>{tr('ระยะห่างช่วง (ม.)', 'Bay Spacing (m)')}</label>
+            <input
+              type="number"
+              step="0.5"
+              min={1}
+              value={trussInp.spacing}
+              onChange={(e) => updateTruss({ spacing: Math.max(1, Number(e.target.value) || 4) })}
+            />
+          </div>
+          <div>
+            <label>{tr('จำนวนโครง (Bays)', 'No. of Trusses')}</label>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={trussInp.nBays}
+              onChange={(e) => updateTruss({ nBays: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })}
+            />
+          </div>
+        </div>
+
+        <div className="sec-heading">{tr('2. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '2. Loads & Grade')}</div>
+        <div className="field-grid">
+          <div>
+            <label>{tr('เกรดเหล็ก', 'Steel Grade')}</label>
+            <select
+              value={trussInp.steelGrade}
+              onChange={(e) => updateTruss({ steelGrade: e.target.value as TrussInputs['steelGrade'] })}
+            >
+              <option value="SS400">SS400</option>
+              <option value="A36">ASTM A36</option>
+              <option value="SS490">SS490</option>
+              <option value="SM490">SM490</option>
+            </select>
+          </div>
+          <div>
+            <label>DL มุง (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={trussInp.dlRoof}
+              onChange={(e) => updateTruss({ dlRoof: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>DL ฝ้า (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={trussInp.dlCeil}
+              onChange={(e) => updateTruss({ dlCeil: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>Lr จร (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={trussInp.ll}
+              onChange={(e) => updateTruss({ ll: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>WL ลม (kg/m²)</label>
+            <input
+              type="number"
+              min={0}
+              value={trussInp.wl}
+              onChange={(e) => updateTruss({ wl: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div>
+            <label>{tr('Point ล่าง (kg)', 'Bottom Pt (kg)')}</label>
+            <input
+              type="number"
+              min={0}
+              value={trussInp.ptBot}
+              onChange={(e) => updateTruss({ ptBot: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+        </div>
+
+        <div className="sec-heading">{tr('3. หน้าตัดเหล็กรูปพรรณโครงถัก', '3. Truss Sections')}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {(
+            [
+              ['tc', tr('คอร์ดบน (Top Chord)', 'Top Chord')],
+              ['bc', tr('คอร์ดล่าง (Bottom Chord)', 'Bottom Chord')],
+              ['vt', tr('แนวดิ่ง (Vertical)', 'Vertical')],
+              ['dg', tr('แนวทแยง (Diagonal)', 'Diagonal')],
+            ] as const
+          ).map(([grp, lbl]) => (
+            <div key={grp}>
+              <label>{lbl}</label>
+              <select
+                value={trussInp.sections[grp]}
+                onChange={(e) =>
+                  updateTruss((prev) => ({
+                    ...prev,
+                    sections: { ...prev.sections, [grp]: e.target.value },
+                  }))
+                }
+              >
+                {SECTIONS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.w} kg/m)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      </>
+    );
+
+  return (
+    <div className="app-shell">
+      <TopBar
+        projectName={activeProjectName}
+        module={module}
+        theme={theme}
+        member={member}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        saveState={saveState}
+        status={statusSummary}
+        onChangeModule={handleChangeModule}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onSave={handleSave}
+        onSaveAs={() => (member ? setSaveAsOpen(true) : setAuthOpen(true))}
+        onNewProject={() => setNewProjectOpen(true)}
+        onOpenCloud={() => setCloudOpen(true)}
+        onOpenAuth={() => setAuthOpen(true)}
+        onAutoOptimize={handleAutoOptimize}
+        onOpenStatusIssues={() => setStatusIssuesOpen(true)}
+        onOpenGuide={() => setGuideOpen(true)}
+        onExportReactions={handleExportReactions}
+        onImportRcColumns={(f) => void handleImportRcColumns(f)}
+        onExportDXF={handleExportDXF}
+        onExportIFC={handleExportIFC}
+        onExportCSV={handleExportCSV}
+        onExportProjectJSON={handleExportProjectJSON}
+        onImportProjectJSON={(f) => void handleImportProjectJSON(f)}
+        onPrintA4={handlePrintA4}
+      />
+
+      {/* Desktop View Tabs Strip */}
+      {!isMobile && (
+        <div className="view-tabs-bar no-print">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: '100%' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              onClick={() => setParamsCollapsed((v) => !v)}
+              title={paramsCollapsed ? tr('แสดงแถบพารามิเตอร์', 'Show parameters') : tr('ซ่อนแถบพารามิเตอร์', 'Hide parameters')}
+            >
+              {paramsCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+            </button>
+            <nav className="tab-nav">
+              <button type="button" className={`cad-tab ${activeTab === '3d' ? 'active' : ''}`} onClick={() => setActiveTab('3d')}>
+                <Box size={14} /> 1. 3D FEM
+              </button>
+              <button type="button" className={`cad-tab ${activeTab === '2d' ? 'active' : ''}`} onClick={() => setActiveTab('2d')}>
+                <LayoutGrid size={14} /> {tr('2. แปลน 2D & แรงปฏิกิริยา', '2. 2D Plan & Reactions')}
+              </button>
+              <button type="button" className={`cad-tab ${activeTab === 'report' ? 'active' : ''}`} onClick={() => setActiveTab('report')}>
+                <FileText size={14} /> {tr('3. รายการคำนวณ (A4)', '3. Calculation Report (A4)')}
+              </button>
+              <button type="button" className={`cad-tab ${activeTab === 'boq' ? 'active' : ''}`} onClick={() => setActiveTab('boq')}>
+                <Table2 size={14} /> {tr('4. BOQ, Auto-Pass & DXF/IFC', '4. BOQ, Optimize & DXF/IFC')}
+              </button>
+            </nav>
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>
+            {activeProjectName} · {module === 'roof' ? `${roofRun.model.elems.length} members` : `${trussRun.model.members.length}×${trussInp.nBays} members`}
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className={`workspace ${paramsCollapsed && !isMobile ? 'params-collapsed' : ''}`}>
+        {/* Desktop Left Parameters Panel */}
+        {!isMobile && !paramsCollapsed && (
+          <aside className="card card-scroll no-print">{renderParamsForm()}</aside>
+        )}
+
+        {/* Center Viewport / Report / BOQ */}
+        <main className={`card card-center ${activeTab === 'boq' ? 'padded' : ''}`}>
           {!activeStability.isStable && (
-            <div className="warn-box" style={{ margin: 10 }}>
+            <div className="warn-box" style={{ margin: 8 }}>
               <AlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
               {activeStability.warnings.join(' | ')}
             </div>
@@ -426,52 +1295,60 @@ export default function App() {
           )}
 
           {activeTab === 'boq' && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-                <h3 style={{ margin: 0 }}>ตารางปริมาณเหล็กรูปพรรณ (BOQ — เผื่อตัด 7%) &amp; AutoCAD DXF</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 14 }}>
+                  {tr('ตารางปริมาณเหล็กรูปพรรณ (BOQ — เผื่อตัด 7%) & CAD/BIM', 'Steel BOQ (7% Waste) & CAD/BIM')}
+                </h3>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button className="btn" onClick={handleExportCSV}>
-                    <FileSpreadsheet size={13} /> Export BOQ (.CSV)
+                  <button type="button" className="btn btn-sm" onClick={handleExportCSV}>
+                    <FileSpreadsheet size={13} /> CSV
                   </button>
-                  <button className="btn" onClick={() => handleExportDXF(false)}>
-                    <Download size={13} /> Export 2D (.DXF)
+                  <button type="button" className="btn btn-sm" onClick={() => handleExportDXF(false)}>
+                    <Download size={13} /> 2D DXF
                   </button>
-                  <button className="btn btn-primary" onClick={() => handleExportDXF(true)}>
-                    <Download size={13} /> Export 3D (.DXF)
+                  <button type="button" className="btn btn-sm" onClick={() => handleExportDXF(true)}>
+                    <Download size={13} /> 3D DXF
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={handleExportIFC}>
+                    <Layers size={13} /> IFC4 BIM
+                  </button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={handleExportReactions}>
+                    <Download size={13} /> RC-FloorFEM JSON
                   </button>
                 </div>
               </div>
 
               <div className="kpi-row">
                 <div className="kpi">
-                  <div className="kpi-label">ความยาวสุทธิ</div>
+                  <div className="kpi-label">{tr('ความยาวสุทธิ', 'Net Length')}</div>
                   <div className="kpi-val">{activeBoq.totalNetLengthM.toFixed(1)} ม.</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">จำนวนเหล็ก (เส้น 6 ม.)</div>
+                  <div className="kpi-label">{tr('จำนวนเหล็ก (6 ม.)', '6m Bars')}</div>
                   <div className="kpi-val">{activeBoq.totalBars6m} เส้น</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">น้ำหนักรวม (เผื่อ 7%)</div>
+                  <div className="kpi-label">{tr('น้ำหนักรวม (+7%)', 'Total Weight (+7%)')}</div>
                   <div className="kpi-val">{activeBoq.totalWeightKg.toFixed(0)} kg</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">งบค่าเหล็กประมาณการ</div>
+                  <div className="kpi-label">{tr('งบค่าเหล็กประมาณการ', 'Est. Steel Cost')}</div>
                   <div className="kpi-val">฿{Math.round(activeBoq.totalCostThb).toLocaleString()}</div>
                 </div>
               </div>
 
-              <div style={{ overflowX: 'auto' }}>
+              <div className="table-scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th>หน้าตัดเหล็ก</th>
-                      <th>กลุ่มใช้งาน</th>
-                      <th className="num">ความยาวสุทธิ (ม.)</th>
-                      <th className="num">เผื่อตัด 7% (ม.)</th>
-                      <th className="num">จำนวนเส้น (6 ม.)</th>
-                      <th className="num">น้ำหนัก (kg)</th>
-                      <th className="num">ราคาประมาณ (บาท)</th>
+                      <th>{tr('หน้าตัดเหล็ก', 'Section')}</th>
+                      <th>{tr('กลุ่มใช้งาน', 'Groups')}</th>
+                      <th className="num">{tr('ยาวสุทธิ (ม.)', 'Net (m)')}</th>
+                      <th className="num">{tr('เผื่อ 7% (ม.)', '+7% (m)')}</th>
+                      <th className="num">{tr('จำนวน (เส้น)', 'Bars (6m)')}</th>
+                      <th className="num">{tr('น้ำหนัก (kg)', 'Weight (kg)')}</th>
+                      <th className="num">{tr('ราคา (บาท)', 'Cost (THB)')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -489,83 +1366,355 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Truss Auto-Optimize Recommendation Panel */}
+              {module === 'truss' && (
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <strong style={{ fontSize: 13 }}>
+                      {tr('คำแนะนำปรับหน้าตัดประหยัดและผ่านเกณฑ์ (Truss Auto-Optimize)', 'Truss Section Optimization Recommendations')}
+                    </strong>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={handleAutoOptimize}>
+                      <Sparkles size={13} /> {tr('ใช้หน้าตัดแนะนำทั้งหมด', 'Apply All Recommended')}
+                    </button>
+                  </div>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{tr('กลุ่ม', 'Group')}</th>
+                          <th>{tr('หน้าตัดปัจจุบัน', 'Current')}</th>
+                          <th className="num">D/C</th>
+                          <th>{tr('หน้าตัดแนะนำ', 'Recommended')}</th>
+                          <th className="num">{tr('D/C ใหม่', 'New D/C')}</th>
+                          <th className="num">{tr('ส่วนต่าง (kg)', 'Weight Δ')}</th>
+                          <th>{tr('สถานะ', 'Status')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {trussRun.recs.map((rec) => (
+                          <tr key={rec.group}>
+                            <td><strong>{rec.group.toUpperCase()}</strong></td>
+                            <td>{rec.curSec.id}</td>
+                            <td className="num">{rec.worstDC.toFixed(2)}</td>
+                            <td><strong>{rec.bestSec.id}</strong></td>
+                            <td className="num">{rec.bestDC.toFixed(2)}</td>
+                            <td className="num" style={{ color: rec.diffKg < 0 ? 'var(--pass-fg)' : rec.diffKg > 0 ? 'var(--warn-fg)' : undefined }}>
+                              {rec.diffKg > 0 ? '+' : ''}{rec.diffKg.toFixed(1)}
+                            </td>
+                            <td>
+                              <span className={rec.status === 'fail' ? 'badge-fail' : rec.status === 'over' ? 'badge-warn' : 'badge-pass'}>
+                                {rec.status === 'fail' ? 'UPGRADE' : rec.status === 'over' ? 'SAVE' : 'OPTIMAL'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Mobile Selected Member Floating Pill */}
+          {isMobile && (activeTab === '3d' || activeTab === '2d') && (selectedRoofElem || selectedTrussMem) && (
+            <div className="mobile-sel-pill no-print">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 12 }}>
+                  {(selectedRoofElem || selectedTrussMem)!.id} · {(selectedRoofElem || selectedTrussMem)!.secId}
+                </div>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                  D/C {(selectedRoofElem || selectedTrussMem)!.dc.toFixed(2)} · {(selectedRoofElem || selectedTrussMem)!.chk.compact}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setInspectorModalOpen(true)}>
+                  {tr('ตรวจ AISC', 'Inspect')}
+                </button>
+                <button type="button" className="btn btn-sm btn-icon" onClick={() => setSelectedId(null)}>
+                  <X size={13} />
+                </button>
+              </div>
             </div>
           )}
         </main>
 
-        {/* RIGHT SIDEBAR: LIVE INSPECTOR & KPI */}
-        <aside className="card no-print" style={{ overflowY: 'auto' }}>
-          <h3 style={{ margin: '0 0 10px 0', fontSize: 12.5 }}>สรุปผล &amp; ตรวจสอบชิ้นส่วน</h3>
-          <div className="kpi-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
-            <div className="kpi">
-              <div className="kpi-label">เสถียรภาพ</div>
-              <div className="kpi-val" style={{ fontSize: 13, color: activeStability.isStable ? '#047857' : '#be123c' }}>
-                {activeStability.isStable ? (
-                  <span><CheckCircle2 size={13} style={{ verticalAlign: 'middle' }} /> Stable</span>
-                ) : (
-                  'Unstable'
+        {/* Desktop Right Live Inspector Sidebar */}
+        {!isMobile && (
+          <aside className="card card-scroll workspace-inspector no-print">
+            <h3 style={{ margin: '0 0 8px 0', fontSize: 12.5 }}>
+              {tr('สรุปผล & ตรวจสอบชิ้นส่วน', 'Summary & Inspector')}
+            </h3>
+            <div className="kpi-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
+              <div className="kpi">
+                <div className="kpi-label">{tr('เสถียรภาพ', 'Stability')}</div>
+                <div
+                  className="kpi-val"
+                  style={{ fontSize: 12.5, color: activeStability.isStable ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
+                >
+                  {activeStability.isStable ? (
+                    <span><CheckCircle2 size={12} style={{ verticalAlign: 'middle' }} /> Stable</span>
+                  ) : (
+                    'Unstable'
+                  )}
+                </div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-label">Max D/C</div>
+                <div
+                  className="kpi-val"
+                  style={{ color: statusSummary.allOk ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
+                >
+                  {statusSummary.maxDC.toFixed(2)}
+                </div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-label">{tr('น้ำหนักเหล็ก', 'Steel Wt')}</div>
+                <div className="kpi-val" style={{ fontSize: 13.5 }}>
+                  {activeExchange.totals.totalSteelWeightKg.toFixed(0)} kg
+                </div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-label">{tr('แรงหัวเสา SLS', 'SLS Load')}</div>
+                <div className="kpi-val" style={{ fontSize: 13.5 }}>
+                  {activeExchange.totals.totalServiceDownKgf.toFixed(0)} kg
+                </div>
+              </div>
+            </div>
+
+            {!statusSummary.allOk && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                style={{ width: '100%', marginBottom: 10 }}
+                onClick={handleAutoOptimize}
+              >
+                <Sparkles size={13} /> {tr('Auto-Pass ปรับหน้าตัดให้ผ่าน', 'Auto-Pass Optimize')}
+              </button>
+            )}
+
+            {selectedRoofElem ? (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <strong>{selectedRoofElem.id} ({selectedRoofElem.group})</strong>
+                  <span className={selectedRoofElem.pass && selectedRoofElem.chk.deflPass ? 'badge-pass' : 'badge-fail'}>
+                    D/C {selectedRoofElem.dc.toFixed(2)}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedRoofElem.secId}</strong></div>
+                  <div>Compact: <strong>{selectedRoofElem.chk.compact}</strong> (LTB {selectedRoofElem.chk.MnLTBReduction.toFixed(2)})</div>
+                  <div>Pu = <strong>{selectedRoofElem.forces.Pu.toFixed(0)} kgf</strong> · Mux = <strong>{selectedRoofElem.forces.Mux.toFixed(1)} kg-m</strong></div>
+                  <div>{tr('แอ่นตัว', 'Defl')}: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} ซม.</strong></div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedRoofElem.chk.reason}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ width: '100%', marginTop: 8 }}
+                  onClick={() => setInspectorModalOpen(true)}
+                >
+                  {tr('รายละเอียด AISC 360 / เปลี่ยนหน้าตัด', 'Full AISC Details / Override')}
+                </button>
+              </div>
+            ) : selectedTrussMem ? (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <strong>{selectedTrussMem.id} ({selectedTrussMem.group})</strong>
+                  <span className={selectedTrussMem.pass ? 'badge-pass' : 'badge-fail'}>
+                    D/C {selectedTrussMem.dc.toFixed(2)}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedTrussMem.secId}</strong></div>
+                  <div>P = <strong>{selectedTrussMem.P.toFixed(0)} kgf</strong> · M = <strong>{selectedTrussMem.M.toFixed(1)} kg-m</strong></div>
+                  <div>KL/r = <strong>{selectedTrussMem.chk.KLr.toFixed(0)}</strong></div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedTrussMem.chk.reason}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ width: '100%', marginTop: 8 }}
+                  onClick={() => setInspectorModalOpen(true)}
+                >
+                  {tr('รายละเอียด AISC 360', 'Full AISC Details')}
+                </button>
+              </div>
+            ) : (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, color: 'var(--text-muted)', fontSize: 11.5 }}>
+                {tr(
+                  'คลิกที่ชิ้นส่วนเหล็กในมุมมอง 3D หรือ 2D เพื่อตรวจค่า AISC 360-22 (LTB, Compactness, Deflection) หรือเปลี่ยนหน้าตัดรายชิ้น',
+                  'Click any steel member in 3D or 2D to inspect AISC 360-22 checks or override its section.'
                 )}
               </div>
-            </div>
-            <div className="kpi">
-              <div className="kpi-label">Max D/C</div>
-              <div className="kpi-val" style={{ fontSize: 15 }}>
-                {(module === 'roof' ? roofRun.result.maxDC : trussRun.result.maxDC).toFixed(2)}
-              </div>
-            </div>
-            <div className="kpi">
-              <div className="kpi-label">น้ำหนักเหล็ก</div>
-              <div className="kpi-val" style={{ fontSize: 14 }}>
-                {activeExchange.totals.totalSteelWeightKg.toFixed(0)} kg
-              </div>
-            </div>
-            <div className="kpi">
-              <div className="kpi-label">แรงลงหัวเสา SLS</div>
-              <div className="kpi-val" style={{ fontSize: 14 }}>
-                {activeExchange.totals.totalServiceDownKgf.toFixed(0)} kg
-              </div>
-            </div>
-          </div>
-
-          {selectedRoofElem ? (
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <strong>ชิ้นส่วน {selectedRoofElem.id} ({selectedRoofElem.group})</strong>
-                <span className={selectedRoofElem.pass && selectedRoofElem.chk.deflPass ? 'badge-pass' : 'badge-fail'}>
-                  D/C {selectedRoofElem.dc.toFixed(2)}
-                </span>
-              </div>
-              <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div>หน้าตัด: <strong>{selectedRoofElem.secId}</strong></div>
-                <div>Compactness: <strong>{selectedRoofElem.chk.compact}</strong> (LTB = {selectedRoofElem.chk.MnLTBReduction.toFixed(2)})</div>
-                <div>Pu = <strong>{selectedRoofElem.forces.Pu.toFixed(0)} kgf</strong> · Mux = <strong>{selectedRoofElem.forces.Mux.toFixed(1)} kg-m</strong></div>
-                <div>การแอ่นตัว: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} ซม.</strong></div>
-                <div style={{ color: 'var(--muted)', marginTop: 4 }}>{selectedRoofElem.chk.reason}</div>
-              </div>
-            </div>
-          ) : selectedTrussMem ? (
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <strong>ชิ้นส่วน {selectedTrussMem.id} ({selectedTrussMem.group})</strong>
-                <span className={selectedTrussMem.pass ? 'badge-pass' : 'badge-fail'}>
-                  D/C {selectedTrussMem.dc.toFixed(2)}
-                </span>
-              </div>
-              <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div>หน้าตัด: <strong>{selectedTrussMem.secId}</strong></div>
-                <div>แรงในแกน P = <strong>{selectedTrussMem.P.toFixed(0)} kgf</strong></div>
-                <div>โมเมนต์ดัด M = <strong>{selectedTrussMem.M.toFixed(1)} kg-m</strong></div>
-                <div>ความชะลูด KL/r = <strong>{selectedTrussMem.chk.KLr.toFixed(0)}</strong></div>
-                <div style={{ color: 'var(--muted)', marginTop: 4 }}>{selectedTrussMem.chk.reason}</div>
-              </div>
-            </div>
-          ) : (
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, color: 'var(--muted)', fontSize: 11.5 }}>
-              คลิกที่ชิ้นส่วนเหล็กในมุมมอง 3D หรือ 2D เพื่อตรวจสอบค่า AISC 360-22 (LTB, Compactness, Deflection) รายชิ้นส่วน
-            </div>
-          )}
-        </aside>
+            )}
+          </aside>
+        )}
       </div>
+
+      {/* Desktop Bottom StatusBar */}
+      {!isMobile && (
+        <footer className="statusbar no-print">
+          <div className="statusbar-group">
+            <span><strong>GO SteelRoof &amp; Truss</strong> {APP_VERSION}</span>
+            <span>AISC 360-22 ({module === 'roof' ? roofInp.method : trussInp.method})</span>
+            <span>
+              {module === 'roof'
+                ? `${roofRun.model.nodes.length} nodes · ${roofRun.model.elems.length} members · ${roofRun.model.supports.length} supports`
+                : `${trussRun.model.nodes.length} nodes · ${trussRun.model.members.length} members × ${trussInp.nBays} bays`}
+            </span>
+          </div>
+          <div className="statusbar-group">
+            <span>
+              {saveState === 'saved'
+                ? tr('บันทึกบนคลาวด์แล้ว', 'Saved to cloud')
+                : saveState === 'saving'
+                ? tr('กำลังบันทึก...', 'Saving...')
+                : saveState === 'dirty'
+                ? tr('มีการแก้ไข (ยังไม่บันทึกคลาวด์)', 'Unsaved changes (local autosaved)')
+                : tr('บันทึกอัตโนมัติในเครื่อง', 'Autosaved locally')}
+            </span>
+          </div>
+        </footer>
+      )}
+
+      {/* Mobile Parameter Slide-up Sheet */}
+      {isMobile && mobileDrawerOpen && (
+        <div className="mobile-drawer-backdrop no-print" onClick={() => setMobileDrawerOpen(false)}>
+          <div className="mobile-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="mobile-drawer-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <SlidersHorizontal size={15} />
+                <strong>{module === 'roof' ? tr('ตั้งค่าโครงหลังคา 3D', '3D Roof Parameters') : tr('ตั้งค่าโครงถัก Truss', 'Truss Parameters')}</strong>
+              </div>
+              <button type="button" className="btn btn-sm btn-icon" onClick={() => setMobileDrawerOpen(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className="mobile-drawer-body">{renderParamsForm()}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      {isMobile && (
+        <BottomNav
+          activeTab={activeTab}
+          onChangeTab={setActiveTab}
+          drawerOpen={mobileDrawerOpen}
+          onToggleDrawer={() => setMobileDrawerOpen((v) => !v)}
+        />
+      )}
+
+      {/* Suite Modals */}
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onAuthenticated={(u) => {
+          setMember(u);
+          pushToast(tr(`ยินดีต้อนรับ ${u.fullName || u.email}`, `Welcome ${u.fullName || u.email}`), 'success');
+        }}
+      />
+
+      <CloudProjectsModal
+        open={cloudOpen}
+        user={member}
+        onClose={() => setCloudOpen(false)}
+        onLoadProject={handleLoadCloudProject}
+        onSaveCurrent={() => {
+          setCloudOpen(false);
+          handleSave();
+        }}
+        onLogout={() => {
+          setMember(null);
+          setCloudProjectId(undefined);
+          setSaveState('local');
+          pushToast(tr('ออกจากระบบแล้ว', 'Signed out'), 'info');
+        }}
+      />
+
+      <SaveProjectDialog
+        open={saveAsOpen}
+        initialName={activeProjectName}
+        saving={saveState === 'saving'}
+        onSave={(name) => void performCloudSave(name, true)}
+        onClose={() => setSaveAsOpen(false)}
+      />
+
+      <NewProjectModal
+        open={newProjectOpen}
+        onClose={() => setNewProjectOpen(false)}
+        onCreate={(opts) => {
+          commitState((s) => ({
+            ...s,
+            module: opts.module,
+            roofInp:
+              opts.module === 'roof'
+                ? {
+                    ...INITIAL_ROOF,
+                    projectName: opts.projectName,
+                    engineer: opts.engineer,
+                    licenseNo: opts.licenseNo,
+                    roofType: opts.roofType,
+                    W: opts.W,
+                    L: opts.L,
+                  }
+                : s.roofInp,
+            trussInp:
+              opts.module === 'truss'
+                ? {
+                    ...INITIAL_TRUSS,
+                    projectName: opts.projectName,
+                    engineer: opts.engineer,
+                    licenseNo: opts.licenseNo,
+                    type: opts.trussType,
+                    span: opts.span,
+                  }
+                : s.trussInp,
+          }));
+          setCloudProjectId(undefined);
+          setSelectedId(null);
+          setActiveTab('3d');
+          pushToast(tr(`สร้างโครงการ "${opts.projectName}" แล้ว`, `Created "${opts.projectName}"`), 'success');
+        }}
+      />
+
+      <StatusIssuesModal
+        open={statusIssuesOpen}
+        module={module}
+        roofElems={roofRun.result.elemResults}
+        trussMems={trussRun.result.memberResults}
+        stabilityWarnings={activeStability.warnings}
+        onClose={() => setStatusIssuesOpen(false)}
+        onSelectMember={(id) => {
+          setSelectedId(id);
+          setActiveTab('3d');
+          setInspectorModalOpen(true);
+        }}
+        onAutoOptimize={handleAutoOptimize}
+      />
+
+      <MemberInspectorModal
+        open={inspectorModalOpen}
+        roofElem={selectedRoofElem}
+        trussMem={selectedTrussMem}
+        onOverrideRoofSection={(id, secId) => {
+          updateRoof((prev) => ({
+            ...prev,
+            memberOverrides: { ...(prev.memberOverrides || {}), [id]: secId },
+          }));
+          pushToast(tr(`เปลี่ยนหน้าตัด ${id} → ${secId}`, `Overrode ${id} -> ${secId}`), 'info');
+        }}
+        onClose={() => setInspectorModalOpen(false)}
+      />
+
+      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
     </div>
   );
 }
