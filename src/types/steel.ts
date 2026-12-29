@@ -137,6 +137,28 @@ export interface RoofElement {
   isOverridden?: boolean;
 }
 
+/** Plate and anchor rods on top of the concrete columns; all supports share one detail */
+export interface BaseInputs {
+  /** Cylinder strength of the column concrete (ksc) */
+  fc: number;
+  /** Column head (cm): B along the width of the steel section, N along its depth */
+  colB: number;
+  colN: number;
+  plateB: number;
+  plateN: number;
+  plateT: number; // mm
+  boltD: 12 | 16 | 20 | 24 | 30; // mm
+  nBolts: 2 | 4;
+  boltGrade: 'SS400' | '8.8';
+  /** Effective embedment (cm) */
+  hef: number;
+  /** Rod centre to plate edge (cm) */
+  boltEdge: number;
+  weldLeg: number; // mm
+  /** Column bars and ties carry the breakout cone instead of plain concrete */
+  anchorReinf: boolean;
+}
+
 export interface RoofInputs {
   projectName?: string;
   engineer?: string;
@@ -171,6 +193,8 @@ export interface RoofInputs {
   ll: number;      // kg/m^2
   wl: number;      // kg/m^2 (basic design wind pressure)
   sections: Record<Exclude<RoofMemberGroup, 'strut'>, string>;
+  /** Column-head plate; absent until the user confirms it */
+  base?: BaseInputs;
   supportMode?: SupportMode;
   /** Horizontal stiffness of one column head (kgf/cm) for spring supports */
   supportK?: number;
@@ -340,6 +364,8 @@ export interface TrussInputs {
   eaveH?: number;
   terrain?: 'urban' | 'open';
   sections: Record<TrussMemberGroup, string>;
+  /** Column-head plate; absent until the user confirms it */
+  base?: BaseInputs;
 }
 
 export interface TrussNode {
