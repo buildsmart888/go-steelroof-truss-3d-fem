@@ -1,17 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import {
-  AlertTriangle,
-  BookOpen,
-  CheckCircle2,
-  Cloud,
-  FilePlus2,
-  LogOut,
-  Save,
-  Sparkles,
-  Trash2,
-  User,
-  X,
-} from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
   deleteSteelCloudProject,
@@ -26,6 +13,25 @@ import {
 import { SECTIONS } from '../engine/sections';
 import type { RoofElementResult, RoofType, TrussMemberResult, TrussType } from '../types/steel';
 import { APP_VERSION } from '../version';
+import {
+  IconAuto,
+  IconClose,
+  IconCloud,
+  IconDelete,
+  IconFolder,
+  IconGuide,
+  IconInspect,
+  IconLink,
+  IconNewFile,
+  IconPass,
+  IconRoof,
+  IconSave,
+  IconSettings,
+  IconSignOut,
+  IconTruss,
+  IconUser,
+  IconWarning,
+} from './icons';
 
 /* ==================== 1. AUTH MODAL ==================== */
 export const AuthModal: React.FC<{
@@ -68,10 +74,10 @@ export const AuthModal: React.FC<{
       <form className="modal-card" style={{ width: 'min(430px, 95vw)' }} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <User size={16} />
+            <IconUser />
             <strong>{mode === 'login' ? tr('เข้าสู่ระบบ BuildSmart Suite', 'Sign in to BuildSmart Suite') : tr('สมัครสมาชิก (Open Beta ฟรี)', 'Register (Free Open Beta)')}</strong>
           </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose}><X size={15} /></button>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
@@ -155,19 +161,19 @@ export const CloudProjectsModal: React.FC<{
       <div className="modal-card" style={{ width: 'min(620px, 95vw)', maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Cloud size={16} />
+            <IconCloud />
             <div>
               <strong>{tr('โครงการบนคลาวด์ (BuildSmart Cloud)', 'Cloud Projects')}</strong>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{user.fullName || user.email} · {user.plan.toUpperCase()}</div>
             </div>
           </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose}><X size={15} /></button>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{tr(`พบ ${projects.length} โครงการ`, `${projects.length} projects`)}</span>
             <button type="button" className="btn btn-sm btn-primary" onClick={onSaveCurrent}>
-              <Save size={13} /> {tr('บันทึกโครงการปัจจุบัน', 'Save current project')}
+              <IconSave /> {tr('บันทึกโครงการปัจจุบัน', 'Save current project')}
             </button>
           </div>
           {loading ? (
@@ -181,14 +187,14 @@ export const CloudProjectsModal: React.FC<{
               {projects.map((p) => (
                 <div key={p.id} className="list-row">
                   <div>
-                    <strong style={{ fontSize: 12.5 }}>{p.name}</strong>
+                    <strong className="with-icon" style={{ fontSize: 12.5 }}>{p.appType === 'steel_roof' ? <IconRoof /> : <IconTruss />} {p.name}</strong>
                     <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                       {p.appType === 'steel_roof' ? '3D Steel Roof' : '2D/3D Truss'} · {new Date(p.updatedAt).toLocaleString()}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => { onLoadProject(p); onClose(); }}>
-                      {tr('เปิด', 'Open')}
+                      <IconFolder /> {tr('เปิด', 'Open')}
                     </button>
                     <button
                       type="button"
@@ -199,7 +205,7 @@ export const CloudProjectsModal: React.FC<{
                         void reload();
                       }}
                     >
-                      <Trash2 size={13} />
+                      <IconDelete />
                     </button>
                   </div>
                 </div>
@@ -217,7 +223,7 @@ export const CloudProjectsModal: React.FC<{
               onClose();
             }}
           >
-            <LogOut size={13} /> {tr('ออกจากระบบ', 'Sign out')}
+            <IconSignOut /> {tr('ออกจากระบบ', 'Sign out')}
           </button>
           <button type="button" className="btn btn-sm" onClick={onClose}>{tr('ปิด', 'Close')}</button>
         </div>
@@ -251,8 +257,8 @@ export const SaveProjectDialog: React.FC<{
         }}
       >
         <div className="modal-header">
-          <strong>{tr('บันทึกโครงการ (Ctrl+S)', 'Save Project (Ctrl+S)')}</strong>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose}><X size={15} /></button>
+          <div className="with-icon"><IconSave /> <strong>{tr('บันทึกโครงการ (Ctrl+S)', 'Save Project (Ctrl+S)')}</strong></div>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body">
           <label>{tr('ชื่อโครงการ', 'Project Name')}</label>
@@ -261,7 +267,7 @@ export const SaveProjectDialog: React.FC<{
         <div className="modal-footer">
           <button type="button" className="btn btn-sm" onClick={onClose}>{tr('ยกเลิก', 'Cancel')}</button>
           <button type="submit" className="btn btn-sm btn-primary" disabled={!name.trim() || saving}>
-            <Save size={13} /> {saving ? '...' : tr('บันทึก', 'Save')}
+            <IconSave /> {saving ? '...' : tr('บันทึก', 'Save')}
           </button>
         </div>
       </form>
@@ -312,18 +318,18 @@ export const NewProjectModal: React.FC<{
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FilePlus2 size={16} />
+            <IconNewFile />
             <strong>{tr('สร้างโครงการใหม่', 'New Project')}</strong>
           </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose}><X size={15} /></button>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="field-grid">
             <button type="button" className={`btn ${mod === 'roof' ? 'btn-primary' : ''}`} onClick={() => setMod('roof')}>
-              {tr('โครงหลังคา 3D Space Frame', '3D Steel Roof')}
+              <IconRoof /> {tr('โครงหลังคา 3D Space Frame', '3D Steel Roof')}
             </button>
             <button type="button" className={`btn ${mod === 'truss' ? 'btn-primary' : ''}`} onClick={() => setMod('truss')}>
-              {tr('โครงถัก 2D/3D Truss', '2D/3D Truss')}
+              <IconTruss /> {tr('โครงถัก 2D/3D Truss', '2D/3D Truss')}
             </button>
           </div>
           <div>
@@ -388,7 +394,7 @@ export const NewProjectModal: React.FC<{
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-sm" onClick={onClose}>{tr('ยกเลิก', 'Cancel')}</button>
-          <button type="submit" className="btn btn-sm btn-primary">{tr('สร้างโครงการ', 'Create Project')}</button>
+          <button type="submit" className="btn btn-sm btn-primary"><IconNewFile /> {tr('สร้างโครงการ', 'Create Project')}</button>
         </div>
       </form>
     </div>
@@ -420,15 +426,15 @@ export const StatusIssuesModal: React.FC<{
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {failing.length === 0 && stabilityWarnings.length === 0 ? (
-              <CheckCircle2 size={16} style={{ color: 'var(--pass-fg)' }} />
+              <IconPass style={{ color: 'var(--pass-fg)' }} />
             ) : (
-              <AlertTriangle size={16} style={{ color: 'var(--fail-fg)' }} />
+              <IconWarning style={{ color: 'var(--fail-fg)' }} />
             )}
             <strong>
               {tr(`สรุปจุดตรวจสอบ AISC 360-22 (${failing.length} จุดไม่ผ่าน)`, `AISC 360-22 Status (${failing.length} failing)`)}
             </strong>
           </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose}><X size={15} /></button>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {stabilityWarnings.length > 0 && (
@@ -480,7 +486,7 @@ export const StatusIssuesModal: React.FC<{
                 onClose();
               }}
             >
-              <Sparkles size={13} /> {tr('Auto-Pass ปรับหน้าตัดให้ผ่านทันที', 'Auto-Pass Optimize Now')}
+              <IconAuto /> {tr('Auto-Pass ปรับหน้าตัดให้ผ่านทันที', 'Auto-Pass Optimize Now')}
             </button>
           )}
           <button type="button" className="btn btn-sm" onClick={onClose}>{tr('ปิด', 'Close')}</button>
@@ -578,14 +584,14 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       <div className="modal-card" style={{ width: 'min(580px, 95vw)', maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <BookOpen size={16} />
+            <IconGuide />
             <strong>{tr(`คู่มือการใช้งาน & อัปเดต ${APP_VERSION}`, `User Guide & Release Notes ${APP_VERSION}`)}</strong>
           </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose}><X size={15} /></button>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
           <div>
-            <strong>{tr('1. เชื่อมข้อมูล 2 ทางกับ RC-FloorFEM ACI 318-25', '1. Two-Way Sync with RC-FloorFEM')}</strong>
+            <strong className="with-icon"><IconLink /> {tr('1. เชื่อมข้อมูล 2 ทางกับ RC-FloorFEM ACI 318-25', '1. Two-Way Sync with RC-FloorFEM')}</strong>
             <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)' }}>
               {tr(
                 'กด "Export ผังเสา" จาก RC-FloorFEM → นำเข้าด้วย "โครงการ > นำเข้าผังเสา RC" ในแอปนี้เพื่อล็อกพิกัดเสา 100% → คำนวณหลังคาเสร็จแล้วกด "ส่งออก > แรงหัวเสา roof-reactions.v1.json" กลับเข้า RC-FloorFEM เพื่อถ่ายน้ำหนักลงเสา-ฐานรากอัตโนมัติ',
@@ -594,7 +600,7 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
             </p>
           </div>
           <div>
-            <strong>{tr('2. มาตรฐานวิศวกรรมที่ตรวจสอบ', '2. Verified Engineering Standards')}</strong>
+            <strong className="with-icon"><IconInspect /> {tr('2. มาตรฐานวิศวกรรมที่ตรวจสอบ', '2. Verified Engineering Standards')}</strong>
             <ul style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text-secondary)' }}>
               <li>AISC 360-22 (LRFD / ASD) พร้อม Compactness, LTB, AISI S100 (แปกัลวาไนซ์ G450) และ AISC G6 (ท่อกลม)</li>
               <li>กฎกระทรวง พ.ศ. 2566 / วสท. พร้อมแรงลมกระทำตั้งฉากกับผืนหลังคา</li>
@@ -602,7 +608,7 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
             </ul>
           </div>
           <div>
-            <strong>{tr('3. คีย์ลัด (Keyboard Shortcuts)', '3. Keyboard Shortcuts')}</strong>
+            <strong className="with-icon"><IconSettings /> {tr('3. คีย์ลัด (Keyboard Shortcuts)', '3. Keyboard Shortcuts')}</strong>
             <table style={{ marginTop: 4 }}>
               <tbody>
                 <tr><td><code>Ctrl + S</code></td><td>{tr('บันทึกโครงการขึ้นคลาวด์', 'Save project to cloud')}</td></tr>
@@ -610,6 +616,10 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
                 <tr><td><code>Esc</code></td><td>{tr('ปิดหน้าต่าง / ยกเลิกการเลือกชิ้นส่วน', 'Close modal / clear selection')}</td></tr>
               </tbody>
             </table>
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            {tr('ไอคอนทั่วไปจาก ', 'General icons: ')}
+            <a href="https://coreui.io/icons/" target="_blank" rel="noreferrer">CoreUI Icons Free</a> (CC BY 4.0)
           </div>
         </div>
         <div className="modal-footer">

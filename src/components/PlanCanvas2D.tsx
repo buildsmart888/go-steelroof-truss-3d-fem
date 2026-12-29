@@ -8,6 +8,7 @@ import type {
   TrussAnalysisResult,
   TrussModel,
 } from '../types/steel';
+import { IconFit, IconLabel, IconPurlin, IconReaction, IconZoomIn, IconZoomOut } from './icons';
 
 const ROOF_CSS: Record<RoofMemberGroup, string> = {
   eave: '#2563eb',
@@ -99,18 +100,18 @@ export default function PlanCanvas2D({
       <div className="viewport-stage" style={{ background: bg }}>
         <div className="viewport-toolbar">
           <button type="button" className={`btn-sm ${showReactions ? 'active' : ''}`} onClick={() => setShowReactions((v) => !v)}>
-            {tr('แรงหัวเสา', 'Reactions')}
+            <IconReaction /> {tr('แรงหัวเสา', 'Reactions')}
           </button>
           <button type="button" className={`btn-sm ${showPurlins ? 'active' : ''}`} onClick={() => setShowPurlins((v) => !v)}>
-            {tr('แป', 'Purlins')}
+            <IconPurlin /> {tr('แป', 'Purlins')}
           </button>
           <button type="button" className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
-            {tr('ชื่อชิ้นส่วน', 'Labels')}
+            <IconLabel /> {tr('ชื่อชิ้นส่วน', 'Labels')}
           </button>
           <span className="toolbar-sep" />
-          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}>−</button>
-          <button type="button" className="btn-sm" onClick={() => setZoom(1.0)}>Fit</button>
-          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))}>+</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))} title={tr('ซูมออก', 'Zoom out')} aria-label={tr('ซูมออก', 'Zoom out')}><IconZoomOut /></button>
+          <button type="button" className="btn-sm btn-view" onClick={() => setZoom(1.0)} title={tr('พอดีจอ', 'Fit')} aria-label={tr('พอดีจอ', 'Fit')}><IconFit /></button>
+          <button type="button" className="btn-sm btn-view" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))} title={tr('ซูมเข้า', 'Zoom in')} aria-label={tr('ซูมเข้า', 'Zoom in')}><IconZoomIn /></button>
         </div>
 
         <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" className="plan-svg">
@@ -226,9 +227,9 @@ export default function PlanCanvas2D({
             {tr('แรงในแกน P (kgf)', 'Axial P (kgf)')}
           </button>
           <span className="toolbar-sep" />
-          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}>−</button>
-          <button type="button" className="btn-sm" onClick={() => setZoom(1.0)}>Fit</button>
-          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))}>+</button>
+          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))} title={tr('ซูมออก', 'Zoom out')} aria-label={tr('ซูมออก', 'Zoom out')}><IconZoomOut /></button>
+          <button type="button" className="btn-sm btn-view" onClick={() => setZoom(1.0)} title={tr('พอดีจอ', 'Fit')} aria-label={tr('พอดีจอ', 'Fit')}><IconFit /></button>
+          <button type="button" className="btn-sm btn-view" onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))} title={tr('ซูมเข้า', 'Zoom in')} aria-label={tr('ซูมเข้า', 'Zoom in')}><IconZoomIn /></button>
         </div>
 
         <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" className="plan-svg">

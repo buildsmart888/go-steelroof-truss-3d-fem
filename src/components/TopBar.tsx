@@ -1,38 +1,41 @@
 import React, { useRef } from 'react';
-import {
-  AlertTriangle,
-  BookOpen,
-  Box,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Cloud,
-  Copy,
-  Download,
-  FilePlus2,
-  FileSpreadsheet,
-  FileText,
-  FolderOpen,
-  HelpCircle,
-  Home,
-  Layers,
-  Moon,
-  MoreHorizontal,
-  Redo2,
-  Save,
-  Sparkles,
-  Sun,
-  Triangle,
-  Undo2,
-  Upload,
-  User,
-} from 'lucide-react';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { LOCALE_META, useI18n, type Locale } from '../i18n/I18nContext';
 import type { SuiteMemberUser } from '../services/authService';
 import type { SaveState } from '../types/steel';
 import { APP_VERSION, APP_VERSION_FULL } from '../version';
 import { Menu, MenuItem, MenuSection } from './Menu';
+import {
+  FLAG_ICON,
+  Icon3D,
+  IconAuto,
+  IconBim,
+  IconCaretRight,
+  IconCheck,
+  IconCloud,
+  IconCloudUpload,
+  IconDrawing,
+  IconExport,
+  IconFolder,
+  IconGuide,
+  IconMoon,
+  IconMore,
+  IconNewFile,
+  IconPass,
+  IconPrint,
+  IconReaction,
+  IconRedo,
+  IconRoof,
+  IconSave,
+  IconSaveAs,
+  IconSpreadsheet,
+  IconSun,
+  IconSupport,
+  IconTruss,
+  IconUndo,
+  IconUser,
+  IconWarning,
+} from './icons';
 
 export interface TopBarStatus {
   allOk: boolean;
@@ -117,7 +120,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick={onOpenStatusIssues}
       title={tr('คลิกเพื่อดูรายการชิ้นส่วนที่ไม่ผ่านทั้งหมด', 'Click to view all status issues', 'ຄລິກເພື່ອເບິ່ງລາຍການທີ່ບໍ່ຜ່ານ')}
     >
-      {status.allOk && status.isStable ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+      {status.allOk && status.isStable ? <IconPass /> : <IconWarning />}
       <span className="tabular">
         {!status.isStable
           ? tr('ไม่เสถียร', 'Unstable', 'ບໍ່ສະຖຽນ')
@@ -137,41 +140,41 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick={onSave}
       title={tr('บันทึกโครงการ (Ctrl+S)', 'Save project (Ctrl+S)', 'ບັນທຶກໂຄງການ (Ctrl+S)')}
     >
-      <Save size={isMobile ? 16 : 13} />
+      <IconSave />
       {!isMobile && <span className="tb-label">{tr('บันทึก', 'Save', 'ບັນທຶກ')}</span>}
-      {saveState === 'saved' ? <Check size={12} className="save-ok" /> : <span className="save-dot" />}
+      {saveState === 'saved' ? <IconCheck className="save-ok" /> : <span className="save-dot" />}
     </button>
   );
 
   const projectItems = (
     <>
       <MenuSection title={projectName || tr('โครงการยังไม่ตั้งชื่อ', 'Untitled project', 'ໂຄງການຍັງບໍ່ມີຊື່')}>
-        <MenuItem icon={<FilePlus2 size={13} />} onSelect={onNewProject}>
+        <MenuItem icon={<IconNewFile />} onSelect={onNewProject}>
           {tr('สร้างโครงการใหม่...', 'New project...', 'ສ້າງໂຄງການໃໝ່...')}
         </MenuItem>
-        <MenuItem icon={<Cloud size={13} />} onSelect={member ? onOpenCloud : onOpenAuth}>
+        <MenuItem icon={<IconCloud />} onSelect={member ? onOpenCloud : onOpenAuth}>
           {tr('เปิดโครงการบนคลาวด์', 'Open cloud project', 'ເປີດໂຄງການເທິງຄລາວ')}
         </MenuItem>
-        <MenuItem icon={<Save size={13} />} hint="Ctrl+S" onSelect={onSave}>
+        <MenuItem icon={<IconCloudUpload />} hint="Ctrl+S" onSelect={onSave}>
           {tr('บันทึกขึ้นคลาวด์', 'Save to cloud', 'ບັນທຶກຂຶ້ນຄລາວ')}
         </MenuItem>
-        <MenuItem icon={<Copy size={13} />} onSelect={onSaveAs}>
+        <MenuItem icon={<IconSaveAs />} onSelect={onSaveAs}>
           {tr('บันทึกเป็นโครงการใหม่...', 'Save as new project...', 'ບັນທຶກເປັນໂຄງການໃໝ່...')}
         </MenuItem>
       </MenuSection>
       <MenuSection title={tr('เชื่อมโยงกับ RC-FloorFEM', 'RC-FloorFEM Suite Exchange', 'ເຊື່ອມຕໍ່ RC-FloorFEM')}>
-        <MenuItem icon={<Upload size={13} />} onSelect={() => rcColFileRef.current?.click()}>
+        <MenuItem icon={<IconSupport />} onSelect={() => rcColFileRef.current?.click()}>
           {tr('นำเข้าผังเสา RC (rc-columns.v1.json)', 'Import RC columns (.json)', 'ນຳເຂົ້າຜັງເສົາ RC (.json)')}
         </MenuItem>
-        <MenuItem icon={<Download size={13} />} onSelect={onExportReactions}>
+        <MenuItem icon={<IconReaction />} onSelect={onExportReactions}>
           {tr('ส่งออกแรงหัวเสา (roof-reactions.v1.json)', 'Export roof reactions (.json)', 'ສົ່ງອອກແຮງຫົວເສົາ (.json)')}
         </MenuItem>
       </MenuSection>
       <MenuSection title={tr('ไฟล์ในเครื่อง', 'Local files', 'ໄຟລ໌ໃນເຄື່ອງ')}>
-        <MenuItem icon={<Download size={13} />} onSelect={onExportProjectJSON}>
+        <MenuItem icon={<IconExport />} onSelect={onExportProjectJSON}>
           {tr('ดาวน์โหลดไฟล์โครงการ (.json)', 'Download project (.json)', 'ດາວໂຫຼດໂຄງການ (.json)')}
         </MenuItem>
-        <MenuItem icon={<Upload size={13} />} onSelect={() => prjFileRef.current?.click()}>
+        <MenuItem icon={<IconFolder />} onSelect={() => prjFileRef.current?.click()}>
           {tr('เปิดไฟล์โครงการ (.json)', 'Open project (.json)', 'ເປີດໄຟລ໌ໂຄງການ (.json)')}
         </MenuItem>
       </MenuSection>
@@ -181,24 +184,24 @@ export const TopBar: React.FC<TopBarProps> = ({
   const exportItems = (
     <>
       <MenuSection title={tr('ส่งออกเชื่อม RC-FloorFEM', 'RC-FloorFEM Sync', 'ເຊື່ອມ RC-FloorFEM')}>
-        <MenuItem icon={<Download size={13} />} tag="v1" onSelect={onExportReactions}>
+        <MenuItem icon={<IconReaction />} tag="v1" onSelect={onExportReactions}>
           {tr('แรงหัวเสา roof-reactions.v1.json', 'Roof Reactions (.json)', 'ແຮງຫົວເສົາ (.json)')}
         </MenuItem>
       </MenuSection>
       <MenuSection title={tr('CAD / BIM & รายการคำนวณ', 'CAD / BIM & Deliverables', 'CAD / BIM & ລາຍງານ')}>
-        <MenuItem icon={<FileText size={13} />} onSelect={onPrintA4}>
+        <MenuItem icon={<IconPrint />} onSelect={onPrintA4}>
           {tr('พิมพ์ / PDF รายการคำนวณ (A4)', 'Print / PDF Report (A4)', 'ພິມລາຍການຄຳນວນ (A4)')}
         </MenuItem>
-        <MenuItem icon={<FileSpreadsheet size={13} />} onSelect={() => onExportDXF(false)}>
+        <MenuItem icon={<IconDrawing />} onSelect={() => onExportDXF(false)}>
           {tr('AutoCAD 2D แปลนโครงสร้าง (.DXF)', 'AutoCAD 2D Plan (.DXF)', 'AutoCAD 2D (.DXF)')}
         </MenuItem>
-        <MenuItem icon={<Box size={13} />} onSelect={() => onExportDXF(true)}>
+        <MenuItem icon={<Icon3D />} onSelect={() => onExportDXF(true)}>
           {tr('AutoCAD 3D Wireframe (.DXF)', 'AutoCAD 3D Wireframe (.DXF)', 'AutoCAD 3D (.DXF)')}
         </MenuItem>
-        <MenuItem icon={<Layers size={13} />} tag="BIM" onSelect={onExportIFC}>
+        <MenuItem icon={<IconBim />} tag="BIM" onSelect={onExportIFC}>
           {tr('openBIM IFC4 3D (.ifc)', 'openBIM IFC4 (.ifc)', 'openBIM IFC4 (.ifc)')}
         </MenuItem>
-        <MenuItem icon={<FileSpreadsheet size={13} />} onSelect={onExportCSV}>
+        <MenuItem icon={<IconSpreadsheet />} onSelect={onExportCSV}>
           {tr('ตาราง BOQ ปริมาณเหล็ก (.CSV)', 'Steel BOQ Table (.CSV)', 'ຕາຕະລາງ BOQ (.CSV)')}
         </MenuItem>
       </MenuSection>
@@ -208,7 +211,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const accountItems = (
     <>
       <MenuSection title={member ? member.email : tr('สมาชิก BuildSmart Suite', 'BuildSmart Suite Member', 'ສະມາຊິກ')}>
-        <MenuItem icon={member ? <Cloud size={13} /> : <User size={13} />} onSelect={member ? onOpenCloud : onOpenAuth}>
+        <MenuItem icon={member ? <IconCloud /> : <IconUser />} onSelect={member ? onOpenCloud : onOpenAuth}>
           {member
             ? tr('จัดการโครงการบนคลาวด์ / บัญชี', 'Cloud Projects & Account', 'ຈັດການໂຄງການ / ບັນຊີ')
             : tr('เข้าสู่ระบบ / สมัครสมาชิก (Open Beta ฟรี)', 'Sign in / Register (Free Beta)', 'ເຂົ້າສູ່ລະບົບ / ສະໝັກ')}
@@ -217,17 +220,17 @@ export const TopBar: React.FC<TopBarProps> = ({
       <MenuSection title={tr('ภาษา / Language', 'Language', 'ພາສາ')}>
         {(Object.keys(LOCALE_META) as Locale[]).map((code) => (
           <MenuItem key={code} kind="radio" checked={locale === code} onSelect={() => setLocale(code)}>
-            {LOCALE_META[code].flag} {LOCALE_META[code].label}
+            <span className="with-icon">{React.createElement(FLAG_ICON[code])} {LOCALE_META[code].label}</span>
           </MenuItem>
         ))}
       </MenuSection>
       <MenuSection title={tr('การแสดงผล', 'Appearance', 'ການສະແດງຜົນ')}>
-        <MenuItem icon={theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />} onSelect={onToggleTheme}>
+        <MenuItem icon={theme === 'dark' ? <IconSun /> : <IconMoon />} onSelect={onToggleTheme}>
           {theme === 'dark'
             ? tr('ใช้ธีมสว่าง (Light CAD)', 'Use Light Theme', 'ໃຊ້ທີມສະຫວ່າງ')
             : tr('ใช้ธีมมืด (Dark CAD)', 'Use Dark Theme', 'ໃຊ້ທີມມືດ')}
         </MenuItem>
-        <MenuItem icon={<BookOpen size={13} />} onSelect={onOpenGuide}>
+        <MenuItem icon={<IconGuide />} onSelect={onOpenGuide}>
           {tr('คู่มือ & คีย์ลัด / อัปเดตใหม่', 'Guide, Shortcuts & Updates', 'ຄູ່ມື & ອັບເດດໃໝ່')}
         </MenuItem>
       </MenuSection>
@@ -277,24 +280,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           hideCaret
           triggerClassName="btn btn-icon"
           ariaLabel={tr('คำสั่งทั้งหมด', 'All commands', 'ຄຳສັ່ງທັງໝົດ')}
-          label={<MoreHorizontal size={18} />}
+          label={<IconMore />}
         >
           <MenuSection title={tr('สลับโมดูล', 'Switch Module', 'ສະຫຼັບໂມດູນ')}>
             <MenuItem kind="radio" checked={module === 'roof'} onSelect={() => onChangeModule('roof')}>
-              {tr('โครงหลังคา 3D Space Frame', '3D Steel Roof Frame', 'ໂຄງຫຼັງຄາ 3D')}
+              <span className="with-icon"><IconRoof /> {tr('โครงหลังคา 3D Space Frame', '3D Steel Roof Frame', 'ໂຄງຫຼັງຄາ 3D')}</span>
             </MenuItem>
             <MenuItem kind="radio" checked={module === 'truss'} onSelect={() => onChangeModule('truss')}>
-              {tr('โครงถัก 2D/3D Truss Studio', '2D/3D Steel Truss Studio', 'ໂຄງຖັກ Truss')}
+              <span className="with-icon"><IconTruss /> {tr('โครงถัก 2D/3D Truss Studio', '2D/3D Steel Truss Studio', 'ໂຄງຖັກ Truss')}</span>
             </MenuItem>
           </MenuSection>
           <MenuSection title={tr('ออกแบบอัตโนมัติ & ย้อนกลับ', 'Auto-Design & History', 'ອອກແບບອັດຕະໂນມັດ')}>
-            <MenuItem icon={<Sparkles size={13} />} onSelect={onAutoOptimize}>
+            <MenuItem icon={<IconAuto />} onSelect={onAutoOptimize}>
               {tr('Auto-Pass ปรับหน้าตัดให้ผ่านอัตโนมัติ', 'Auto-Pass Optimize Sections', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}
             </MenuItem>
-            <MenuItem icon={<Undo2 size={13} />} disabled={!canUndo} keepOpen onSelect={onUndo}>
+            <MenuItem icon={<IconUndo />} disabled={!canUndo} keepOpen onSelect={onUndo}>
               {tr('ย้อนกลับ (Undo)', 'Undo', 'ຍ້ອນກັບ')}
             </MenuItem>
-            <MenuItem icon={<Redo2 size={13} />} disabled={!canRedo} keepOpen onSelect={onRedo}>
+            <MenuItem icon={<IconRedo />} disabled={!canRedo} keepOpen onSelect={onRedo}>
               {tr('ทำซ้ำ (Redo)', 'Redo', 'ເຮັດຊ້ຳ')}
             </MenuItem>
           </MenuSection>
@@ -324,14 +327,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`mod-btn ${module === 'roof' ? 'active' : ''}`}
             onClick={() => onChangeModule('roof')}
           >
-            <Home size={12} /> {tr('โครงหลังคา', 'Roof', 'ຫຼັງຄາ')}
+            <IconRoof /> {tr('โครงหลังคา', 'Roof', 'ຫຼັງຄາ')}
           </button>
           <button
             type="button"
             className={`mod-btn ${module === 'truss' ? 'active' : ''}`}
             onClick={() => onChangeModule('truss')}
           >
-            <Triangle size={12} /> {tr('โครงถัก', 'Truss', 'ໂຄງຖັກ')}
+            <IconTruss /> {tr('โครงถัก', 'Truss', 'ໂຄງຖັກ')}
           </button>
         </div>
 
@@ -340,7 +343,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ariaLabel={tr('โครงการ', 'Project', 'ໂຄງການ')}
           label={
             <>
-              <FolderOpen size={13} />
+              <IconFolder />
               <span className="tb-label">{tr('โครงการ', 'Project', 'ໂຄງການ')}</span>
             </>
           }
@@ -356,7 +359,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onUndo}
           title={tr('ย้อนกลับ (Ctrl+Z)', 'Undo (Ctrl+Z)', 'ຍ້ອນກັບ')}
         >
-          <Undo2 size={13} />
+          <IconUndo />
         </button>
         <button
           type="button"
@@ -365,7 +368,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onRedo}
           title={tr('ทำซ้ำ (Ctrl+Y)', 'Redo (Ctrl+Y)', 'ເຮັດຊ້ຳ')}
         >
-          <Redo2 size={13} />
+          <IconRedo />
         </button>
       </div>
 
@@ -373,9 +376,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="topbar-zone">
         <div className="workflow">
           <span className="workflow-pill done">
-            <Check size={12} /> FEM
+            <IconCheck /> FEM
           </span>
-          <ChevronRight size={12} className="workflow-sep" />
+          <IconCaretRight className="workflow-sep" />
           <button
             id="btnAutoOptimize"
             type="button"
@@ -383,7 +386,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={onAutoOptimize}
             title={tr('ปรับขนาดหน้าตัดเหล็กอัตโนมัติให้ผ่านเกณฑ์ AISC 360-22', 'Auto-optimize steel sections to pass AISC 360-22', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}
           >
-            <Sparkles size={12} /> {tr('ออกแบบอัตโนมัติ', 'Auto-Pass', 'ອອກແບບອັດຕະໂນມັດ')}
+            <IconAuto /> {tr('ออกแบบอัตโนมัติ', 'Auto-Pass', 'ອອກແບບອັດຕະໂນມັດ')}
           </button>
         </div>
         {statusBadge}
@@ -397,7 +400,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ariaLabel={tr('ส่งออก', 'Export', 'ສົ່ງອອກ')}
           label={
             <>
-              <Download size={13} />
+              <IconExport />
               <span className="tb-label">{tr('ส่งออก', 'Export', 'ສົ່ງອອກ')}</span>
             </>
           }
@@ -411,7 +414,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onOpenGuide}
           title={tr('คู่มือ & คีย์ลัด', 'Guide & Shortcuts', 'ຄູ່ມື')}
         >
-          <HelpCircle size={14} />
+          <IconGuide />
         </button>
 
         <Menu
@@ -420,7 +423,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ariaLabel={tr('บัญชีและการตั้งค่า', 'Account & Settings', 'ບັນຊີ')}
           label={
             <>
-              <User size={13} />
+              <IconUser />
               <span className="tb-label">{memberName || tr('บัญชี', 'Account', 'ບັນຊີ')}</span>
             </>
           }

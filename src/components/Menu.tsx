@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown } from 'lucide-react';
+import { IconCaretDown, IconCheck } from './icons';
 
 const PANEL_GAP = 4;
 const VIEWPORT_MARGIN = 8;
@@ -112,7 +112,7 @@ export const Menu: React.FC<MenuProps> = ({
         onClick={() => (open ? close() : setOpen(true))}
       >
         {label}
-        {!hideCaret && <ChevronDown size={12} aria-hidden />}
+        {!hideCaret && <IconCaretDown aria-hidden />}
       </button>
       {open &&
         createPortal(
@@ -174,7 +174,7 @@ export const MenuItem: React.FC<{
       }}
     >
       <span className="menu-item-icon" aria-hidden>
-        {kind ? checked && <Check size={13} strokeWidth={2.6} /> : icon}
+        {kind ? checked && <IconCheck /> : icon}
       </span>
       <span className="menu-item-label">{children}</span>
       {hint && <span className="menu-item-hint">{hint}</span>}

@@ -12,6 +12,20 @@ import type {
   TrussModel,
   ViewMode3D,
 } from '../types/steel';
+import {
+  IconDeflection,
+  IconHiddenLine,
+  IconPalette,
+  IconRatio,
+  IconSection,
+  IconShaded,
+  IconSupport,
+  IconViewFront,
+  IconViewIso,
+  IconViewSide,
+  IconViewTop,
+  IconWireframe,
+} from './icons';
 
 const ROOF_COLORS: Record<RoofMemberGroup, number> = {
   eave: 0x2563eb,
@@ -627,12 +641,12 @@ export default function Viewport3D({
       <div ref={containerRef} className="viewport-canvas" />
 
       <div className="viewport-toolbar">
-        <button type="button" className="btn-sm" onClick={() => setView('iso')}>Iso</button>
-        <button type="button" className="btn-sm" onClick={() => setView('top')}>Top</button>
+        <button type="button" className="btn-sm btn-view" onClick={() => setView('iso')} title={tr('มุมมองไอโซเมตริก', 'Isometric view')} aria-label={tr('มุมมองไอโซเมตริก', 'Isometric view')}><IconViewIso /></button>
+        <button type="button" className="btn-sm btn-view" onClick={() => setView('top')} title={tr('มุมมองด้านบน', 'Top view')} aria-label={tr('มุมมองด้านบน', 'Top view')}><IconViewTop /></button>
         {!isMobile && (
           <>
-            <button type="button" className="btn-sm" onClick={() => setView('front')}>Front</button>
-            <button type="button" className="btn-sm" onClick={() => setView('side')}>Side</button>
+            <button type="button" className="btn-sm btn-view" onClick={() => setView('front')} title={tr('มุมมองด้านหน้า', 'Front view')} aria-label={tr('มุมมองด้านหน้า', 'Front view')}><IconViewFront /></button>
+            <button type="button" className="btn-sm btn-view" onClick={() => setView('side')} title={tr('มุมมองด้านข้าง', 'Side view')} aria-label={tr('มุมมองด้านข้าง', 'Side view')}><IconViewSide /></button>
           </>
         )}
         <span className="toolbar-sep" />
@@ -641,21 +655,21 @@ export default function Viewport3D({
           className={`btn-sm ${viewMode === 'shaded' ? 'active' : ''}`}
           onClick={() => setViewMode('shaded')}
         >
-          {tr('ทึบ', 'Shaded')}
+          <IconShaded /> {tr('ทึบ', 'Shaded')}
         </button>
         <button
           type="button"
           className={`btn-sm ${viewMode === 'hidden' ? 'active' : ''}`}
           onClick={() => setViewMode('hidden')}
         >
-          {tr('ลายเส้น', 'Hidden')}
+          <IconHiddenLine /> {tr('ลายเส้น', 'Hidden')}
         </button>
         <button
           type="button"
           className={`btn-sm ${viewMode === 'wireframe' ? 'active' : ''}`}
           onClick={() => setViewMode('wireframe')}
         >
-          {tr('เส้นลวด', 'Wire')}
+          <IconWireframe /> {tr('เส้นลวด', 'Wire')}
         </button>
         <span className="toolbar-sep" />
         <button
@@ -663,7 +677,7 @@ export default function Viewport3D({
           className={`btn-sm ${colorMode === 'group' ? 'active' : ''}`}
           onClick={() => setColorMode('group')}
         >
-          {tr('กลุ่ม', 'Group')}
+          <IconPalette /> {tr('กลุ่ม', 'Group')}
         </button>
         {!isMobile && (
           <button
@@ -671,7 +685,7 @@ export default function Viewport3D({
             className={`btn-sm ${colorMode === 'section' ? 'active' : ''}`}
             onClick={() => setColorMode('section')}
           >
-            {tr('หน้าตัด', 'Sec')}
+            <IconSection /> {tr('หน้าตัด', 'Sec')}
           </button>
         )}
         <button
@@ -679,14 +693,14 @@ export default function Viewport3D({
           className={`btn-sm ${colorMode === 'dc' ? 'active' : ''}`}
           onClick={() => setColorMode('dc')}
         >
-          D/C
+          <IconRatio /> D/C
         </button>
         <button
           type="button"
           className={`btn-sm ${showDeformed ? 'active' : ''}`}
           onClick={() => setShowDeformed((v) => !v)}
         >
-          {tr('แอ่นตัว', 'SLS')}
+          <IconDeflection /> {tr('แอ่นตัว', 'SLS')}
         </button>
         {!isMobile && (
           <button
@@ -694,7 +708,7 @@ export default function Viewport3D({
             className={`btn-sm ${showSupports ? 'active' : ''}`}
             onClick={() => setShowSupports((v) => !v)}
           >
-            {tr('หัวเสา', 'Supports')}
+            <IconSupport /> {tr('หัวเสา', 'Supports')}
           </button>
         )}
       </div>
