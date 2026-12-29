@@ -22,6 +22,8 @@ interface MemberLine {
   overhang?: boolean;
   lb?: number;
   normal?: P3;
+  /** Slopes whose edge strip an eave or ridge beam carries */
+  edge?: P3[];
 }
 
 const EPS = 1e-6;
@@ -120,8 +122,23 @@ function layoutRoof(inp: RoofInputs): {
     });
   }
 
+  /** Outward normals of the slopes that meet at a level eave or ridge line */
+  const edgeSlopes = (group: RoofMemberGroup, a: P3, b: P3): P3[] | undefined => {
+    if ((group !== 'eave' && group !== 'ridge') || Math.abs(a[2] - b[2]) > EPS) return undefined;
+    const alongX = Math.abs(b[1] - a[1]) < EPS;
+    const low: P3 = alongX ? [0, -sin, cos] : [-sin, 0, cos];
+    const high: P3 = alongX ? [0, sin, cos] : [sin, 0, cos];
+    if (isLeanTo) return [low];
+    if (group === 'ridge') return [low, high];
+    const mid = alongX ? (a[1] + b[1]) / 2 : (a[0] + b[0]) / 2;
+    const onWing = hasWing && Math.max(a[0], b[0]) > W + EPS;
+    return [mid < (alongX ? (onWing ? yM : L / 2) : W / 2) ? low : high];
+  };
+
   const add = (group: RoofMemberGroup, a: P3, b: P3, rest: Partial<MemberLine> = {}) => {
-    if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > MERGE) lines.push({ group, a, b, trib: 0, ...rest });
+    if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > MERGE) {
+      lines.push({ group, a, b, trib: 0, edge: rest.trib && !rest.normal ? edgeSlopes(group, a, b) : undefined, ...rest });
+    }
   };
 
   // ── Purlin levels, measured as s from the eave ────────────────────────────────────────────────
@@ -602,7 +619,10 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
         designSpan: l.span ?? L,
         isOverhang: Boolean(l.overhang),
         unbracedLbM: l.lb,
+        // Wind uplift compresses the bottom flange, which only sag rods or the ends of the member hold
+        lbBottomM: l.group === 'purlin' ? L / ((inp.sagRods ?? 0) + 1) : l.span,
         roofNormal: l.normal,
+        windNormals: l.edge,
       });
     }
   });

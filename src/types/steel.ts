@@ -66,6 +66,8 @@ export interface LoadCombination {
   Lr: number;
   W: number;
   isStrength: boolean;
+  /** Key of the wind case when the coefficients differ between slopes; absent for uniform pressure or suction */
+  wind?: string;
 }
 
 export interface Node3D {
@@ -122,10 +124,14 @@ export interface RoofElement {
   isOverhang?: boolean;
   /** Unbraced length about weak axis in meters (e.g., purlin spacing on rafters) */
   unbracedLbM?: number;
+  /** Unbraced length of the bottom flange, which the roof does not hold when wind lifts it (m) */
+  lbBottomM?: number;
   /** Length over which service deflection is measured (m): whole member between real supports */
   deflSpanM?: number;
   /** Optional roof slope surface normal unit vector for normal wind pressure */
   roofNormal?: [number, number, number];
+  /** Normals of the slopes whose edge an eave or ridge beam carries; the load strip is shared equally between them */
+  windNormals?: Array<[number, number, number]>;
   /** Position-based key used to store a section for this member */
   key?: string;
   isOverridden?: boolean;
@@ -148,6 +154,15 @@ export interface RoofInputs {
   enablePurlin: boolean;
   purSp: number;
   diagStrut: boolean;
+  /** Rows of sag rods between rafters: 0, 1 or 2 */
+  sagRods?: number;
+  /** How the free bottom flange of a purlin is checked under uplift: LTB between sag rods, or the AISI R factor */
+  purlinUplift?: 'lb' | 'R';
+  /** Adds wind cases with separate windward, leeward and side coefficients to the uniform ones */
+  windByFace?: boolean;
+  /** Height of the eave above ground (m) and exposure, used for h/L and the legal minimum pressure */
+  eaveH?: number;
+  terrain?: 'urban' | 'open';
   method: DesignMethod;
   loadCode: LoadCode;
   steelGrade: SteelGradeId;
@@ -178,9 +193,41 @@ export interface MemberForces {
   Vu: number;  // kgf (shear)
   M1: number;
   M2: number;
+  /** Largest strong-axis moment that compresses the top flange, and the bottom flange (kgf-m, both ≥ 0) */
+  Mpos?: number;
+  Mneg?: number;
+  /** Moment gradient factors (AISC F1-1) that go with Mpos and Mneg; 1.0 when absent */
+  CbPos?: number;
+  CbNeg?: number;
+  /** End reaction pulls the member off its support, so web crippling does not apply */
+  uplift?: boolean;
 }
 
+export type FlexureLimit =
+  | 'yield' | 'plastic' | 'flb' | 'wlb' | 'ltb-inelastic' | 'ltb-elastic' | 'ltb' | 'distortional' | 'rfactor';
+export type CompressionMode = 'flexural' | 'torsional' | 'angle-e5' | 'distortional';
+
 export interface AiscCheckResult {
+  /** Specification used: cold-formed C, Z and 2C go to AISI S100, everything else to AISC 360 */
+  code: 'AISC' | 'AISI';
+  /** Design factors actually applied (φ, or 1/Ω for ASD) */
+  phiP: number;
+  phiB: number;
+  phiV: number;
+  /** Effective area at the buckling stress (cm²) */
+  Ae: number;
+  Mnx: number; // nominal strong-axis strength, kgf-m
+  Lb: number; // unbraced length of the compression flange that governs bending, cm
+  Cb: number;
+  flexLimit: FlexureLimit;
+  /** True when bending that compresses the bottom flange governs */
+  bottomFlange: boolean;
+  compMode: CompressionMode;
+  Aw: number; // cm²
+  Cv: number;
+  /** Web crippling ratio at the end bearing, purlins only */
+  rW: number;
+  inter: 'H1-1a' | 'H1-1b' | 'AISI H1';
   Fy: number;
   E: number;
   Kx: number;
@@ -231,7 +278,8 @@ export interface RoofElementResult extends RoofElement {
   chk: AiscCheckResult;
   dc: number;
   pass: boolean;
-  byCase: Record<string, MemberForces & { chk?: AiscCheckResult }>;
+  /** Forces per combination; the background worker keeps only the governing one */
+  byCase: Record<string, MemberForces>;
 }
 
 export interface RoofAnalysisResult {
@@ -278,6 +326,9 @@ export interface TrussInputs {
   ptBot: number;
   /** Distance between lateral braces of the bottom chord (m); 0 = no brace between supports */
   bcBraceM?: number;
+  windByFace?: boolean;
+  eaveH?: number;
+  terrain?: 'urban' | 'open';
   sections: Record<TrussMemberGroup, string>;
 }
 
@@ -315,11 +366,12 @@ export interface TrussMemberResult extends TrussMember {
   sec: SteelSection;
   P: number;
   M: number;
+  V: number;
   govCombo: LoadCombination;
   chk: AiscCheckResult;
   dc: number;
   pass: boolean;
-  byCase: Record<string, { P: number; M: number; chk?: AiscCheckResult }>;
+  byCase: Record<string, { P: number; M: number; V: number }>;
 }
 
 export interface TrussAnalysisResult {

@@ -20,6 +20,8 @@ export interface SupportReactionExport {
     Lr: ForceAction3D;
     Wp: ForceAction3D;
     Wm: ForceAction3D;
+    /** Directional wind cases (X+d, X+u, …) at the input wind pressure; absent when only uniform wind is used */
+    windCases?: Record<string, ForceAction3D>;
   };
   envelope: {
     serviceDownKgf: number;
