@@ -219,6 +219,13 @@ function solveLDLT(
  *    not over each short FEM segment.
  * 3. Explicit StabilityReport detects singular/mechanism DOFs instead of silently hiding them.
  */
+/** Mean roof height above ground over the plan dimension along the wind, for the coefficients of Fig. 27.3-1 */
+export function roofHOverL({ nodes, inp }: RoofModel): (dir: readonly number[]) => number {
+  const span = (f: (n: Node3D) => number) => Math.max(...nodes.map(f)) - Math.min(...nodes.map(f));
+  const [x, y, z] = [span((n) => n.x), span((n) => n.y), span((n) => n.z)];
+  return (dir) => ((inp.eaveH ?? 4) + z / 2) / Math.max(1, dir[0] !== 0 ? x : y);
+}
+
 export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   const { nodes, elems, inp, supports } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
@@ -263,10 +270,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     if (s.fixRz) isFixed[base + 5] = 1;
   });
 
-  // Mean roof height over the plan dimension along the wind (h/L)
-  const rise = Math.max(...nodes.map((n) => n.z)) - Math.min(...nodes.map((n) => n.z));
-  const meanHeight = (inp.eaveH ?? 4) + rise / 2;
-  const hOverL = (dir: [number, number]) => meanHeight / Math.max(1, dir[0] !== 0 ? spanX : spanY);
+  const hOverL = roofHOverL(model);
 
   // One solution per unit case; every combination is a sum of them
   const unitIds = ['DL', 'Lr', 'Wp', 'Wm', ...windCases.map((c) => c.id)];

@@ -196,15 +196,19 @@ export function lateralLength(m: Pick<TrussMember, 'group' | 'L' | 'isOH'>, inp:
   return Math.max(m.L, Math.min(brace, inp.span));
 }
 
+/** Mean roof height above ground over the building dimension along the wind */
+export function trussHOverL({ nodes, inp }: TrussModel): (dir: readonly number[]) => number {
+  const top = Math.max(...nodes.map((n) => n.z));
+  return (dir) => ((inp.eaveH ?? 4) + top / 2) / Math.max(1, dir[0] !== 0 ? inp.span : inp.spacing * Math.max(1, inp.nBays - 1));
+}
+
 export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
   const { nodes, members, inp } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
   const windCases = inp.windByFace === false ? [] : TRUSS_WIND_CASES;
   const combos = getLoadCombinations(inp.method, inp.loadCode, windCases);
   const displayCases = getDisplayCases(combos, windCases);
-  const top = Math.max(...nodes.map((n) => n.z));
-  const hOverL = (dir: [number, number]) =>
-    ((inp.eaveH ?? 4) + top / 2) / Math.max(1, dir[0] !== 0 ? inp.span : inp.spacing * Math.max(1, inp.nBays - 1));
+  const hOverL = trussHOverL(model);
   const isFrame = inp.modelMode === 'frame';
   const dpn = isFrame ? 3 : 2;
   const nDOF = nodes.length * dpn;

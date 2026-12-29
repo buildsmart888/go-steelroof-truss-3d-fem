@@ -18,5 +18,9 @@ export function tex(latex: string, displayMode = false): string {
   }
 }
 
-export const KATEX_PRINT_CSS_LINK =
-  '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous" />';
+/** Styles and fonts of the exported file: the same versions as in the app, or the lines would break differently */
+export const KATEX_PRINT_CSS_LINK = [
+  'katex@0.19.4/dist/katex.min.css',
+  '@fontsource/sarabun@5.3.1/400.css',
+  '@fontsource/sarabun@5.3.1/700.css',
+].map((f) => `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/${f}" crossorigin="anonymous" />`).join('\n  ');

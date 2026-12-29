@@ -632,7 +632,8 @@ export default function App() {
     else flushTruss();
     setActiveTab('report');
     setMobileDrawerOpen(false);
-    window.setTimeout(() => window.print(), 180);
+    // The book has to be on screen with its fonts before its page breaks are final
+    window.setTimeout(() => void document.fonts.ready.then(() => window.setTimeout(() => window.print(), 250)), 180);
   }, [module, flushRoof, flushTruss]);
 
   // Keyboard shortcuts (Ctrl+S, Ctrl+Z, Ctrl+Y, Esc)

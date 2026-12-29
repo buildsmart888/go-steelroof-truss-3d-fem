@@ -1183,192 +1183,9 @@ th {
   flex-wrap: wrap;
 }
 
-.a4-page {
-  width: min(210mm, 100%);
-  min-height: 297mm;
-  margin: 0 auto 14px auto;
-  padding: 12mm 13mm;
-  background: #ffffff;
-  color: #0f172a;
-  border: 1px solid #cbd5e1;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14);
-  display: flex;
-  flex-direction: column;
-  font-size: 10.5px;
-  line-height: 1.45;
-}
-
-.a4-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 8px;
-  border-bottom: 2px solid #0f172a;
-  padding-bottom: 6px;
-  margin-bottom: 10px;
-}
-
-.a4-sec-title {
-  background: #f1f5f9;
-  border-left: 3.5px solid #0f172a;
-  padding: 3px 8px;
-  font-weight: 800;
-  font-size: 11px;
-  color: #0f172a;
-  margin: 10px 0 6px 0;
-}
-
-.a4-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 10px;
-  margin-bottom: 8px;
-}
-
-.a4-table th,
-.a4-table td {
-  border: 1px solid #cbd5e1;
-  padding: 3.5px 5px;
-  color: #0f172a;
-}
-
-/* The page has a fixed width: wrap text instead of pushing the last columns (Max D/C, result) off the paper */
-.a4-table th,
-.a4-table td:not(.num) {
-  white-space: normal;
-}
-
-.a4-table-prose th,
-.a4-table-prose td {
-  white-space: normal;
-  word-break: break-word;
-}
-
-.a4-table th {
-  background: #f8fafc;
-  font-weight: 700;
-}
-
-/* Step-by-Step MathJax/KaTeX Calculation Blocks */
-.calc-eq-box {
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 7px 9px;
-  margin-bottom: 8px;
-}
-
-.calc-member-card {
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  background: #ffffff;
-  break-inside: avoid;
-}
-
-.calc-member-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid #e2e8f0;
-  padding-bottom: 5px;
-  margin-bottom: 6px;
-}
-
-.calc-member-title {
-  font-size: 11px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.calc-member-sub {
-  font-size: 9.5px;
-  color: #475569;
-}
-
-.calc-props-strip {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
-  padding: 4px 7px;
-  font-size: 9.5px;
-  margin-bottom: 6px;
-  line-height: 1.65;
-  overflow-x: auto;
-}
-
-.calc-step {
-  margin-bottom: 5px;
-}
-
-.calc-step-label {
-  font-weight: 700;
-  font-size: 9.8px;
-  color: #1e293b;
-  margin-bottom: 1px;
-}
-
-.calc-eq-line {
-  padding-left: 8px;
-  line-height: 1.8;
-  font-size: 10px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.calc-eq-line .katex {
-  font-size: 1.02em;
-}
-
-.calc-badge-ok {
-  display: inline-block;
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 700;
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.calc-badge-ng {
-  display: inline-block;
-  background: #fef2f2;
-  color: #be123c;
-  border: 1px solid #fecdd3;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 700;
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.a4-sign-grid {
-  margin-top: 28px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-}
-
-.a4-sign-box {
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 12px;
-}
-
-.a4-footer {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid #cbd5e1;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 9px;
-  color: #64748b;
+/* The pages themselves are styled by BOOK_CSS (engine/bookLayout.ts), shared with print and the exported file */
+.a4-stage {
+  position: relative;
 }
 
 /* ==================== PHONE RESPONSIVE OVERRIDES (<= 768px) ==================== */
@@ -1395,16 +1212,6 @@ th {
 
   .a4-stage {
     padding: 8px;
-  }
-
-  .a4-page {
-    min-height: auto;
-    padding: 12px;
-  }
-
-  .a4-sign-grid {
-    grid-template-columns: 1fr;
-    gap: 10px;
   }
 }
 
@@ -1444,19 +1251,10 @@ th {
     padding: 0 !important;
     overflow: visible !important;
   }
-  .a4-page {
-    width: 210mm !important;
-    min-height: 297mm !important;
-    margin: 0 !important;
-    padding: 13mm 14mm !important;
-    border: none !important;
-    box-shadow: none !important;
-    page-break-after: always;
-  }
-  .a4-page:last-child {
-    page-break-after: auto;
-  }
-  .a4-sign-grid {
-    grid-template-columns: 1fr 1fr !important;
-  }
+}
+
+.cut-plan summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
 }
