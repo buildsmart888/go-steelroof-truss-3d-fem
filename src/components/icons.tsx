@@ -206,6 +206,8 @@ export const IconWireframe = drawn(<path d={`${CUBE}M72 144l368 216M440 144 72 3
 export const IconRoof = drawn(<path d="M24 272 256 80l232 192M96 216v232M416 216v232M96 320h320M256 80v240" />);
 export const IconTruss = drawn(<path d="M32 384 256 128l224 256zM256 128v256M144 256l112 128 112-128" />);
 export const IconSection = drawn(<path d="M96 64h320v72H288v240h128v72H96v-72h128V136H96z" />);
+/** Two chords with a braced bay between them */
+export const IconBracing = drawn(<path d="M96 80v352M416 80v352M96 112l320 288M416 112L96 400" />);
 export const IconPurlin = drawn(<path d="M368 160V80H144v352h224v-80" />);
 export const IconSupport = drawn(
   <>

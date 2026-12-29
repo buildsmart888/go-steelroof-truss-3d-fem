@@ -1,9 +1,11 @@
-import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
+import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussInputs, TrussPurlins } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
 import { DEFAULT_SUPPORT_K } from './roofSupports';
-import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SEC_MAP } from './sections';
+import { DEFAULT_SECONDARY } from './secondaryTruss';
+import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, isRod, RODS_ROUND, SEC_MAP } from './sections';
+import { BRACE_SECTIONS, DEFAULT_BRACING, DEFAULT_PURLINS, PURLIN_SECTIONS, RAFTER_SECTIONS, STRUT_SECTIONS } from './trussSystem';
 
 /** Everything that enters the app from a file, the cloud or local storage passes through this module. */
 
@@ -55,6 +57,24 @@ export const TRUSS_LIMITS = {
   bcBraceM: { min: 0, max: 60 },
   eaveH: { min: 2, max: 40 },
 } satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
+
+export const SECONDARY_LIMITS = {
+  depth: { min: 0.2, max: 3 },
+  panels: { min: 2, max: 20, int: true },
+  every: { min: 1, max: 10, int: true },
+  bcBraceM: { min: 0, max: 12 },
+} satisfies Partial<Record<keyof SecondaryTruss, NumLimit>>;
+
+export const PURLIN_LIMITS = {
+  spacing: { min: 0.3, max: 3 },
+  sagRods: { min: 0, max: 2, int: true },
+} satisfies Partial<Record<keyof TrussPurlins, NumLimit>>;
+
+export const BRACING_LIMITS = {
+  bays: { min: 1, max: 19, int: true },
+  every: { min: 1, max: 10, int: true },
+  vertEvery: { min: 1, max: 10, int: true },
+} satisfies Partial<Record<keyof TrussBracing, NumLimit>>;
 
 /** Above this many members a solve would freeze the page for several seconds. */
 export const MAX_ROOF_MEMBERS = 6000;
@@ -300,6 +320,46 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   return out;
 }
 
+/** A section that has to be one of a list, such as the angles and round bars of the bracing */
+function pickSection(v: unknown, list: ReadonlyArray<{ id: string }>, fallback: string, name: string, issues: string[]): string {
+  if (list.some((s) => s.id === v)) return v as string;
+  issues.push(name);
+  return fallback;
+}
+
+function readPurlins(v: unknown, issues: string[]): TrussPurlins | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const raw = asObj(v);
+  return {
+    ...readNumbers(raw, DEFAULT_PURLINS, PURLIN_LIMITS, issues),
+    sec: pickSection(raw.sec, PURLIN_SECTIONS, DEFAULT_PURLINS.sec, 'purlins.sec', issues),
+    rod: pickSection(raw.rod, RODS_ROUND, DEFAULT_PURLINS.rod, 'purlins.rod', issues),
+    rafterSec: pickSection(raw.rafterSec, RAFTER_SECTIONS, DEFAULT_PURLINS.rafterSec, 'purlins.rafterSec', issues),
+    uplift: raw.uplift === 'R' ? 'R' : 'lb',
+  };
+}
+
+function readBracing(v: unknown, issues: string[]): TrussBracing | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const raw = asObj(v);
+  return {
+    ...readNumbers(raw, DEFAULT_BRACING, BRACING_LIMITS, issues),
+    dg: pickSection(raw.dg, isRod(String(raw.dg)) ? RODS_ROUND : BRACE_SECTIONS, DEFAULT_BRACING.dg, 'bracing.dg', issues),
+    strut: pickSection(raw.strut, STRUT_SECTIONS, DEFAULT_BRACING.strut, 'bracing.strut', issues),
+    vertical: raw.vertical === true,
+  };
+}
+
+function readSecondary(v: unknown, issues: string[]): SecondaryTruss | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const raw = asObj(v);
+  return {
+    ...readNumbers(raw, DEFAULT_SECONDARY, SECONDARY_LIMITS, issues),
+    type: oneOf(raw.type, ['pratt', 'howe', 'warren', 'fink'] as const, DEFAULT_SECONDARY.type),
+    sections: readSections(raw.sections, DEFAULT_SECONDARY.sections, issues),
+  };
+}
+
 export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): TrussInputs {
   const raw = asObj(rawIn);
   const base = INITIAL_TRUSS;
@@ -320,6 +380,9 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
+  out.secondary = readSecondary(raw.secondary, issues);
+  out.purlins = readPurlins(raw.purlins, issues);
+  out.bracing = readBracing(raw.bracing, issues);
   out.base = readBase(raw.base, issues);
   return out;
 }

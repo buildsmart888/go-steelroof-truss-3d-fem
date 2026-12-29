@@ -108,7 +108,11 @@ export async function generateSkp(input: SkpExportInput): Promise<SkpExportResul
 
   const sets: Array<{ name: string; list: SteelPiece[]; layer?: number }> = roof
     ? used.map((g) => ({ name: `${GROUP_INFO[g].th} (${GROUP_INFO[g].en})`, list: pieces.filter((p) => p.group === g), layer: tag[g] }))
-    : Array.from({ length: trussModel!.inp.nBays }, (_, i) => ({ name: `โครงถัก T${i + 1}`, list: pieces.filter((p) => p.truss === i + 1) }));
+    : [
+        ...Array.from({ length: trussModel!.inp.nBays }, (_, i) => ({ name: `โครงถัก T${i + 1}`, list: pieces.filter((p) => p.truss === i + 1) })),
+        ...[...new Set(pieces.flatMap((p) => p.secondary ?? []))].map((n) => ({ name: `โครงถักรอง ${n}`, list: pieces.filter((p) => p.secondary === n) })),
+        ...used.map((g) => ({ name: `${GROUP_INFO[g].th} (${GROUP_INFO[g].en})`, list: pieces.filter((p) => p.group === g && !p.truss && !p.secondary), layer: tag[g] })).filter((s) => s.list.length),
+      ];
   const placed = sets.map(({ name, list, layer }) => {
     const defs = list.map(shapeOf);
     return { name, layer, def: doc.addComponentDefinition(name, (d) => list.forEach((p, i) => place(d, p, defs[i])), { isGroup: true }) };

@@ -365,6 +365,93 @@ export interface RoofAnalysisResult {
 
 export type TrussType = 'pratt' | 'howe' | 'warren' | 'fink' | 'flat-pratt' | 'mono' | 'arch' | 'scissors';
 
+/** Member groups of the secondary trusses, as they are listed and drawn beside the main ones */
+export type SecondaryGroup = `s${TrussMemberGroup}`;
+
+/** Webs of a secondary truss, which has level chords */
+export type SecondaryType = 'pratt' | 'howe' | 'warren' | 'fink';
+
+/** Light trusses between the main ones, standing on their panel points and carrying the roof to them */
+export interface SecondaryTruss {
+  type: SecondaryType;
+  /** Height between chord centrelines (m) */
+  depth: number;
+  panels: number;
+  /** One line at every n-th panel point of the main truss, counted from the middle; always one at each support */
+  every: number;
+  /** Distance between lateral braces of the bottom chord (m); 0 = no brace between the main trusses */
+  bcBraceM: number;
+  sections: Record<TrussMemberGroup, string>;
+}
+
+/** Purlins on the main trusses, with sag rods between them */
+export interface TrussPurlins {
+  /** Largest distance along the slope (m); one purlin always stands at every panel point */
+  spacing: number;
+  sec: string;
+  /** Rows of sag rods in each purlin span: 0, 1 or 2 */
+  sagRods: number;
+  /** Round bar used as sag rod, see RODS_ROUND */
+  rod: string;
+  uplift: 'lb' | 'R';
+  /** Rafters that lie across the secondary trusses at their panel points and carry the purlins */
+  rafterSec: string;
+}
+
+/** X-bracing between the main trusses: tension-only diagonals with struts */
+export interface TrussBracing {
+  /** Number of braced bays, spread from the first bay to the last */
+  bays: number;
+  /** Panels of the top chord covered by one X in the roof plane */
+  every: number;
+  /** Round bar or equal angle of the diagonals */
+  dg: string;
+  strut: string;
+  /** Upright X between the trusses with a tie along the bottom chords, which holds them sideways */
+  vertical: boolean;
+  vertEvery: number;
+}
+
+export type SystemGroup = 'purlin' | 'rafter' | 'sag' | 'xb' | 'xv' | 'bst' | 'btie';
+
+/** Tension check of a round bar or an angle that works as a diagonal or sag rod */
+export interface TieCheck {
+  T: number;
+  /** Available strength at yielding of the gross area (angles) and at rupture or on the thread (kgf) */
+  yieldCap?: number;
+  cap: number;
+  Fy: number;
+  Fu: number;
+  /** Half the diagonal over the least radius of gyration (angles) */
+  slender?: number;
+}
+
+/** One kind of member between the main trusses, checked for its worst position and combination */
+export interface SystemItem {
+  group: SystemGroup;
+  sec: SteelSection;
+  /** Length of the member that governs (m) */
+  L: number;
+  parts: Array<{ L: number; count: number }>;
+  gov: LoadCombination;
+  forces: MemberForces;
+  chk?: AiscCheckResult;
+  tie?: TieCheck;
+  dc: number;
+  pass: boolean;
+  /** Numbers behind the forces, printed in the calculation book */
+  basis: Record<string, number>;
+}
+
+export interface SystemResult {
+  items: SystemItem[];
+  weightTotal: number;
+  maxDC: number;
+  allPass: boolean;
+  /** Largest force that one braced bay brings to each eave line (kgf), for the bracing of the columns */
+  eaveForce: number;
+}
+
 export interface TrussInputs {
   projectName?: string;
   engineer?: string;
@@ -396,6 +483,10 @@ export interface TrussInputs {
   eaveH?: number;
   terrain?: 'urban' | 'open';
   sections: Record<TrussMemberGroup, string>;
+  /** Absent when purlins alone span between the trusses */
+  secondary?: SecondaryTruss;
+  purlins?: TrussPurlins;
+  bracing?: TrussBracing;
   /** Column-head plate; absent until the user confirms it */
   base?: BaseInputs;
 }
@@ -442,6 +533,30 @@ export interface TrussMemberResult extends TrussMember {
   byCase: Record<string, { P: number; M: number; V: number }>;
 }
 
+/** One line of secondary trusses along the building */
+export interface SecondaryLine {
+  /** Panel point of the main truss it stands on, counted from the left support */
+  panel: number;
+  /** Position of its top chord (m) */
+  x: number;
+  z: number;
+  /** Vertical roof load of each unit case per metre of building, upwards positive (kgf/m) */
+  q: Record<string, number>;
+  result: TrussAnalysisResult;
+}
+
+export interface SecondaryResult {
+  model: TrussModel;
+  lines: SecondaryLine[];
+  /** Index of the line with the highest D/C */
+  gov: number;
+  /** Trusses in all lines together */
+  count: number;
+  weightTotal: number;
+  maxDC: number;
+  allPass: boolean;
+}
+
 export interface TrussAnalysisResult {
   combos: LoadCombination[];
   displayCases: LoadCombination[];
@@ -455,17 +570,22 @@ export interface TrussAnalysisResult {
   /** Resultant of the applied loads on one truss (kgf) */
   appliedByCase: Record<string, { Fx: number; Fz: number }>;
   maxDC: number;
-  /** Stable, every member passes, and truss deflection is within limit */
+  /** Stable, every member passes, and truss deflection is within limit; secondary trusses included */
   allPass: boolean;
   weightOne: number;
+  /** All main and secondary trusses, purlins and bracing (kg) */
   weightTotal: number;
   deflCm: number;
   deflAllowCm: number;
   deflPass: boolean;
+  secondary?: SecondaryResult;
+  system?: SystemResult;
 }
 
 export interface TrussGroupRecommendation {
-  group: TrussMemberGroup;
+  group: TrussMemberGroup | SystemGroup;
+  /** Belongs to the secondary trusses */
+  secondary?: boolean;
   curSec: SteelSection;
   bestSec: SteelSection;
   worstDC: number;

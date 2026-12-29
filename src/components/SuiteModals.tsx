@@ -10,8 +10,8 @@ import {
   type SteelCloudProject,
   type SuiteMemberUser,
 } from '../services/authService';
-import { SECTIONS } from '../engine/sections';
-import type { RoofElementResult, RoofType, TrussMemberResult, TrussType } from '../types/steel';
+import type { TrussPart } from '../engine/steelPieces';
+import type { RoofElementResult, RoofType, TrussType } from '../types/steel';
 import { APP_VERSION } from '../version';
 import {
   IconAuto,
@@ -34,6 +34,7 @@ import {
   IconUser,
   IconWarning,
 } from './icons';
+import SectionSelect from './SectionSelect';
 
 /* ==================== 1. AUTH MODAL ==================== */
 export const AuthModal: React.FC<{
@@ -460,7 +461,7 @@ export const StatusIssuesModal: React.FC<{
   open: boolean;
   module: 'roof' | 'truss';
   roofElems?: RoofElementResult[];
-  trussMems?: TrussMemberResult[];
+  trussMems?: TrussPart[];
   stabilityWarnings: string[];
   onClose: () => void;
   onSelectMember: (id: string) => void;
@@ -519,10 +520,10 @@ export const StatusIssuesModal: React.FC<{
                         onClose();
                       }}
                     >
-                      <td><strong>{item.id}</strong></td>
+                      <td><strong>{'label' in item ? item.label : item.id}</strong></td>
                       <td>{item.secId}</td>
                       <td className="num" style={{ color: 'var(--fail-fg)', fontWeight: 700 }}>{item.dc.toFixed(2)}</td>
-                      <td>{item.chk.reason}</td>
+                      <td>{'reason' in item ? item.reason : item.chk.reason}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -554,7 +555,7 @@ export const StatusIssuesModal: React.FC<{
 export const MemberInspectorModal: React.FC<{
   open: boolean;
   roofElem?: RoofElementResult | null;
-  trussMem?: TrussMemberResult | null;
+  trussMem?: TrussPart | null;
   onOverrideRoofSection?: (id: string, secId: string) => void;
   onClose: () => void;
 }> = ({ open, roofElem, trussMem, onOverrideRoofSection, onClose }) => {
@@ -562,7 +563,8 @@ export const MemberInspectorModal: React.FC<{
   if (!open || (!roofElem && !trussMem)) return null;
 
   const chk = roofElem ? roofElem.chk : trussMem!.chk;
-  const id = roofElem ? roofElem.id : trussMem!.id;
+  const tie = trussMem?.tie;
+  const id = roofElem ? roofElem.id : trussMem!.label;
   const secId = roofElem ? roofElem.secId : trussMem!.secId;
   const dc = roofElem ? roofElem.dc : trussMem!.dc;
   const pass = roofElem ? roofElem.pass : trussMem!.pass;
@@ -574,7 +576,7 @@ export const MemberInspectorModal: React.FC<{
           <div>
             <strong>{tr(`รายการตรวจสอบชิ้นส่วน ${id}`, `Member Inspection: ${id}`)}</strong>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} ม. · Cb {chk.Cb.toFixed(2)} · Mn/Mp {chk.MnLTBReduction.toFixed(2)})
+              {!chk ? `${secId} · AISC 360-22 (J3.7 / D2)` : <>{secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} ม. · Cb {chk.Cb.toFixed(2)} · Mn/Mp {chk.MnLTBReduction.toFixed(2)})</>}
             </div>
           </div>
           <span className={pass ? 'badge-pass' : 'badge-fail'}>D/C {dc.toFixed(2)} {pass ? 'PASS' : 'FAIL'}</span>
@@ -583,15 +585,22 @@ export const MemberInspectorModal: React.FC<{
           {roofElem && onOverrideRoofSection && (
             <div>
               <label>{tr('เปลี่ยนหน้าตัดเฉพาะชิ้นส่วนนี้ (Override)', 'Per-member Section Override')}</label>
-              <select value={roofElem.secId} onChange={(e) => onOverrideRoofSection(roofElem.id, e.target.value)}>
-                {SECTIONS.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.w} kg/m)</option>
-                ))}
-              </select>
+              <SectionSelect value={roofElem.secId} onChange={(sec) => onOverrideRoofSection(roofElem.id, sec)} />
             </div>
           )}
 
-          <div className="kpi-row">
+          {tie && (
+            <table>
+              <tbody>
+                <tr><th>{tr('แรงดึงออกแบบ', 'Design tension')}</th><td className="num">{tie.T.toFixed(0)} kgf</td></tr>
+                {tie.yieldCap !== undefined && <tr><th>{tr('กำลังที่จุดคราก', 'Strength at yielding')}</th><td className="num">{tie.yieldCap.toFixed(0)} kgf</td></tr>}
+                <tr><th>{tr('กำลังที่เกลียวหรือจุดต่อ', 'Strength at the thread or joint')}</th><td className="num">{tie.cap.toFixed(0)} kgf</td></tr>
+                {tie.slender !== undefined && <tr><th>L/r</th><td className="num">{tie.slender.toFixed(0)} (≤ 300)</td></tr>}
+              </tbody>
+            </table>
+          )}
+
+          {chk && <div className="kpi-row">
             <div className="kpi">
               <div className="kpi-label">Axial P / φPn</div>
               <div className="kpi-val">{(chk.rP * 100).toFixed(0)}%</div>
@@ -608,9 +617,9 @@ export const MemberInspectorModal: React.FC<{
               <div className="kpi-label">Slenderness KL/r</div>
               <div className="kpi-val">{chk.KLr.toFixed(0)}</div>
             </div>
-          </div>
+          </div>}
 
-          <table>
+          {chk && <table>
             <tbody>
               <tr><th>{tr('กำลังรับแรงตามแนวแกน φPn', 'Axial Capacity Pc')}</th><td className="num">{chk.Pc.toFixed(0)} kgf</td></tr>
               <tr><th>{tr('กำลังรับโมเมนต์แกนหลัก φMnx (รวม LTB/FLB)', 'Flexural Capacity Mcx')}</th><td className="num">{chk.Mcx.toFixed(1)} kg-m</td></tr>
@@ -618,7 +627,7 @@ export const MemberInspectorModal: React.FC<{
               <tr><th>{tr('การแอ่นตัว SLS / เกณฑ์ยอมรับ', 'SLS Deflection / Limit')}</th><td className="num">{chk.deflCm.toFixed(2)} / {chk.deflAllowCm.toFixed(2)} cm (L/{chk.deflLimitRatio})</td></tr>
               <tr><th>{tr('สรุปผล', 'Status')}</th><td><strong>{chk.reason}</strong></td></tr>
             </tbody>
-          </table>
+          </table>}
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>{tr('ปิด', 'Close')}</button>
@@ -652,6 +661,8 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
               <li>{tr('บ้านที่มีเสากลาง: ติ๊ก "อเสเป็นตารางกริด" แล้วพิมพ์ช่วงเสา ส่วนจันทันยาวให้ติ๊ก "ใส่สะพานรับจันทัน" ในขั้นรูปแบบ', 'Columns inside the house: tick "Beams on a grid" and type the bays. For long rafters tick "Add beams under long rafters" in the shape step')}</li>
               <li>{tr('แก้อเสและเสาดั้งบนผัง: คลิกเส้นอเสเพื่อลบหรือย้าย ทั้งแนวหรือเฉพาะช่วง คลิกวงกลมเสาดั้งเพื่อลบหรือลากย้าย และใช้ปุ่ม "เพิ่มอเส" "เพิ่มเสาดั้ง" กด "คืนอเสและเสาดั้งอัตโนมัติ" ถ้าอยากเริ่มใหม่', 'Beams and king posts on the plan: click a beam to delete or move the whole line or one span, click a circle to delete or drag a king post, and add more with "Add beam" and "Add king post". "Automatic beams and posts" starts over')}</li>
               <li>{tr('รูปแบบ วัสดุ จุดรองรับ หน้าตัด แรงกระทำ: กรอกทีละหัวข้อแล้วกด "ถัดไป"', 'Shape, material, supports, sections, loads: fill in one at a time and press Next')}</li>
+              <li>{tr('โครงถัก: ขั้นรูปแบบมีโครงถักรอง แป sag rod และค้ำยัน X ให้ติ๊กใส่ แล้วเลือกหน้าตัดในขั้นหน้าตัด โปรแกรมวิเคราะห์และออกแบบให้ทั้งหมด', 'Truss: the shape step has secondary trusses, purlins, sag rods and X-bracing to tick on. Pick their sections in the section step; all are analysed and designed')}</li>
+              <li>{tr('ดูแรงบนหลังคา: ปุ่ม "แรง" ในหน้า 3D คลุมผิวหลังคาด้วยสีของแต่ละเคส พร้อมลูกศรและค่าตามที่กรอก', 'See the loads: the "Loads" button in 3D lays each case over the roof in its colour, with arrows and the values typed in')}</li>
               <li>{tr('กดวิเคราะห์ แล้วกดออกแบบ ถ้าขึ้นสีแดงให้ดูทางแก้ในแถบซ้าย', 'Press Analyse, then Design. If a step turns red, the left panel says how to fix it')}</li>
               <li>{tr('ตรวจรายการคำนวณ A4 และแบบก่อสร้าง A3 บนจอก่อนพิมพ์เป็น PDF', 'Check the A4 report and the A3 drawings on screen before printing to PDF')}</li>
               <li>{tr('ส่งออก BOQ Excel, SketchUp, DXF, IFC', 'Export BOQ Excel, SketchUp, DXF and IFC')}</li>

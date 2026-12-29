@@ -41,7 +41,7 @@ import {
   type ParsedProject,
 } from './engine/projectSchema';
 import { generateSkp } from './engine/skpExporter';
-import { roofPieces, trussPieces } from './engine/steelPieces';
+import { GROUP_INFO, recGroup, roofPieces, trussParts, trussPieces } from './engine/steelPieces';
 import { isInputStep, loadSteps, modelStamp, saveSteps, stepAfter, STEPS, stepStates, type DoneSteps, type StepId } from './engine/workflow';
 import { designRoofBase, designTrussBase, proposeBase } from './engine/baseConnection';
 import { useAnalysis } from './hooks/useAnalysis';
@@ -318,10 +318,11 @@ export default function App() {
   const activeExchange = module === 'roof' ? roofRun.exchange : trussRun.exchange;
   const activeBoq = module === 'roof' ? roofRun.boq : trussRun.boq;
 
+  const trussList = useMemo(() => trussParts(trussRun.result), [trussRun]);
   const statusSummary = useMemo(() => {
     const res = module === 'roof' ? roofRun.result : trussRun.result;
     const members: Array<{ pass: boolean }> =
-      module === 'roof' ? roofRun.result.elemResults : trussRun.result.memberResults;
+      module === 'roof' ? roofRun.result.elemResults : trussList;
     const modelErrors = module === 'roof' ? (roofRun.model.issues ?? []).filter((i) => i.level === 'error').length : 0;
     const trussDeflFail = module === 'truss' && !trussRun.result.deflPass ? 1 : 0;
     return {
@@ -330,7 +331,7 @@ export default function App() {
       maxDC: res.maxDC,
       isStable: res.stability.isStable,
     };
-  }, [module, roofRun, trussRun]);
+  }, [module, roofRun, trussRun, trussList]);
 
   const activeWarnings = useMemo(() => {
     const list = [...activeStability.warnings];
@@ -351,8 +352,8 @@ export default function App() {
     [module, selectedId, roofRun]
   );
   const selectedTrussMem = useMemo(
-    () => (module === 'truss' && selectedId ? trussRun.result.memberResults.find((m) => m.id === selectedId) ?? null : null),
-    [module, selectedId, trussRun]
+    () => (module === 'truss' && selectedId ? trussList.find((m) => m.id === selectedId) ?? null : null),
+    [module, selectedId, trussList]
   );
 
   // ── Work steps ──
@@ -450,8 +451,8 @@ export default function App() {
       } else {
         const opt = await runInBackground('trussAuto', trussInp);
         if (presentRef.current.trussInp !== trussInp) return stale();
-        updateTruss((prev) => ({ ...prev, sections: opt.nextSections }));
-        markDone(['analyse', 'design'], { ...trussInp, sections: opt.nextSections });
+        updateTruss(() => opt.next);
+        markDone(['analyse', 'design'], opt.next);
         pushToast(
           opt.changedGroups.length > 0
             ? tr(
@@ -972,6 +973,7 @@ export default function App() {
               theme={theme}
               selectedId={selectedId}
               onSelectMember={setSelectedId}
+              showLoads={step === 'load'}
             />
           )}
 
@@ -1125,8 +1127,8 @@ export default function App() {
                       </thead>
                       <tbody>
                         {trussRun.recs.map((rec) => (
-                          <tr key={rec.group}>
-                            <td><strong>{rec.group.toUpperCase()}</strong></td>
+                          <tr key={recGroup(rec)}>
+                            <td><strong>{tr(GROUP_INFO[recGroup(rec)].th, GROUP_INFO[recGroup(rec)].en)}</strong></td>
                             <td>{rec.curSec.id}</td>
                             <td className="num">{rec.worstDC.toFixed(2)}</td>
                             <td><strong>{rec.bestSec.id}</strong></td>
@@ -1154,10 +1156,10 @@ export default function App() {
             <div className="mobile-sel-pill no-print">
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 12 }}>
-                  {(selectedRoofElem || selectedTrussMem)!.id} · {(selectedRoofElem || selectedTrussMem)!.secId}
+                  {selectedRoofElem?.id ?? selectedTrussMem!.label} · {(selectedRoofElem || selectedTrussMem)!.secId}
                 </div>
                 <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                  D/C {(selectedRoofElem || selectedTrussMem)!.dc.toFixed(2)} · {(selectedRoofElem || selectedTrussMem)!.chk.compact}
+                  D/C {(selectedRoofElem || selectedTrussMem)!.dc.toFixed(2)} · {selectedRoofElem ? selectedRoofElem.chk.compact : tr(GROUP_INFO[selectedTrussMem!.group].th, GROUP_INFO[selectedTrussMem!.group].en)}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -1254,7 +1256,7 @@ export default function App() {
             ) : selectedTrussMem ? (
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong>{selectedTrussMem.id} ({selectedTrussMem.group})</strong>
+                  <strong>{selectedTrussMem.label} · {tr(GROUP_INFO[selectedTrussMem.group].th, GROUP_INFO[selectedTrussMem.group].en)}</strong>
                   <span className={selectedTrussMem.pass ? 'badge-pass' : 'badge-fail'}>
                     D/C {selectedTrussMem.dc.toFixed(2)}
                   </span>
@@ -1262,8 +1264,8 @@ export default function App() {
                 <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedTrussMem.secId}</strong></div>
                   <div>P = <strong>{selectedTrussMem.P.toFixed(0)} kgf</strong> · M = <strong>{selectedTrussMem.M.toFixed(1)} kg-m</strong></div>
-                  <div>KL/r = <strong>{selectedTrussMem.chk.KLr.toFixed(0)}</strong></div>
-                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedTrussMem.chk.reason}</div>
+                  {selectedTrussMem.chk && <div>KL/r = <strong>{selectedTrussMem.chk.KLr.toFixed(0)}</strong></div>}
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedTrussMem.reason}</div>
                 </div>
                 <button
                   type="button"
@@ -1438,7 +1440,7 @@ export default function App() {
         open={statusIssuesOpen}
         module={module}
         roofElems={roofRun.result.elemResults}
-        trussMems={trussRun.result.memberResults}
+        trussMems={trussList}
         stabilityWarnings={activeWarnings}
         onClose={() => setStatusIssuesOpen(false)}
         onSelectMember={(id) => {

@@ -6,10 +6,12 @@ import { baseFigure, bounds, dimChain, distinct, gridBubble, gridName, label, PA
 import { esc } from './html';
 import type { RoofModel } from './roofGeometry';
 import { heldDirections } from './roofSupports';
+import { secondaryName } from './secondaryTruss';
 import { sectionOutline } from './sectionOutline';
 import { slopeOf } from './roofPlanes';
-import { STEEL_GRADES } from './sections';
+import { isRod, STEEL_GRADES } from './sections';
 import { GROUP_INFO, GROUP_ORDER, placePiece, roofPieces, sectionMarks, trussPieces, type SteelGroup, type SteelPiece } from './steelPieces';
+import { hasBracing, hasPurlins } from './trussSystem';
 
 /**
  * Construction drawings on A3 sheets, as SVG text. One drawing unit is 1/3.6 mm, so every plan, section and detail can
@@ -134,6 +136,9 @@ function markWriter() {
 }
 
 /** Builds the full drawing set of the roof or the trusses */
+/** Groups of the secondary trusses */
+const SUB: SteelGroup[] = ['stc', 'sbc', 'svt', 'sdg'];
+
 export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
   const { mode, roofModel, roofResult, trussModel, trussResult, boq, lang = 'th', date = new Date() } = input;
   const L = (th: string, en: string) => (lang === 'en' ? en : th);
@@ -167,7 +172,7 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     const iso = ([x, y, z]: readonly number[]): [number, number] => [(x + y) * 0.866, z + (y - x) * 0.5];
     const flat = pieces.flatMap((p) => [iso(p.from), iso(p.to)]);
     const b = bounds(flat.map((p) => p[0]), flat.map((p) => p[1]));
-    const view: Area = { x: AREA.x + 16, y: AREA.y + 48, w: AREA.w - 32, h: 640 };
+    const view: Area = { x: AREA.x + 16, y: AREA.y + 48, w: AREA.w - 32, h: Math.min(640, AREA.h - 100 - ROW * (marks.size + 1)) };
     const k = Math.min(view.w / (b.x1 - b.x0), view.h / (b.y1 - b.y0)) * 0.94;
     const [X, Y] = [(v: number) => view.x + view.w / 2 + (v - (b.x0 + b.x1) / 2) * k, (v: number) => view.y + view.h / 2 - (v - (b.y0 + b.y1) / 2) * k];
     let s = heading(AREA.x + 16, AREA.y + 26, L('ภาพรวมโครงสร้าง', 'Structure overview'), L('ไม่เข้ามาตราส่วน สีตามประเภทชิ้นส่วน', 'Not to scale, coloured by member type'));
@@ -189,6 +194,8 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
       L('ค้ำยันชั่วคราวจนกว่าจะติดตั้งจันทันและแปครบ', 'Brace temporarily until all rafters and purlins are in place'),
       L('ระยะเป็นเมตร วัดถึงแนวศูนย์กลางชิ้นส่วน ตรวจระยะหน้างานก่อนตัดเหล็ก', 'Dimensions in metres to member centrelines; check on site before cutting'),
       ...(roof?.model.inp.sagRods ? [L(`ติดตั้ง sag rod ${roof.model.inp.sagRods} แถวต่อช่วงแป ยึดปีกล่าง`, `${roof.model.inp.sagRods} rows of sag rods per purlin span, holding the bottom flange`)] : []),
+      ...(truss && hasPurlins(truss.model.inp) && truss.model.inp.purlins.sagRods ? [L(`Sag rod ${truss.model.inp.purlins.rod} จำนวน ${truss.model.inp.purlins.sagRods} แถวต่อช่วงแป ขันนอตสองด้าน ที่สันหลังคาต่อถึงกันทั้งสองลาด`, `Sag rods ${truss.model.inp.purlins.rod}, ${truss.model.inp.purlins.sagRods} per purlin span, nuts on both faces, tied across the ridge`)] : []),
+      ...(truss && hasBracing(truss.model.inp) ? [L('ค้ำยัน X รับแรงดึงเท่านั้น ขันเกลียวเร่งให้ตึงหลังตั้งโครงได้ดิ่ง และค้ำยันแนวเสาต่อลงถึงฐาน', 'X-bracing works in tension only: tighten it once the trusses are plumb, and carry the bracing down the columns')] : []),
       ...(truss && truss.model.inp.bcBraceM ? [L(`ค้ำข้างคอร์ดล่างห่างไม่เกิน ${truss.model.inp.bcBraceM} ม.`, `Bottom chord braces no further than ${truss.model.inp.bcBraceM} m apart`)] : []),
     ];
     const nx = AREA.x + 412;
@@ -352,7 +359,7 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
       s += label(AREA.x + AREA.w - 370, AREA.y + 60 + ROW * (rows.length + 1) + 18, L('ขนาดนี้โปรแกรมเสนอ ผู้ออกแบบยังไม่ยืนยัน', 'Proposed by the program, not yet confirmed'), INK, 9.5, { anchor: 'start', bold: true, color: '#be123c' });
     }
     // Section profiles at one common scale
-    const secs = [...new Map([...marks.values()].map((m) => [m.sec.id, m.sec])).values()].slice(0, 8);
+    const secs = [...new Map([...marks.values()].map((m) => [m.sec.id, m.sec])).values()].filter((q) => !isRod(q.id)).slice(0, 8);
     const y0 = AREA.y + 370;
     const cw = (AREA.w - 32) / Math.max(4, Math.min(4, secs.length));
     const rowsN = Math.ceil(secs.length / 4);
@@ -459,20 +466,72 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
       const w = Math.max(2.2, (p.sec.d / 1000) * ts.perM);
       s += seg(X(p.from[0]), Y(p.from[2]), X(p.to[0]), Y(p.to[2]), INK.text, Number((w + 1.4).toFixed(1))) + seg(X(p.from[0]), Y(p.from[2]), X(p.to[0]), Y(p.to[2]), GROUP_INFO[p.group].color, Number(w.toFixed(1)));
     });
+    // Purlins seen on end and the lines of secondary trusses
+    pieces.filter((p) => p.group === 'purlin' && Math.abs(p.from[1]) < 1e-6).forEach((p) => {
+      const [u, o, d, w] = [p.up ?? [0, 0, 1], p.lift ?? 0, (p.sec.d / 1000) * ts.perM, (p.sec.b / 1000) * ts.perM];
+      const [cx, cy] = [X(p.from[0] + u[0] * o), Y(p.from[2] + u[2] * o)];
+      s += `<g transform="rotate(${((Math.atan2(u[0], u[2]) * 180) / Math.PI).toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})">${box(cx - w / 2, cy - d / 2, w, d, { stroke: GROUP_INFO.purlin.color, sw: 1 })}</g>`;
+    });
+    const lines = truss.result.secondary?.lines ?? [];
+    lines.forEach((l, k) => (s += seg(X(l.x), Y(l.z) - 26, X(l.x), Y(l.z) - 8, GROUP_INFO.stc.color, 1.4) + label(X(l.x), Y(l.z) - 30, secondaryName(k), INK, 9.5, { bold: true, color: GROUP_INFO.stc.color })));
     const write = markWriter();
     one.forEach((p) => (s += write([X(p.from[0]), Y(p.from[2])], [X(p.to[0]), Y(p.to[2])], markOf(p), 4 + (p.sec.d / 2000) * ts.perM)));
     const yd = Y(b.y0) + 46;
     [model.supLeftId, model.supRightId].forEach((id) => (s += box(X(nodes[id].x) - 9, Y(nodes[id].z) + 5, 18, 22, { fill: '#e2e8f0', sw: 0.9 })));
     s += dimChain('x', distinct([b.x0, ...model.botIds.map((i) => nodes[i].x), b.x1]), X, yd, INK, TEXT) + dimChain('x', [0, t.span], X, yd + 20, INK, TEXT) + dimChain('y', [b.y0, b.y1], Y, X(b.x0) - 24, INK, TEXT);
-    s += schedule(AREA.x + 16, AREA.y + AREA.h - ROW * (marks.size + 1) - 14).svg;
+    const main = (g: SteelGroup) => ['tc', 'bc', 'vt', 'dg'].includes(g);
+    const inPlan = (g: SteelGroup) => !main(g) && !SUB.includes(g);
+    const low = (only: (g: SteelGroup) => boolean) => AREA.y + AREA.h - ROW * ([...marks.values()].filter((m) => only(m.group)).length + 1) - 14;
+    s += schedule(AREA.x + 16, low(main), main).svg;
     draft.push({ title: L('รูปด้านโครงถัก', 'Truss elevation'), scale: `1:${ts.n}`, body: s });
 
+    if (truss.result.secondary) {
+      const { model: own, lines: all } = truss.result.secondary;
+      const first = pieces.filter((p) => p.secondary === secondaryName(0, 0));
+      const c = bounds(first.flatMap((p) => [p.from[1], p.to[1]]), first.flatMap((p) => [p.from[2], p.to[2]]));
+      const ss = drawingScale(c.x1 - c.x0, c.y1 - c.y0, AREA.w - 160, 420, 5);
+      const sx = AREA.x + 90 + (AREA.w - 160 - (c.x1 - c.x0) * ss.perM) / 2;
+      const [SX, SY] = [(v: number) => sx + (v - c.x0) * ss.perM, (v: number) => AREA.y + 90 + (c.y1 - v) * ss.perM];
+      let e = heading(AREA.x + 16, AREA.y + 26, L('รูปด้านโครงถักรอง', 'Secondary truss elevation'), `${L('มาตราส่วน', 'Scale')} 1:${ss.n} · ${secondaryName(0)}–${secondaryName(all.length - 1)} · ${all.length * (t.nBays - 1)} ${L('ชุด', 'trusses')}`);
+      first.forEach((p) => {
+        const w = Math.max(2.2, (p.sec.d / 1000) * ss.perM);
+        const at = [SX(p.from[1]), SY(p.from[2]), SX(p.to[1]), SY(p.to[2])] as const;
+        e += seg(...at, INK.text, Number((w + 1.4).toFixed(1))) + seg(...at, GROUP_INFO[p.group].color, Number(w.toFixed(1)));
+      });
+      const name = markWriter();
+      first.forEach((p) => (e += name([SX(p.from[1]), SY(p.from[2])], [SX(p.to[1]), SY(p.to[2])], markOf(p), 4 + (p.sec.d / 2000) * ss.perM)));
+      const pts = distinct(own.botIds.map((i) => own.nodes[i].x));
+      e += dimChain('x', pts, SX, SY(c.y0) + 40, INK, TEXT) + dimChain('x', [0, t.spacing], SX, SY(c.y0) + 60, INK, TEXT) + dimChain('y', [c.y0, c.y1], SY, SX(c.x0) - 24, INK, TEXT);
+      [L('ต่อปลายคอร์ดบนเข้ากับจุดต่อของโครงหลัก คอร์ดล่างต่อให้เลื่อนตามแนวยาวได้', 'Fix the top chord to the joint of the main truss; let the bottom chord slide lengthwise'),
+        L('ทุกแนวใช้หน้าตัดชุดเดียวกัน ระดับคอร์ดบนตรงกับจุดต่อของโครงหลักในแนวนั้น', 'Every line has the same sections; its top chord is level with the joint of the main truss it meets')]
+        .forEach((n, i) => (e += label(AREA.x + 16, SY(c.y0) + 100 + i * 16, `${i + 1}. ${n}`, INK, 9.5, { anchor: 'start' })));
+      e += schedule(AREA.x + 16, low((g) => SUB.includes(g)), (g) => SUB.includes(g)).svg;
+      draft.push({ title: L('รูปด้านโครงถักรอง', 'Secondary truss elevation'), scale: `1:${ss.n}`, body: e });
+    }
+
     const len = Math.max(0.1, (t.nBays - 1) * t.spacing);
-    const ps = drawingScale(b.x1 - b.x0, len, AREA.w - 200, AREA.h - 220, 20);
+    const listed = [...marks.values()].filter((m) => inPlan(m.group)).length;
+    const ps = drawingScale(b.x1 - b.x0, len, AREA.w - 200, AREA.h - 220 - (listed ? ROW * (listed + 1) + 24 : 0), 20);
     const px = AREA.x + 110 + (AREA.w - 200 - (b.x1 - b.x0) * ps.perM) / 2;
     const [PX, PY] = [(v: number) => px + (v - b.x0) * ps.perM, (v: number) => AREA.y + 130 + (len - v) * ps.perM];
     let q = heading(AREA.x + 16, AREA.y + 26, L('ผังวางโครงถัก', 'Truss layout plan'), `${L('มาตราส่วน', 'Scale')} 1:${ps.n}`);
     const rows = Array.from({ length: t.nBays }, (_, i) => i * t.spacing);
+    // Upright bracing and the ties lie under the struts and trusses, so the plan leaves them to the overview
+    const flat = pieces.filter((p) => inPlan(p.group) && p.group !== 'xv');
+    const seen = new Set<string>();
+    flat.sort((p, r) => GROUP_ORDER.indexOf(r.group) - GROUP_ORDER.indexOf(p.group)).forEach((p) => {
+      const line = seg(PX(p.from[0]), PY(p.from[1]), PX(p.to[0]), PY(p.to[1]), GROUP_INFO[p.group].color, { xb: 1.8, bst: 2.2, rafter: 1.6 }[p.group as string] ?? 0.9, p.group === 'btie' ? '6 3' : undefined);
+      if (!seen.has(line)) q += line;
+      seen.add(line);
+    });
+    const tag = markWriter();
+    const named = new Set<string>();
+    flat.forEach((p) => {
+      if (named.has(p.group)) return;
+      named.add(p.group);
+      q += tag([PX(p.from[0]), PY(p.from[1])], [PX(p.to[0]), PY(p.to[1])], markOf(p), 5);
+    });
+    lines.forEach((l, k) => (q += seg(PX(l.x), PY(0), PX(l.x), PY(len), GROUP_INFO.stc.color, 2.4) + label(PX(l.x) + 4, PY(len) - 8, secondaryName(k), INK, 9, { anchor: 'start', bold: true, color: GROUP_INFO.stc.color })));
     rows.forEach((y, i) => {
       q += seg(PX(b.x0), PY(y), PX(b.x1), PY(y), GROUP_INFO.tc.color, 2.6) + label(PX(b.x1) + 10, PY(y) + 3, `T${i + 1}`, INK, 10, { anchor: 'start', bold: true });
       [0, t.span].forEach((x) => (q += box(PX(x) - 5, PY(y) - 5, 10, 10, { fill: INK.text })));
@@ -480,6 +539,7 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     });
     [0, t.span].forEach((x, i) => (q += seg(PX(x), PY(len) - 34, PX(x), PY(0) + 8, INK.line, 0.6, '8 3 2 3') + gridBubble(PX(x), PY(len) - 43, gridName('x', i), INK, TEXT)));
     q += dimChain('y', rows, PY, PX(b.x0) - 24, INK, TEXT) + dimChain('x', [0, t.span], PX, PY(0) + 30, INK, TEXT) + dimChain('x', [b.x0, b.x1], PX, PY(0) + 50, INK, TEXT);
+    if (listed) q += schedule(AREA.x + 16, low(inPlan), inPlan).svg;
     draft.push({ title: L('ผังวางโครงถัก', 'Truss layout plan'), scale: `1:${ps.n}`, body: q });
   }
   details();

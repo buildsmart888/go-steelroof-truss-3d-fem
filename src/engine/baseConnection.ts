@@ -1,8 +1,9 @@
 import type {
-  BaseInputs, DesignMethod, RoofAnalysisResult, RoofMemberGroup, SteelSection, TrussAnalysisResult, TrussMemberGroup, TrussModel,
+  BaseInputs, DesignMethod, RoofAnalysisResult, RoofMemberGroup, SecondaryGroup, SteelSection, TrussAnalysisResult, TrussMemberGroup, TrussModel,
 } from '../types/steel';
 import type { RoofModel } from './roofGeometry';
 import { forcesAt, memberChains } from './memberLines';
+import { subGroup } from './secondaryTruss';
 import { SEC_MAP } from './sections';
 import { stepWriter, type CalcStep } from './stepWriter';
 
@@ -82,7 +83,7 @@ export interface BaseCheck {
 }
 
 export interface MemberWeld {
-  group: RoofMemberGroup | TrussMemberGroup;
+  group: RoofMemberGroup | TrussMemberGroup | SecondaryGroup;
   sec: SteelSection;
   memberId: string;
   combo: string;
@@ -465,5 +466,13 @@ export function trussMemberWelds(model: TrussModel, result: TrussAnalysisResult)
     const web = m.group === 'vt' || m.group === 'dg';
     return [...(web || heels.has(m.n1) ? [{ i, x: 0 }] : []), ...(web || heels.has(m.n2) ? [{ i, x: m.L }] : [])];
   });
-  return memberWelds(model.inp.method, result.combos.filter((c) => c.isStrength), result.lineByCase, ends, result.memberResults);
+  const own = memberWelds(model.inp.method, result.combos.filter((c) => c.isStrength), result.lineByCase, ends, result.memberResults);
+  const sub = result.secondary;
+  if (!sub) return own;
+  // Secondary trusses are all alike, so each kind of member gets the largest weld of any line
+  const worst = new Map<string, MemberWeld>();
+  sub.lines.flatMap((l) => trussMemberWelds(sub.model, l.result)).forEach((w) => {
+    if (w.q > (worst.get(w.group)?.q ?? -1)) worst.set(w.group, w);
+  });
+  return [...own, ...[...worst.values()].map((w) => ({ ...w, group: subGroup(w.group as TrussMemberGroup) }))];
 }

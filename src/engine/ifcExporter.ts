@@ -22,6 +22,15 @@ const KIND: Record<SteelGroup, { entity: 'IFCBEAM' | 'IFCMEMBER'; type: string }
   bc: { entity: 'IFCMEMBER', type: 'CHORD' },
   vt: { entity: 'IFCMEMBER', type: 'POST' },
   dg: { entity: 'IFCMEMBER', type: 'BRACE' },
+  stc: { entity: 'IFCMEMBER', type: 'CHORD' },
+  sbc: { entity: 'IFCMEMBER', type: 'CHORD' },
+  svt: { entity: 'IFCMEMBER', type: 'POST' },
+  sdg: { entity: 'IFCMEMBER', type: 'BRACE' },
+  sag: { entity: 'IFCMEMBER', type: 'BRACE' },
+  xb: { entity: 'IFCMEMBER', type: 'BRACE' },
+  xv: { entity: 'IFCMEMBER', type: 'BRACE' },
+  bst: { entity: 'IFCMEMBER', type: 'STRUT' },
+  btie: { entity: 'IFCMEMBER', type: 'STRUT' },
 };
 
 /** STEP real: always with a decimal point */
@@ -142,7 +151,7 @@ export function generateSteelIFC4(params: {
         ids = [add(`IFCRECTANGLEHOLLOWPROFILEDEF(${head(mid)},${real(b)},${real(d)},${real(t)},${rad(r)},${r > 1e-5 ? real(r + t) : '$'})`)];
         break;
       case 'PIPE':
-        ids = [add(`IFCCIRCLEHOLLOWPROFILEDEF(${head(mid)},${real(d / 2)},${real(t)})`)];
+        ids = [t >= d / 2 - 1e-6 ? add(`IFCCIRCLEPROFILEDEF(${head(mid)},${real(d / 2)})`) : add(`IFCCIRCLEHOLLOWPROFILEDEF(${head(mid)},${real(d / 2)},${real(t)})`)];
         break;
       case 'H':
         ids = [add(`IFCISHAPEPROFILEDEF(${head(mid)},${real(b)},${real(d)},${real((sec.tw ?? sec.t) / 1000)},${real((sec.tf ?? sec.t) / 1000)},${rad(r)},$,$)`)];
@@ -219,14 +228,18 @@ export function generateSteelIFC4(params: {
     roofPieces(roofModel, roofResult).forEach((p) => placed.push(emit(p)));
   } else if (mode === 'truss' && trussModel && trussResult) {
     const pieces = trussPieces(trussModel, trussResult);
-    for (let k = 1; k <= trussModel.inp.nBays; k++) {
-      const parts = pieces.filter((p) => p.truss === k).map(emit);
-      if (!parts.length) continue;
+    const assemble = (key: string, mark: string, name: string, type: string, own: SteelPiece[]) => {
+      const parts = own.map(emit);
+      if (!parts.length) return;
       const at = add(`IFCLOCALPLACEMENT(#${storeyPl},#${once(`IFCAXIS2PLACEMENT3D(#${point([0, 0, 0])},$,$)`)})`);
-      const truss = add(`IFCELEMENTASSEMBLY(${guid(`truss${k}`)},#${oh},${label(`โครงถัก T${k}`)},$,${label(trussModel.inp.type)},#${at},$,'T${k}',.FACTORY.,.TRUSS.)`);
-      aggregate(`truss${k}`, truss, parts);
+      const truss = add(`IFCELEMENTASSEMBLY(${guid(key)},#${oh},${label(name)},$,${label(type)},#${at},$,${label(mark)},.FACTORY.,.TRUSS.)`);
+      aggregate(key, truss, parts);
       placed.push(truss);
-    }
+    };
+    for (let k = 1; k <= trussModel.inp.nBays; k++) assemble(`truss${k}`, `T${k}`, `โครงถัก T${k}`, trussModel.inp.type, pieces.filter((p) => p.truss === k));
+    [...new Set(pieces.flatMap((p) => p.secondary ?? []))].forEach((n) =>
+      assemble(`secondary${n}`, n, `โครงถักรอง ${n}`, trussModel.inp.secondary!.type, pieces.filter((p) => p.secondary === n)));
+    pieces.filter((p) => !p.truss && !p.secondary).forEach((p) => placed.push(emit(p)));
   }
 
   materials.forEach((elems, name) => {

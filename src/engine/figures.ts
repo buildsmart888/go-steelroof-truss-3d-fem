@@ -4,6 +4,8 @@ import { esc } from './html';
 import { forcesAt, type DiagramPoint } from './memberLines';
 import { slopeText } from './roofPlanes';
 import type { RoofModel } from './roofGeometry';
+import { hasSecondary, secondaryName, secondaryPanels } from './secondaryTruss';
+import { systemBars } from './trussSystem';
 
 /** Line drawings as SVG text, shared by the calculation book and the 2D view. */
 
@@ -182,6 +184,10 @@ export function trussFigure(model: TrussModel, title: string, W = 660, H = 260):
     if (members.length <= 70) s += label((X(p.x) + X(q.x)) / 2, (Y(p.z) + Y(q.z)) / 2 + 2.5, m.id, PAPER_INK, 7.5, { halo: true });
   });
   nodes.forEach((n) => (s += `<circle cx="${f1(X(n.x))}" cy="${f1(Y(n.z))}" r="1.8" fill="#0f172a"/>`));
+  if (hasSecondary(inp)) secondaryPanels(inp.panels, inp.secondary.every).forEach((i, k) => {
+    const [x, y] = [X(nodes[model.topIds[i]].x), Y(nodes[model.topIds[i]].z)];
+    s += `<rect x="${f1(x - 3.5)}" y="${f1(y - 3.5)}" width="7" height="7" fill="#9333ea"/>` + label(x, y - 8, secondaryName(k), PAPER_INK, 7.5, { bold: true, halo: true, color: '#9333ea' });
+  });
   [model.supLeftId, model.supRightId].forEach((id, i) => {
     const [x, y] = [X(nodes[id].x), Y(nodes[id].z)];
     s += `<path d="M${f1(x)} ${f1(y + 3)}l-7 11h14z" fill="none" stroke="#0f172a" stroke-width="1.3"/>`;
@@ -191,6 +197,34 @@ export function trussFigure(model: TrussModel, title: string, W = 660, H = 260):
   const yd = Y(b.y0) + 32;
   s += dimChain('x', distinct([b.x0, ...panel, b.x1]), X, yd, PAPER_INK, 8) + dimChain('x', [0, inp.span], X, yd + 18, PAPER_INK);
   s += dimChain('y', [b.y0, b.y1], Y, X(b.x0) - 18, PAPER_INK);
+  return svg(W, H, s, title);
+}
+
+const PLAN_COLOR: Record<string, string> = { purlin: '#94a3b8', rafter: '#059669', sag: '#475569', xb: '#ea580c', bst: '#0f766e' };
+
+/** Plan of the main trusses with everything that stands between them */
+export function trussPlanFigure(model: TrussModel, title: string, W = 660, H = 320): string {
+  const { nodes, inp } = model;
+  const len = (inp.nBays - 1) * inp.spacing;
+  const b = bounds(nodes.map((n) => n.x), [0, len]);
+  const { X, Y } = fit(b, W, H, { l: 60, r: 40, t: 22, b: 62 });
+  let s = '';
+  const drawn = new Set<string>();
+  const bars = systemBars(model).filter((p) => PLAN_COLOR[p.group]);
+  bars.forEach((p) => {
+    const line = seg(X(p.from[0]), Y(p.from[1]), X(p.to[0]), Y(p.to[1]), PLAN_COLOR[p.group], { xb: 1.8, bst: 2.2, rafter: 1.2 }[p.group as string] ?? 0.8);
+    if (!drawn.has(line)) s += line;
+    drawn.add(line);
+  });
+  for (let i = 0; i < inp.nBays; i++) s += seg(X(b.x0), Y(i * inp.spacing), X(b.x1), Y(i * inp.spacing), '#e11d48', 2.6) + label(X(b.x1) + 6, Y(i * inp.spacing) + 3, `T${i + 1}`, PAPER_INK, 8, { anchor: 'start', bold: true });
+  if (hasSecondary(inp)) secondaryPanels(inp.panels, inp.secondary.every).forEach((i, k) => {
+    const x = X(nodes[model.topIds[i]].x);
+    s += seg(x, Y(0), x, Y(len), '#9333ea', 2.2) + label(x, Y(len) - 6, secondaryName(k), PAPER_INK, 8, { bold: true, color: '#9333ea' });
+  });
+  const names: Array<[string, string]> = [['โครงหลัก', '#e11d48'], ...(hasSecondary(inp) ? [['โครงรอง', '#9333ea'] as [string, string]] : []),
+    ...([['purlin', 'แป'], ['sag', 'sag rod'], ['rafter', 'จันทัน'], ['xb', 'ค้ำยัน X'], ['bst', 'ท่อนค้ำ']] as const).filter(([g]) => bars.some((p) => p.group === g)).map(([g, n]): [string, string] => [n, PLAN_COLOR[g]])];
+  names.forEach(([n, c], i) => (s += seg(60 + i * 88, H - 8, 78 + i * 88, H - 8, c, 2.4) + label(82 + i * 88, H - 5, n, PAPER_INK, 8, { anchor: 'start' })));
+  s += dimChain('x', distinct([b.x0, 0, inp.span, b.x1]), X, Y(0) + 24, PAPER_INK, 8) + dimChain('y', Array.from({ length: inp.nBays }, (_, i) => i * inp.spacing), Y, X(b.x0) - 18, PAPER_INK, 8);
   return svg(W, H, s, title);
 }
 

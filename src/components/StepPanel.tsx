@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import type { RoofRun, TrussRun } from '../engine/analysis';
 import { designRoofBase, designTrussBase, proposeBase } from '../engine/baseConnection';
-import { GROUP_INFO, GROUP_ORDER, type SteelGroup } from '../engine/steelPieces';
+import { GROUP_INFO, GROUP_ORDER, trussParts, type SteelGroup } from '../engine/steelPieces';
 import type { StepId } from '../engine/workflow';
 import { useI18n } from '../i18n/I18nContext';
 import type { BaseInputs, RoofInputs, TrussInputs } from '../types/steel';
@@ -49,7 +49,7 @@ export default function StepPanel({ step, roof, truss, inp, ready, busy, onInput
   const fix = useMemo(() => (step === 'design' && !base.pass ? proposeBase((roof ?? truss)!) : undefined), [step, base, roof, truss]);
   const totals = run.exchange.totals;
   const maxThrust = Math.max(0, ...run.exchange.supports.map((s) => s.envelope.maxHorizontalKgf ?? 0));
-  const members: Array<{ id: string; group: string; dc: number; pass: boolean; secId: string }> = roof ? roof.result.elemResults : truss!.result.memberResults;
+  const members: Array<{ id: string; group: string; dc: number; pass: boolean; secId: string }> = roof ? roof.result.elemResults : trussParts(truss!.result);
   const groups = GROUP_ORDER.flatMap((g) => {
     const list = members.filter((m) => m.group === g);
     if (!list.length) return [];

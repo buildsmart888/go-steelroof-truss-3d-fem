@@ -1,7 +1,7 @@
 import type { RoofReactionsV1 } from '../types/roofReactions';
 import type {
-  AiscCheckResult, LoadCombination, MemberForces, RoofAnalysisResult, RoofMemberGroup, SteelSection, SupportType,
-  TrussAnalysisResult, TrussMemberGroup, TrussModel,
+  AiscCheckResult, LoadCombination, MemberForces, RoofAnalysisResult, RoofMemberGroup, SecondaryGroup, SteelSection, SupportType,
+  SystemGroup, TrussAnalysisResult, TrussMemberGroup, TrussModel,
 } from '../types/steel';
 import { APP_VERSION } from '../version';
 import { PURLIN_BEARING } from './aisc360';
@@ -13,22 +13,25 @@ import { computeRoofBOQ, computeTrussBOQ, type BoqSummary } from './boqEngine';
 import { memberSteps, type StepGroup } from './calcSteps';
 import { roofHOverL, type RoofModel } from './fem3dSolver';
 import {
-  baseFigure, GROUP_COLOR, memberDiagrams, roofPlanFigure, roofSectionElems, roofSectionFigure, sectionDiagram, trussFigure,
+  baseFigure, GROUP_COLOR, memberDiagrams, roofPlanFigure, roofSectionElems, roofSectionFigure, sectionDiagram, trussFigure, trussPlanFigure,
 } from './figures';
 import { esc } from './html';
 import { getLoadWarnings } from './loadLimits';
 import { KATEX_PRINT_CSS_LINK, tex } from './mathTex';
 import { chainDiagram, memberChains, type MemberChain } from './memberLines';
 import { DEFAULT_SUPPORT_K, SUPPORT_TYPE_LABEL } from './roofSupports';
+import { secondaryName, subGroup, tooDeep, widestGap, worstMembers, hasSecondary } from './secondaryTruss';
 import { sectionProps } from './sectionProps';
 import { digits, type CalcStep } from './stepWriter';
 import { roofPlan, roofSlopes, slopeText } from './roofPlanes';
 import { trussHOverL } from './truss2dSolver';
+import { bracedBays, hasBracing, hasPurlins, purlinSpan, systemDead, tieLoad, tiePanels } from './trussSystem';
 import { externalCp, facing, GCPI, GUST, netCoefficient, ROOF_WIND_CASES, TRUSS_WIND_CASES, UNIFORM_PRESSURE, UNIFORM_SUCTION } from './wind';
 
 export type BookLang = 'th' | 'en';
 
-const GROUP_LABELS: Record<RoofMemberGroup | TrussMemberGroup, { th: string; en: string }> = {
+type AnyGroup = RoofMemberGroup | TrussMemberGroup | SecondaryGroup | SystemGroup;
+const GROUP_LABELS: Record<AnyGroup, { th: string; en: string }> = {
   purlin: { th: 'แปหลังคา (Purlin)', en: 'Purlins' },
   rafter: { th: 'จันทัน / จันทันตัด (Rafter / Jack Rafter)', en: 'Common and jack rafters' },
   hip: { th: 'ตะเฆ้สัน (Hip Rafter)', en: 'Hip rafters' },
@@ -42,6 +45,15 @@ const GROUP_LABELS: Record<RoofMemberGroup | TrussMemberGroup, { th: string; en:
   bc: { th: 'คอร์ดล่าง (Bottom Chord)', en: 'Bottom chord' },
   vt: { th: 'ชิ้นส่วนแนวดิ่ง (Vertical Web)', en: 'Vertical webs' },
   dg: { th: 'ชิ้นส่วนแนวทแยง (Diagonal Web)', en: 'Diagonal webs' },
+  stc: { th: 'คอร์ดบนโครงถักรอง', en: 'Secondary top chord' },
+  sbc: { th: 'คอร์ดล่างโครงถักรอง', en: 'Secondary bottom chord' },
+  svt: { th: 'ท่อนตั้งโครงถักรอง', en: 'Secondary verticals' },
+  sdg: { th: 'ท่อนทแยงโครงถักรอง', en: 'Secondary diagonals' },
+  sag: { th: 'Sag rod', en: 'Sag rods' },
+  xb: { th: 'ค้ำยัน X ระนาบหลังคา', en: 'Roof X-bracing' },
+  xv: { th: 'ค้ำยัน X แนวดิ่ง', en: 'Upright X-bracing' },
+  bst: { th: 'ท่อนค้ำในช่วงค้ำยัน', en: 'Struts of the braced bays' },
+  btie: { th: 'เหล็กยึดคอร์ดล่าง', en: 'Bottom chord ties' },
 };
 
 const STEP_LABELS: Record<StepGroup, { th: string; en: string }> = {
@@ -95,7 +107,7 @@ export interface Book {
 interface Item {
   index: number;
   id: string;
-  group: RoofMemberGroup | TrussMemberGroup;
+  group: AnyGroup;
   sec: SteelSection;
   L: number;
   forces: Pick<MemberForces, 'Pu' | 'Mux' | 'Muy' | 'Vu'>;
@@ -130,18 +142,24 @@ export function buildBook(params: BookParams): Book {
   const boq: BoqSummary = roof ? computeRoofBOQ(roof.model, roof.result) : computeTrussBOQ(truss!.model, truss!.result);
 
   const failCount = items.filter((e) => !e.pass).length;
+  const subs = truss?.result.secondary;
+  const system = truss?.result.system;
   const failNotes = [
     ...(lang === 'th' ? stability.warnings : stability.warnings.length ? ['The model is unstable or not connected; the results must not be used'] : []),
     ...(failCount > 0 ? [L(`ไม่ผ่าน ${failCount} ชิ้น (กำลัง ความชะลูด หรือการแอ่นตัว)`, `${failCount} members fail strength, slenderness or deflection`)] : []),
     ...(truss && !truss.result.deflPass ? [L('โครงถักแอ่นตัวเกินเกณฑ์', 'Truss deflection exceeds the limit')] : []),
+    ...(subs && !subs.allPass ? [L('โครงถักรองไม่ผ่าน', 'The secondary trusses fail')] : []),
+    ...(system?.items ?? []).filter((i) => !i.pass).map((i) => L(`${GROUP_LABELS[i.group].th}ไม่ผ่าน`, `${GROUP_LABELS[i.group].en}: fail`)),
   ];
 
   // ── Block helpers ─────────────────────────────────────────────────────────────────────────────
   const blocks: Block[] = [];
   const html = (h: string, est: number, o: Partial<HtmlBlock> = {}) => void blocks.push({ kind: 'html', html: h, est, ...o });
   let chapter = 0;
+  let sectionNo = 0;
   const title = (th: string, en: string) => {
     const text = `${++chapter}. ${L(th, en)}`;
+    sectionNo = 0;
     html(`<div class="a4-sec-title">${esc(text)}</div>`, 40, { keep: true, toc: { level: 1, text } });
   };
   const sub = (text: string, toc = false) => html(`<div class="a4-sub-title">${esc(text)}</div>`, 30, { keep: true, ...(toc && { toc: { level: 2 as const, text } }) });
@@ -177,7 +195,9 @@ export function buildBook(params: BookParams): Book {
         return `${mix}${k} · ${L('แรงถีบราบออกแบบสูงสุด', 'largest design thrust')} <strong>${maxThrust} kgf ${L('ต่อต้น', 'per column')}</strong> ${note}`;
       })()
     : `${truss!.model.inp.support === 'pin-pin' ? 'Pin - Pin' : 'Pin - Roller'} · ${
-        (truss!.model.inp.bcBraceM ?? 0) > 0
+        tiePanels(truss!.model.inp).length
+          ? L('คอร์ดล่างมีเหล็กยึดตามยาวและค้ำยัน X แนวดิ่ง ใช้ระยะระหว่างจุดยึดเป็นความยาวโก่งเดาะนอกระนาบ', 'longitudinal ties and upright X-bracing hold the bottom chord; its out-of-plane buckling length is the distance between them')
+          : (truss!.model.inp.bcBraceM ?? 0) > 0
           ? L(`คอร์ดล่างต้องมีค้ำข้างไม่ห่างกว่า <strong>${num(truss!.model.inp.bcBraceM)} ม.</strong> (ใช้เป็นความยาวโก่งเดาะนอกระนาบเมื่อลมยก)`,
               `lateral braces on the bottom chord not more than <strong>${num(truss!.model.inp.bcBraceM)} m</strong> apart (out-of-plane buckling length in uplift)`)
           : L('คอร์ดล่างไม่มีค้ำข้าง ใช้ความยาวโก่งเดาะนอกระนาบเท่าช่วงพาด', 'the bottom chord has no lateral brace, so its out-of-plane buckling length is the span')
@@ -219,6 +239,10 @@ export function buildBook(params: BookParams): Book {
   } else {
     sub(L('รูปด้านโครงถักและชื่อชิ้นส่วน (หน่วยเมตร)', 'Truss elevation and member names (m)'));
     html(trussFigure(truss!.model, L('รูปด้านโครงถัก', 'Truss elevation')), 270);
+    if (subs || system) {
+      sub(L('ผังแป โครงถักรอง และค้ำยัน (หน่วยเมตร)', 'Plan of purlins, secondary trusses and bracing (m)'));
+      html(trussPlanFigure(truss!.model, L('ผังโครงหลังคา', 'Roof framing plan')), 330);
+    }
   }
 
   // ── 3. Loads ──────────────────────────────────────────────────────────────────────────────────
@@ -240,6 +264,8 @@ export function buildBook(params: BookParams): Book {
   if (truss && (truss.model.inp.ptTop > 0 || truss.model.inp.ptBot > 0)) {
     para(L(`น้ำหนักจุดที่จุดต่อ (รวมในน้ำหนักคงที่): คอร์ดบน ${num(truss.model.inp.ptTop)} kg คอร์ดล่าง ${num(truss.model.inp.ptBot)} kg ต่อจุด`, `Point loads at panel points (part of the dead load): top chord ${num(truss.model.inp.ptTop)} kg, bottom chord ${num(truss.model.inp.ptBot)} kg each`));
   }
+  const wSystem = truss ? systemDead(truss.model) : 0;
+  if (wSystem) para(L(`น้ำหนักแป จันทัน และ sag rod รวมในน้ำหนักคงที่ของโครงถักอีก <strong>${wSystem.toFixed(2)} kg/m²</strong> ของผิวหลังคา`, `Purlins, rafters and sag rods add <strong>${wSystem.toFixed(2)} kg/m²</strong> of roof surface to the dead load of the trusses`));
   getLoadWarnings(inp).forEach((w) => para(`<span class="calc-warn">${L('คำเตือน', 'Warning')}: ${esc(L(w.th, w.en))}</span>`));
 
   sub(L('แรงลม', 'Wind'));
@@ -291,7 +317,7 @@ export function buildBook(params: BookParams): Book {
       const a = applied(c.id);
       return row([c.id, caseName(c), [int(a.Fx)], [int(a.Fy)], [int(-a.Fz)]]);
     }));
-  if (truss) para(L('ค่าต่อโครงถัก 1 โครง', 'Values for one truss'));
+  if (truss) para(subs ? L('ค่าต่อโครงถักหลัก 1 โครง รวมโครงถักรองที่ฝากอยู่', 'Values for one main truss, with the secondary trusses it carries') : L('ค่าต่อโครงถัก 1 โครง', 'Values for one truss'));
 
   sub(L('การรวมน้ำหนักบรรทุก', 'Load combinations'));
   const signed = (v: number) => (v > 0 ? `+${v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}` : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, ''));
@@ -329,28 +355,34 @@ export function buildBook(params: BookParams): Book {
     para(L('แสดงชิ้นวิกฤตของแต่ละกลุ่ม ทุกบรรทัดแทนค่าด้วยตัวเลขที่พิมพ์ คำนวณซ้ำด้วยมือได้ค่าเดียวกันในช่วงการปัดเศษ', 'The governing member of each group. Every line can be repeated by hand from the printed numbers, within rounding.'), true);
     const chains: MemberChain[] = roof ? memberChains(roof.model) : [];
     const elemsOf = roof ? roof.model.elems : truss!.model.members;
-    groups.forEach(({ g, all }, gi) => {
+    groups.forEach(({ all }) => {
       const w = pickWorst(all);
-      const { sec, chk, forces } = w;
-      const p = sectionProps(sec);
-      const name = L(GROUP_LABELS[g].th, GROUP_LABELS[g].en);
-      html(`<div class="calc-member-head"><div><div class="calc-member-title">${chapter}.${gi + 1} ${esc(name)}: ${esc(w.id)}</div><div class="calc-member-sub">${esc(sectionName(sec.name))} · ${esc(w.gov.id)}: ${esc(caseName(w.gov))} · ${all.length * copies} ${L('ชิ้นในกลุ่ม', 'members in the group')}</div></div>${badge(w.pass, `PASS · D/C ${chk.dc.toFixed(2)}`, `FAIL · D/C ${chk.dc.toFixed(2)}`)}</div>`,
-        62, { keep: true, toc: { level: 2, text: `${chapter}.${gi + 1} ${name}` } });
-      const prop = (sym: string, v: number, unit: string) => tex(`${sym} = ${digits(v)}\\text{ ${unit}}`);
-      html(`<div class="calc-props-strip">${[
-        prop('A', sec.A, 'cm²'), prop('I_x', sec.Ix, 'cm⁴'), prop('I_y', sec.Iy, 'cm⁴'), prop('S_x', sec.Sx, 'cm³'), prop('S_y', sec.Sy, 'cm³'), prop('Z_x', sec.Zx, 'cm³'),
-        prop('r_x', sec.rx, 'cm'), prop('r_y', sec.ry, 'cm'), prop('J', p.J, 'cm⁴'), prop('C_w', p.Cw, 'cm⁶'), prop('F_y', chk.Fy, 'ksc'), prop('L', w.L, 'm'),
-        prop('L_x', chk.Lbx, 'cm'), prop('L_y', chk.Lby, 'cm'), prop('L_b', chk.Lb, 'cm'), prop('C_b', chk.Cb, ''),
-      ].join(' &ensp; ')}<br>${[prop('P', forces.Pu, 'kgf'), prop('M_x', forces.Mux, 'kg-m'), prop('M_y', forces.Muy, 'kg-m'), prop('V', forces.Vu, 'kgf')].join(' &ensp; ')}</div>`, 88, { keep: true });
       const chain = chains.find((c) => c.elems.includes(w.index)) ?? { elems: [w.index], nodes: [elemsOf[w.index].n1, elemsOf[w.index].n2], stations: [0, w.L] };
-      const line = res.lineByCase[w.gov.id];
-      if (line) html(memberDiagrams(chainDiagram(chain, elemsOf, line), { N: labelOf('N'), V: labelOf('V'), M: labelOf('M') }), 116);
-      const steps = memberSteps(sec, chk, forces);
-      let no = 0;
-      printSteps(steps, (k) => `${++no}) ${L(STEP_LABELS[k].th, STEP_LABELS[k].en)}`);
-      eq(`\\Delta = ${chk.deflCm.toFixed(2)}\\text{ cm} ${chk.deflPass ? '\\le' : '>'} \\frac{L}{${chk.deflLimitRatio}} = \\frac{${(chk.deflSpanM * 100).toFixed(0)}}{${chk.deflLimitRatio}} = ${chk.deflAllowCm.toFixed(2)}\\text{ cm}`, L('น้ำหนักใช้งาน D + Lr', 'service load D + Lr'));
-      html(`<div class="calc-eq-line"><span>${badge(chk.dcInt <= 1, 'INTERACTION OK', 'INTERACTION NG')} ${badge(chk.rV <= 1, 'SHEAR OK', 'SHEAR NG')} ${badge(chk.deflPass, 'DEFLECTION OK', 'DEFLECTION NG')}</span>${w.pass ? '' : `<span class="calc-warn">${esc(L(chk.reason, chk.reasonEn))}</span>`}</div>`, 26);
+      memberCalc(w, all.length * copies, res.lineByCase[w.gov.id] && { chain, elems: elemsOf, line: res.lineByCase[w.gov.id] });
     });
+  }
+
+  /** Every step of one member, from its properties to the deflection */
+  function memberCalc(w: Item, count: number, drawn?: { chain: MemberChain; elems: Parameters<typeof chainDiagram>[1]; line: Float64Array }, note = '') {
+    const { sec, chk, forces } = w;
+    const p = sectionProps(sec);
+    const name = L(GROUP_LABELS[w.group].th, GROUP_LABELS[w.group].en);
+    sectionNo++;
+    html(`<div class="calc-member-head"><div><div class="calc-member-title">${chapter}.${sectionNo} ${esc(name)}: ${esc(w.id)}</div><div class="calc-member-sub">${esc(sectionName(sec.name))} · ${esc(w.gov.id)}: ${esc(caseName(w.gov))} · ${count} ${L('ชิ้นในกลุ่ม', 'members in the group')}</div></div>${badge(w.pass, `PASS · D/C ${chk.dc.toFixed(2)}`, `FAIL · D/C ${chk.dc.toFixed(2)}`)}</div>`,
+      62, { keep: true, toc: { level: 2, text: `${chapter}.${sectionNo} ${name}` } });
+    const prop = (sym: string, v: number, unit: string) => tex(`${sym} = ${digits(v)}\\text{ ${unit}}`);
+    html(`<div class="calc-props-strip">${[
+      prop('A', sec.A, 'cm²'), prop('I_x', sec.Ix, 'cm⁴'), prop('I_y', sec.Iy, 'cm⁴'), prop('S_x', sec.Sx, 'cm³'), prop('S_y', sec.Sy, 'cm³'), prop('Z_x', sec.Zx, 'cm³'),
+      prop('r_x', sec.rx, 'cm'), prop('r_y', sec.ry, 'cm'), prop('J', p.J, 'cm⁴'), prop('C_w', p.Cw, 'cm⁶'), prop('F_y', chk.Fy, 'ksc'), prop('L', w.L, 'm'),
+      prop('L_x', chk.Lbx, 'cm'), prop('L_y', chk.Lby, 'cm'), prop('L_b', chk.Lb, 'cm'), prop('C_b', chk.Cb, ''),
+    ].join(' &ensp; ')}<br>${[prop('P', forces.Pu, 'kgf'), prop('M_x', forces.Mux, 'kg-m'), prop('M_y', forces.Muy, 'kg-m'), prop('V', forces.Vu, 'kgf')].join(' &ensp; ')}</div>`, 88, { keep: true });
+    if (drawn) html(memberDiagrams(chainDiagram(drawn.chain, drawn.elems, drawn.line), { N: labelOf('N'), V: labelOf('V'), M: labelOf('M') }), 116);
+    const steps = memberSteps(sec, chk, forces);
+    let no = 0;
+    printSteps(steps, (k) => `${++no}) ${L(STEP_LABELS[k].th, STEP_LABELS[k].en)}`);
+    eq(`\\Delta = ${chk.deflCm.toFixed(2)}\\text{ cm} ${chk.deflPass ? '\\le' : '>'} \\frac{L}{${chk.deflLimitRatio}} = \\frac{${(chk.deflSpanM * 100).toFixed(0)}}{${chk.deflLimitRatio}} = ${chk.deflAllowCm.toFixed(2)}\\text{ cm}`, L('น้ำหนักใช้งาน D + Lr', 'service load D + Lr'));
+    if (note) para(note);
+    html(`<div class="calc-eq-line"><span>${badge(chk.dcInt <= 1, 'INTERACTION OK', 'INTERACTION NG')} ${badge(chk.rV <= 1, 'SHEAR OK', 'SHEAR NG')} ${badge(chk.deflPass, 'DEFLECTION OK', 'DEFLECTION NG')}</span>${w.pass ? '' : `<span class="calc-warn">${esc(L(chk.reason, chk.reasonEn))}</span>`}</div>`, 26);
   }
 
   function printSteps<G extends string>(steps: CalcStep<G>[], label: (g: G) => string) {
@@ -361,6 +393,109 @@ export function buildBook(params: BookParams): Book {
         html(`<div class="calc-step-label">${esc(label(s.group))}</div>`, 24, { keep: true });
       }
       eq(s.latex, s.ref);
+    });
+  }
+
+  // ── Secondary trusses ─────────────────────────────────────────────────────────────────────────
+  if (truss && subs) {
+    const { model: m2, lines } = subs;
+    const [i1, i2] = [truss.model.inp, m2.inp];
+    title('โครงถักรอง', 'Secondary trusses');
+    para(L('โครงถักรองพาดระหว่างโครงถักหลัก รับหลังคาแล้วถ่ายลงจุดต่อของโครงหลัก แต่ละแนวคำนวณด้วยน้ำหนักของแนวนั้นเองทุกกรณี', 'Secondary trusses span between the main trusses, carry the roof and bring it to panel points of the main trusses. Every line is analysed with its own loads in every case.'), true);
+    facts([
+      [L('รูปแบบ', 'Form'), L(`<strong>${esc(i2.type.toUpperCase())}</strong> คอร์ดขนาน ลึก ${num(i2.edgeH)} ม. · ${m2.topIds.length - 1} ช่อง · ช่วงพาด ${num(i2.span)} ม. ปลายวางอย่างง่าย`, `<strong>${esc(i2.type.toUpperCase())}</strong>, parallel chords, ${num(i2.edgeH)} m deep · ${m2.topIds.length - 1} panels · simple span ${num(i2.span)} m`)],
+      [L('จำนวน', 'Number'), L(`${lines.length} แนว รวม ${subs.count} ชุด หนักชุดละ ${lines[0].result.weightOne.toFixed(1)} kg`, `${lines.length} lines, ${subs.count} trusses of ${lines[0].result.weightOne.toFixed(1)} kg each`)],
+      [L('ค้ำข้าง', 'Lateral support'), L(`คอร์ดบนของโครงหลักถูกยึดที่แนวโครงรองเท่านั้น ความยาวโก่งเดาะนอกระนาบเท่ากับ ${hasSecondary(i1) ? widestGap(i1) : 1} ช่อง · คอร์ดล่างโครงรอง${i2.bcBraceM ? `มีค้ำข้างทุก ${num(i2.bcBraceM)} ม.` : 'ไม่มีค้ำข้าง'}`, `The main top chord is held sideways only at these lines: its out-of-plane length is ${hasSecondary(i1) ? widestGap(i1) : 1} panels · secondary bottom chord ${i2.bcBraceM ? `braced every ${num(i2.bcBraceM)} m` : 'without lateral braces'}`)],
+    ]);
+    const deep = tooDeep(truss.model, i2.edgeH);
+    if (deep.length) para(`<span class="calc-warn">${L('คำเตือน', 'Warning')}: ${L('โครงถักรองลึกกว่าโครงถักหลักที่บางแนว ต้องลดความลึกหรือปรับรายละเอียดจุดต่อ', 'The secondary truss is deeper than the main one at some lines: make it shallower or change the joint.')}</span>`);
+    html(trussFigure(m2, L('รูปด้านโครงถักรอง', 'Secondary truss elevation')), 270);
+    sub(L('น้ำหนักและผลของแต่ละแนว', 'Loads and results of each line'));
+    table([10, 11, 11, 11, 11, 11, 13, 11, 11], [L('แนว', 'Line'), ['X (m)'], ['D (kg/m)'], ['Lr (kg/m)'], ['W+ (kg/m)'], ['W− (kg/m)'], [L('แรงปลายสูงสุด (kgf)', 'Largest end force (kgf)')], [L('แอ่น (ซม.)', 'Δ (cm)')], ['D/C']],
+      lines.map((l, i) => {
+        const strength = combos.filter((c) => c.isStrength).map((c) => l.result.reactByCase[c.id].left.Rz);
+        const end = strength.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0);
+        const loads = ['DL', 'Lr', 'Wp', 'Wm'].map((k): [string] => [(-l.q[k]).toFixed(1)]);
+        return row([{ raw: `<strong>${secondaryName(i)}</strong>` }, [l.x.toFixed(2)], ...loads, [int(end)], [l.result.deflCm.toFixed(2)], [l.result.maxDC.toFixed(2)]]);
+      }));
+    para(L('น้ำหนักเป็นบวกเมื่อกดลง ไม่รวมน้ำหนักโครงถักรองเอง', 'Loads are positive downwards, without the weight of the secondary truss itself.'));
+    const worst = worstMembers(subs).map((m, index) => ({
+      line: m.line,
+      item: { index, id: m.id, group: subGroup(m.group), sec: m.sec, L: m.L, forces: { Pu: m.P, Mux: m.M, Muy: 0, Vu: m.V }, gov: m.govCombo, chk: m.chk, dc: m.dc, pass: m.pass } satisfies Item,
+    }));
+    const own = (['stc', 'sbc', 'svt', 'sdg'] as const).map((g) => worst.filter((w) => w.item.group === g)).filter((l) => l.length);
+    table([27, 9, 12, 9, 19, 11, 13], [L('กลุ่ม', 'Group'), [L('จำนวน', 'No.')], L('ชิ้นวิกฤต', 'Governing'), L('แนว', 'Line'), L('หน้าตัด', 'Section'), ['P (kgf)'], [L('D/C และผล', 'D/C')]],
+      own.map((all) => {
+        const w = pickWorst(all.map((o) => ({ ...o, pass: o.item.pass, dc: o.item.dc })));
+        return row([L(GROUP_LABELS[w.item.group].th, GROUP_LABELS[w.item.group].en), [String(all.length * subs.count)], w.item.id, secondaryName(w.line), w.item.sec.id, [int(w.item.forces.Pu)], { raw: `${w.item.dc.toFixed(2)} ${badge(all.every((o) => o.item.pass) && subs.lines.every((l) => l.result.deflPass))}` }]);
+      }), 24);
+    const gov = lines[subs.gov].result;
+    const combo = gov.memberResults.reduce((a, b) => (b.dc > a.dc ? b : a)).govCombo;
+    sub(L(`ไดอะแกรมแรงภายในของแนว ${secondaryName(subs.gov)} สมการ ${combo.id}`, `Internal forces of line ${secondaryName(subs.gov)}, combination ${combo.id}`));
+    const geo2 = { pts: m2.nodes.map((n): [number, number] => [n.x, n.z]), bars: m2.members.map((m, i) => ({ i, n1: m.n1, n2: m.n2, L: m.L })) };
+    (['N', 'M'] as const).forEach((k) => html(sectionDiagram(geo2, gov.lineByCase[combo.id], k, labelOf(k), true), 200));
+    if (detailed) own.forEach((all) => {
+      const w = pickWorst(all.map((o) => ({ ...o, pass: o.item.pass, dc: o.item.dc })));
+      const m = m2.members[w.item.index];
+      memberCalc(w.item, all.length * subs.count, { chain: { elems: [w.item.index], nodes: [m.n1, m.n2], stations: [0, m.L] }, elems: m2.members, line: lines[w.line].result.lineByCase[w.item.gov.id] });
+    });
+  }
+
+  // ── Purlins and bracing ───────────────────────────────────────────────────────────────────────
+  if (truss && system) {
+    const ti = truss.model.inp;
+    title('แป sag rod และค้ำยัน X', 'Purlins, sag rods and X-bracing');
+    const rows: Array<[string, string]> = [];
+    if (hasPurlins(ti)) {
+      const p = ti.purlins;
+      rows.push([L('แป', 'Purlins'), L(
+        `ระยะตามแนวลาดไม่เกิน ${num(p.spacing)} ม. และมีแปทุกจุดต่อคอร์ดบน · ช่วงเดี่ยว ${purlinSpan(ti).toFixed(2)} ม. ${subs ? 'พาดบนจันทันที่วางบนโครงถักรอง' : 'พาดระหว่างโครงถัก'} · ปีกบนยึดกับแผ่นหลังคา · sag rod ${num(p.sagRods)} แถวต่อช่วง · ลมยกตรวจด้วย${p.uplift === 'R' ? ' R-factor (AISI S100 I6.2.1)' : ' LTB ของปีกล่างระหว่างจุดยึด'}`,
+        `no more than ${num(p.spacing)} m apart on the slope, with one at every panel point · simple span ${purlinSpan(ti).toFixed(2)} m ${subs ? 'on rafters that lie on the secondary trusses' : 'between trusses'} · top flange held by the sheeting · ${num(p.sagRods)} sag rod rows per span · uplift checked with ${p.uplift === 'R' ? 'the R-factor (AISI S100 I6.2.1)' : 'LTB of the bottom flange between braces'}`)]);
+      if (p.sagRods) rows.push(['Sag rod', L('เหล็กเส้นกลม SR24 ปลายเกลียว รับแรงตามแนวลาดของแปทุกตัวที่อยู่ต่ำกว่า ต้องยึดปีกล่างของแป และผูกข้ามอกไก่ไปอีกด้าน หลังคาเพิงหมาแหงนต้องยึดปลายบนกับโครงที่รับแรงนี้ได้', 'Threaded round bars, SR24. A rod carries the slope component of every purlin below it, holds the bottom flange, and is tied across the ridge to the other side. On a single slope its top end needs a member that can take the force.')]);
+    }
+    if (hasBracing(ti)) {
+      const n = bracedBays(ti);
+      rows.push([L('ค้ำยัน X', 'X-bracing'), L(
+        `ช่วงระหว่างโครงที่ ${n.map((b) => `T${b + 1}-T${b + 2}`).join(', ')} · ท่อนทแยงรับแรงดึงอย่างเดียว ทำงานทีละเส้น · ท่อนค้ำรับแรงอัด · ลมปะทะหน้าจั่ว${n.length > 1 ? 'ช่วงละหนึ่งด้าน' : 'รวมสองด้าน'} ผนังปิดทึบ Cp = 0.8 และ −0.5 เสาผนังถ่ายแรงครึ่งความสูงขึ้นหลังคา · แรงค้ำข้างคอร์ด 1% ของแรงอัด (AISC Eq. A-6-3)`,
+        `between trusses ${n.map((b) => `T${b + 1}-T${b + 2}`).join(', ')} · tension-only diagonals, one of each pair works · struts in compression · wind on ${n.length > 1 ? 'one gable per braced bay' : 'both gables'}, enclosed walls with Cp = 0.8 and −0.5, wall posts bring half of their height to the roof · 1% of the chord compression as bracing force (AISC Eq. A-6-3)`)]);
+      rows.push([L('แรงที่ส่งต่อ', 'Force passed on'), L(`แต่ละช่วงค้ำยันส่งแรงตามแนวยาวอาคารลงแนวหัวเสาข้างละไม่เกิน <strong>${int(system.eaveForce)} kgf</strong> เสาหรือค้ำยันผนังต้องออกแบบรับแรงนี้ต่อ`, `Each braced bay brings up to <strong>${int(system.eaveForce)} kgf</strong> along the building to each eave line. The columns or wall bracing must be designed for it.`)]);
+    }
+    facts(rows);
+    table([26, 21, 10, 10, 12, 21], [L('ชิ้นส่วน', 'Member'), L('หน้าตัด', 'Section'), [L('ยาว (ม.)', 'Length (m)')], [L('จำนวน', 'No.')], L('สมการ', 'Comb.'), L('D/C และผล', 'D/C')],
+      system.items.map((i) => row([L(GROUP_LABELS[i.group].th, GROUP_LABELS[i.group].en), i.sec.id, [i.L.toFixed(2)], [int(i.parts.reduce((t, p) => t + p.count, 0))], i.gov.id, { raw: `${i.dc.toFixed(2)} ${badge(i.pass)}` }])));
+    para(L('แปใช้แรงลมชุดเดียวกับโครงถัก บริเวณขอบและมุมหลังคาแรงดูดเฉพาะที่สูงกว่านี้ ควรลดระยะแปหรือเพิ่มสกรูยึดในบริเวณนั้น', 'Purlins use the wind pressure of the trusses. Local suction is higher along edges and corners of the roof: use closer purlins and more screws there.'));
+    if (detailed) system.items.forEach((i, index) => {
+      const b = i.basis;
+      const count = i.parts.reduce((t, p) => t + p.count, 0);
+      const { D, Lr, W } = i.gov;
+      if (i.chk) {
+        const note = i.group === 'purlin' || i.group === 'rafter'
+          ? L(`แรงต่อเมตร: ตั้งฉากหลังคา ${b.qn.toFixed(2)} kg/m (ลบคือกดลง) ตามแนวลาด ${b.qt.toFixed(2)} kg/m จากแถบรับน้ำหนักกว้าง ${(i.group === 'purlin' ? b.s : b.B).toFixed(3)} ม. และสมการ ${D}D + ${Lr}Lr ${W < 0 ? '−' : '+'} ${Math.abs(W)}W`, `Load per metre: ${b.qn.toFixed(2)} kg/m normal to the roof (negative presses down), ${b.qt.toFixed(2)} kg/m along the slope, from a strip ${(i.group === 'purlin' ? b.s : b.B).toFixed(3)} m wide and ${D}D + ${Lr}Lr ${W < 0 ? '−' : '+'} ${Math.abs(W)}W`)
+          : L(`แรงอัด ${int(-i.forces.Pu)} kgf ${i.group === 'bst' ? 'เท่ากับแรงปลายของค้ำยันระนาบหลังคา' : 'จากการค้ำคอร์ดล่าง 1% ของแรงอัดทุกโครงที่ฝากไว้'} รวมโมเมนต์จากน้ำหนักตัวเอง`, `Compression ${int(-i.forces.Pu)} kgf ${i.group === 'bst' ? 'equals the end force of the roof bracing' : 'holds the bottom chords, 1% of the compression in all trusses it serves'}, with bending from its own weight`);
+        memberCalc({ index, id: GROUP_LABELS[i.group].en, group: i.group, sec: i.sec, L: i.L, forces: i.forces, gov: i.gov, chk: i.chk, dc: i.dc, pass: i.pass }, count, undefined, note);
+        return;
+      }
+      const t = i.tie!;
+      const f = inp.method === 'LRFD' ? ['0.75', '\\phi '] : ['0.50', '1/\\Omega'];
+      const label = L(GROUP_LABELS[i.group].th, GROUP_LABELS[i.group].en);
+      sectionNo++;
+      html(`<div class="calc-member-head"><div><div class="calc-member-title">${chapter}.${sectionNo} ${esc(label)}</div><div class="calc-member-sub">${esc(i.sec.name)} · ${esc(i.gov.id)}: ${esc(caseName(i.gov))} · ${count} ${L('ชิ้นในกลุ่ม', 'members in the group')}</div></div>${badge(i.pass, `PASS · D/C ${i.dc.toFixed(2)}`, `FAIL · D/C ${i.dc.toFixed(2)}`)}</div>`, 62, { keep: true, toc: { level: 2, text: `${chapter}.${sectionNo} ${label}` } });
+      if (i.group === 'sag') {
+        eq(`T = ${b.share === 0.625 ? '\\tfrac{5}{8}' : '\\tfrac{11}{30}'}\\,L_p \\textstyle\\sum w_t\\,\\ell = ${b.share.toFixed(4)} \\times ${b.span.toFixed(3)} \\times ${b.along.toFixed(2)} = ${digits(b.share * b.span * b.along)}\\text{ kgf}`, L('แรงตามแนวลาดทั้งผืน แปต่อเนื่องเหนือ sag rod', 'slope load of the whole slope, purlin continuous over the rods'));
+      } else {
+        if (i.group === 'xb') {
+          eq(`V_W = W\\,c\\,q\\,A_V = ${Math.abs(W)} \\times ${b.cw.toFixed(3)} \\times ${q} \\times ${b.shear.toFixed(3)} = ${digits(b.wind)}\\text{ kgf}`, L(`พื้นที่หน้าจั่วรวมที่ถ่ายขึ้นหลังคา ${b.wall.toFixed(2)} ม.²`, `gable area carried by the roof ${b.wall.toFixed(2)} m²`));
+        }
+        eq(`V_{br} = 0.01\\,\\textstyle\\sum P_r = ${digits(b.hold)}\\text{ kgf}`, `AISC Eq. A-6-3 · ${b.each.toFixed(1)} ${L('โครงต่อช่วงค้ำยัน', 'trusses per braced bay')}`);
+        eq(`T = V\\,\\frac{L_d}{s} = ${digits(b.V)} \\times \\frac{${i.L.toFixed(3)}}{${b.spacing.toFixed(3)}} = ${digits(t.T)}\\text{ kgf}`);
+      }
+      if (t.yieldCap === undefined) eq(`${f[1]}R_n = ${f[0]} \\times 0.75 F_u A_b = ${f[0]} \\times 0.75 \\times ${t.Fu} \\times ${i.sec.A} = ${digits(t.cap)}\\text{ kgf}`, 'AISC J3.7, Table J3.2');
+      else {
+        eq(`${inp.method === 'LRFD' ? '0.90' : '\\tfrac{1}{1.67}'}F_y A_g = ${digits(t.yieldCap)}\\text{ kgf},\\quad ${f[0]}F_u U A_g = ${f[0]} \\times ${t.Fu} \\times 0.60 \\times ${i.sec.A} = ${digits(t.cap)}\\text{ kgf}`, 'AISC D2, U = 0.60');
+        eq(`\\frac{0.5L_d}{r_z} = ${t.slender!.toFixed(0)} ${t.slender! <= 300 ? '\\le' : '>'} 300`, L('AISC D1 เส้นทแยงยึดกันที่จุดตัด', 'AISC D1, diagonals joined where they cross'));
+      }
+      if (i.group === 'xb') eq(`\\beta = \\frac{E A s^2}{L_d^3} = ${digits(b.have)} ${b.have >= b.need ? '\\ge' : '<'} \\beta_{br} = ${digits(b.need)}\\text{ kgf/cm}`, 'AISC Eq. A-6-2');
+      eq(`D/C = \\frac{${digits(t.T)}}{${digits(Math.min(t.cap, t.yieldCap ?? Infinity))}} = ${(t.T / Math.min(t.cap, t.yieldCap ?? Infinity)).toFixed(2)}`);
     });
   }
 
@@ -389,7 +524,9 @@ export function buildBook(params: BookParams): Book {
   const worstErr = Math.max(...res.displayCases.map((c) => errorOf(c.id)));
   html(`<p>${L(`ผลต่างมากที่สุดจากทั้งหมด ${res.displayCases.length} กรณี`, `Largest difference over all ${res.displayCases.length} cases`)}: <strong>${worstErr.toFixed(3)}%</strong> ${badge(worstErr < 0.1, 'OK', 'NG')}</p>`, 24);
   sub(L('ตรวจน้ำหนักรวมด้วยมือ', 'Hand check of the total load'));
-  const weightOne = exchange.totals.totalSteelWeightKg / copies;
+  const weightOne = truss
+    ? truss.result.weightOne + (subs ? subs.lines.length * subs.lines[0].result.weightOne : 0) + tiePanels(truss.model.inp).length * tieLoad(truss.model.inp)
+    : exchange.totals.totalSteelWeightKg;
   const area = roof
     ? (() => {
         const i = roof.model.inp;
@@ -411,9 +548,9 @@ export function buildBook(params: BookParams): Book {
   eq(`${area.latex} = ${area.plan.toFixed(2)}\\text{ m}^2`, L('พื้นที่บนพื้นราบ', 'plan area'));
   eq(`A_s = ${free ? '\\textstyle\\sum A_{\\text{slope}}' : roof ? `\\frac{A}{\\cos\\theta} = \\frac{${area.plan.toFixed(2)}}{\\cos(${slopes[0]}^\\circ)}` : '\\textstyle\\sum L_{tc} \\times s'} = ${surface.toFixed(2)}\\text{ m}^2`, L('พื้นที่ผิวหลังคา', 'roof surface'));
   const handL = num(inp.ll) * area.plan;
-  const handD = wD * surface + weightOne + points;
+  const handD = (wD + wSystem) * surface + weightOne + points;
   eq(`W_{Lr} = ${num(inp.ll)} \\times ${area.plan.toFixed(2)} = ${digits(handL)}\\text{ kgf},\\quad \\text{FEM} = ${digits(feL)}\\text{ kgf}\\;(${compare(handL, feL)})`);
-  eq(`W_D = ${wD} \\times ${surface.toFixed(2)} + ${digits(weightOne)}_{\\text{steel}}${points ? ` + ${points}` : ''} = ${digits(handD)}\\text{ kgf},\\quad \\text{FEM} = ${digits(feD)}\\text{ kgf}\\;(${compare(handD, feD)})`);
+  eq(`W_D = ${wSystem ? (wD + wSystem).toFixed(2) : wD} \\times ${surface.toFixed(2)} + ${digits(weightOne)}_{\\text{steel}}${points ? ` + ${points}` : ''} = ${digits(handD)}\\text{ kgf},\\quad \\text{FEM} = ${digits(feD)}\\text{ kgf}\\;(${compare(handD, feD)})`);
 
   // ── 7. Reactions ──────────────────────────────────────────────────────────────────────────────
   title('แรงที่ถ่ายลงหัวเสา', 'Forces on the columns');

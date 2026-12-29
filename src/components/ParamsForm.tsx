@@ -6,7 +6,6 @@ import { DEFAULT_RAFTER_MAX, longestRafter } from '../engine/roofBridge';
 import { gridLines } from '../engine/roofGrid';
 import { canBeGable, cleanOutline } from '../engine/roofPlanes';
 import { edgeLength, reshapeRoof, setEdge, withOutline } from '../engine/roofSketch';
-import { SECTIONS } from '../engine/sections';
 import type { StepId } from '../engine/workflow';
 import { useI18n } from '../i18n/I18nContext';
 import type { RoofEdge, RoofInputs, TrussInputs } from '../types/steel';
@@ -16,7 +15,9 @@ import {
   ROOF_SHAPE_ICON, TRUSS_TYPE_ICON, type IconComponent,
 } from './icons';
 import { NumberInput } from './NumberInput';
+import SectionSelect from './SectionSelect';
 import SupportPanel from './SupportPanel';
+import { TrussSystemFields, TrussSystemSections } from './TrussSystemFields';
 
 type Update<T> = (patch: Partial<T> | ((prev: T) => T)) => void;
 type Choice<K extends string> = [value: K, th: string, en: string];
@@ -382,21 +383,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
           ).map(([grp, lbl]) => (
             <div key={grp}>
               <label>{lbl}</label>
-              <select
-                value={roofInp.sections[grp]}
-                onChange={(e) =>
-                  updateRoof((prev) => ({
-                    ...prev,
-                    sections: { ...prev.sections, [grp]: e.target.value },
-                  }))
-                }
-              >
-                {SECTIONS.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.w} kg/m)
-                  </option>
-                ))}
-              </select>
+              <SectionSelect value={roofInp.sections[grp]} onChange={(id) => updateRoof((prev) => ({ ...prev, sections: { ...prev.sections, [grp]: id } }))} />
             </div>
           ))}
         </div>
@@ -539,6 +526,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         </div>
           </section>
         )}
+        {show('shape') && <TrussSystemFields inp={trussInp} model={trussRun.model} onChange={updateTruss} />}
         {show('material') && (
           <section>
         <div className="sec-heading"><IconMaterial /> {tr('วัสดุและวิธีออกแบบ', 'Material and method')}</div>
@@ -601,26 +589,13 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
           ).map(([grp, lbl]) => (
             <div key={grp}>
               <label>{lbl}</label>
-              <select
-                value={trussInp.sections[grp]}
-                onChange={(e) =>
-                  updateTruss((prev) => ({
-                    ...prev,
-                    sections: { ...prev.sections, [grp]: e.target.value },
-                  }))
-                }
-              >
-                {SECTIONS.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.w} kg/m)
-                  </option>
-                ))}
-              </select>
+              <SectionSelect value={trussInp.sections[grp]} onChange={(id) => updateTruss((prev) => ({ ...prev, sections: { ...prev.sections, [grp]: id } }))} />
             </div>
           ))}
         </div>
           </section>
         )}
+        {show('section') && <TrussSystemSections inp={trussInp} onChange={updateTruss} />}
         {show('load') && (
           <section>
         <div className="sec-heading"><IconLoads /> {tr('แรงกระทำ', 'Loads')}</div>
