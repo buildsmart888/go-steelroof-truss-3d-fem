@@ -12,6 +12,7 @@ import type { ForceAction3D, RoofReactionsV1, SupportReactionExport } from '../t
 import { checkAISC360 } from './aisc360';
 import { getDisplayCases, getLoadCombinations } from './loadCombinations';
 import { SEC_MAP, STEEL_GRADES } from './sections';
+import { APP_VERSION } from '../version';
 
 export interface RoofModel {
   inp: RoofInputs;
@@ -28,13 +29,18 @@ export interface LocalFrame {
   R: [[number, number, number], [number, number, number], [number, number, number]];
 }
 
-export function localFrameMatrix(p1: Node3D, p2: Node3D): LocalFrame {
+/**
+ * Local member axes: ex along the member, ez = section depth axis (strong-axis bending), ey = width axis.
+ * By default ez points as close to global up as possible. Pass `up` (e.g. the roof surface normal of a purlin)
+ * when the section is rolled so its web stands perpendicular to the roof plane.
+ */
+export function localFrameMatrix(p1: Node3D, p2: Node3D, up?: [number, number, number]): LocalFrame {
   const dx = p2.x - p1.x;
   const dy = p2.y - p1.y;
   const dz = p2.z - p1.z;
   const L = Math.hypot(dx, dy, dz);
   const ex: [number, number, number] = [dx / L, dy / L, dz / L];
-  const ref: [number, number, number] = Math.abs(ex[2]) > 0.92 ? [1, 0, 0] : [0, 0, 1];
+  const ref: [number, number, number] = up ?? (Math.abs(ex[2]) > 0.92 ? [1, 0, 0] : [0, 0, 1]);
   let ey: [number, number, number] = [
     ref[1] * ex[2] - ref[2] * ex[1],
     ref[2] * ex[0] - ref[0] * ex[2],
@@ -426,8 +432,9 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
 
     const rafterYs = oh > 0.05 ? uniqueSorted([-oh, ...Array.from({ length: nY + 1 }, (_, i) => i * dy), L + oh]) : Array.from({ length: nY + 1 }, (_, i) => Number((i * dy).toFixed(4)));
     rafterYs.forEach((y, idx) => {
-      const prevGap = idx > 0 ? y - rafterYs[idx - 1] : dy;
-      const nextGap = idx < rafterYs.length - 1 ? rafterYs[idx + 1] - y : dy;
+      // Edge rafters only carry the strip on their inner side
+      const prevGap = idx > 0 ? y - rafterYs[idx - 1] : 0;
+      const nextGap = idx < rafterYs.length - 1 ? rafterYs[idx + 1] - y : 0;
       const trib = (prevGap + nextGap) * 0.5;
       const rafTrib = inp.enablePurlin ? 0 : trib;
       const pts: Array<[number, number, number]> = xAllRafter.map((x) => [x, y, x * tanS]);
@@ -623,8 +630,10 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
     const sMainNoOh = uniqueSorted([0, ...sSlopeInt, halfW]);
 
     allMainRafterYs.forEach((y, idx) => {
-      const prevGap = idx > 0 ? y - allMainRafterYs[idx - 1] : rafSp;
-      const nextGap = idx < allMainRafterYs.length - 1 ? allMainRafterYs[idx + 1] - y : rafSp;
+      // Edge rafters carry only their inner strip on a gable; on a hip the neighbour is the first jack rafter
+      const edgeGap = hipSetback > 0.05 ? hipSetback / Math.max(1, nHipEnd) : 0;
+      const prevGap = idx > 0 ? y - allMainRafterYs[idx - 1] : edgeGap;
+      const nextGap = idx < allMainRafterYs.length - 1 ? allMainRafterYs[idx + 1] - y : edgeGap;
       const trib = (prevGap + nextGap) * 0.5;
       const rafTrib = inp.enablePurlin ? 0 : trib;
 
@@ -955,7 +964,8 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
  * Verified 3D Space Frame Direct Stiffness Solver
  * Fixes over prototype:
  * 1. Wind pressure (+W / -W) acts NORMAL to roof surface (`roofNormal` or local `ez`), generating real horizontal wind thrust.
- * 2. Member service deflection = relative transverse deflection + local midspan uniform-load flexural sag.
+ * 2. Service deflection is measured over the whole physical member (rafter eave-to-ridge, beam support-to-support),
+ *    not over each short FEM segment.
  * 3. Explicit StabilityReport detects singular/mechanism DOFs instead of silently hiding them.
  */
 export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
@@ -968,10 +978,25 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   const nNodes = nodes.length;
   const nDOF = nNodes * 6;
 
+  // Renumber nodes along the longer plan direction so the skyline stays narrow on large roofs
+  const spanX = Math.max(...nodes.map((n) => n.x)) - Math.min(...nodes.map((n) => n.x));
+  const spanY = Math.max(...nodes.map((n) => n.y)) - Math.min(...nodes.map((n) => n.y));
+  const order = nodes
+    .map((n) => n.id)
+    .sort((a, b) => {
+      const p = nodes[a];
+      const q = nodes[b];
+      return spanY >= spanX ? p.y - q.y || p.x - q.x || p.z - q.z : p.x - q.x || p.y - q.y || p.z - q.z;
+    });
+  const pos = new Int32Array(nNodes);
+  order.forEach((id, i) => {
+    pos[id] = i;
+  });
+
   // Pinned column heads: UX, UY, UZ fixed; optional rotational restraints
   const isFixed = new Uint8Array(nDOF);
   supports.forEach((s) => {
-    const base = s.nodeId * 6;
+    const base = pos[s.nodeId] * 6;
     isFixed[base + 0] = 1;
     isFixed[base + 1] = 1;
     isFixed[base + 2] = 1;
@@ -991,7 +1016,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     const sec = SEC_MAP[e.secId] || SEC_MAP['BOX-100x50x3.2'];
     const p1 = nodes[e.n1];
     const p2 = nodes[e.n2];
-    const fr = localFrameMatrix(p1, p2);
+    const fr = localFrameMatrix(p1, p2, e.group === 'purlin' ? e.roofNormal : undefined);
     const A = sec.A * 1e-4;
     const Iy = sec.Ix * 1e-8;
     const Iz = sec.Iy * 1e-8;
@@ -1010,7 +1035,11 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     const { kG, T } = transformKToGlobal(kLoc, fr.R);
 
     const trib = e.tribW || 0;
-    const cosSlope = Math.min(1, Math.hypot(fr.ex[0], fr.ex[1]));
+    // Lr acts on the horizontal projection; tribW is measured along the slope for horizontal members
+    const isLevel = Math.abs(fr.ex[2]) < 1e-3;
+    const cosSlope = isLevel
+      ? Math.cos((inp.slopeDeg * Math.PI) / 180)
+      : Math.min(1, Math.hypot(fr.ex[0], fr.ex[1]));
     const qDL = -(sec.w + (inp.dlRoof + inp.dlCeil) * trib); // global vertical kg/m
     const qLr = -(inp.ll * trib * cosSlope);                  // global vertical kg/m (horizontal projection)
     // Normal wind pressure acting perpendicular to roof surface
@@ -1051,8 +1080,8 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       : buildFEFromLocal(0, 0, qWmNormal);
 
     const map = [
-      e.n1 * 6, e.n1 * 6 + 1, e.n1 * 6 + 2, e.n1 * 6 + 3, e.n1 * 6 + 4, e.n1 * 6 + 5,
-      e.n2 * 6, e.n2 * 6 + 1, e.n2 * 6 + 2, e.n2 * 6 + 3, e.n2 * 6 + 4, e.n2 * 6 + 5,
+      ...[0, 1, 2, 3, 4, 5].map((k) => pos[e.n1] * 6 + k),
+      ...[0, 1, 2, 3, 4, 5].map((k) => pos[e.n2] * 6 + k),
     ];
     for (let i = 0; i < 12; i++) {
       loadVectors.DL[map[i]] += feDL.feG[i];
@@ -1138,7 +1167,11 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       F[i] = loadVectors.DL[i] * lc.D + loadVectors.Lr[i] * lc.Lr + fw;
     }
     const u = solveLDLT(nDOF, colHt, skyDiag, sky, fact.D, F);
-    dispByCase[lc.id] = u;
+    const uByNode = new Float64Array(nDOF);
+    for (let nd = 0; nd < nNodes; nd++) {
+      for (let k = 0; k < 6; k++) uByNode[nd * 6 + k] = u[pos[nd] * 6 + k];
+    }
+    dispByCase[lc.id] = uByNode;
 
     const rGlobal = new Float64Array(nDOF);
     const bmdArr: number[][] = [];
@@ -1173,8 +1206,9 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       }
 
       const L = fr.L;
-      const M1 = -fL[4];
-      const M2 = fL[10];
+      // Internal sagging moment from end forces on the member: M(x) = M1 + V1·x + ½·qz·x²
+      const M1 = fL[4];
+      const M2 = -fL[10];
       const V1 = fL[2];
       let maxAbsM = Math.max(Math.abs(M1), Math.abs(M2));
       const ptsM: number[] = [];
@@ -1185,12 +1219,16 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
         if (Math.abs(mx) > maxAbsM) maxAbsM = Math.abs(mx);
         ptsM.push(Number.isFinite(mx) ? mx : 0);
       }
+      const xPeak = Math.abs(qzComb) > 1e-12 ? -V1 / qzComb : -1;
+      if (xPeak > 0 && xPeak < L) {
+        maxAbsM = Math.max(maxAbsM, Math.abs(M1 + V1 * xPeak + 0.5 * qzComb * xPeak * xPeak));
+      }
       bmdArr.push(ptsM);
 
       let Muy = Math.max(Math.abs(fL[5]), Math.abs(fL[11]));
       if (e.group === 'purlin') {
-        const Lsp = e.designSpan || L;
-        Muy = (Math.abs(qyComb) * Lsp * Lsp) / 10;
+        // Simple span between rafters, no sag rods: in-plane gravity component bends the weak axis
+        Muy = (Math.abs(qyComb) * L * L) / 8;
       }
       const Pu = -fL[0];
       const Vu = Math.max(Math.abs(fL[2]), Math.abs(fL[8]), Math.abs(fL[1]), Math.abs(fL[7]));
@@ -1207,45 +1245,32 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
 
     const supR: Record<string, { Rx: number; Ry: number; Rz: number }> = {};
     supports.forEach((s) => {
-      const b = s.nodeId * 6;
+      const b = pos[s.nodeId] * 6;
       supR[s.id] = { Rx: rGlobal[b], Ry: rGlobal[b + 1], Rz: rGlobal[b + 2] };
     });
     reactionsByCase[lc.id] = supR;
   });
 
-  // Evaluate Envelope governing checks per element with TRUE relative midspan deflection
+  // Service deflection per physical member, then envelope of strength checks
   const slsDisp = dispByCase['SLS'] || dispByCase[combos[0].id];
+  const deflections = computeMemberDeflections(
+    model,
+    slsDisp,
+    elemMeta.map((em) => ({
+      ez: em.fr.ez,
+      T: em.T,
+      EI: E_kgm2 * em.Iy,
+      qz: em.feDL.qz + em.feLr.qz,
+    }))
+  );
   let maxDC = 0;
   let totalWeightKg = 0;
 
   const elemResults: RoofElementResult[] = elemMeta.map((em, idx) => {
-    const { e, sec, fr, Iy, T, map, feDL, feLr } = em;
+    const { sec } = em;
+    const { deflM, spanM } = deflections[idx];
+    const e: RoofElement = { ...em.e, deflSpanM: spanM };
     totalWeightKg += sec.w * e.L;
-
-    // Local displacements of element under SLS (1.0D + 1.0Lr)
-    const dG = new Float64Array(12);
-    for (let i = 0; i < 12; i++) dG[i] = slsDisp[map[i]];
-    const dL = new Float64Array(12);
-    for (let i = 0; i < 12; i++) {
-      let s = 0;
-      for (let k = 0; k < 12; k++) if (T[i][k] !== 0) s += T[i][k] * dG[k];
-      dL[i] = s;
-    }
-
-    // Hermite cubic interpolation at midspan (xi = 0.5) relative to chord connecting ends,
-    // plus exact fixed-fixed midspan sag w*L^4 / (384*E*I)
-    const L = fr.L;
-    const w1 = dL[2];
-    const ry1 = dL[4];
-    const w2 = dL[8];
-    const ry2 = dL[10];
-    const qzSls = feDL.qz + feLr.qz;
-    const midFixedSag = (qzSls * Math.pow(L, 4)) / (384 * E_kgm2 * Iy);
-    // Relative midspan deflection with respect to straight chord between ends:
-    // w_mid_rel = (L/8)*(ry2 - ry1) + midFixedSag (note: ry = -dw/dx in right-hand rule for local z)
-    const wMidRel = Math.abs((L / 8) * (ry2 - ry1) + midFixedSag);
-    // For overhangs (cantilever), tip deflection relative to root is |w2 - w1|
-    const deflM = e.isOverhang ? Math.abs(w2 - w1) : Math.max(wMidRel, Math.abs(w2 - w1) * 0.5);
 
     let bestDC = -1;
     let bestCombo = combos[0];
@@ -1257,7 +1282,9 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       .forEach((c) => {
         const f = elemForcesByCase[idx][c.id];
         const chk = checkAISC360(e, sec, f, grade, inp.method, deflM);
-        if (chk.dc > bestDC || bestDC < 0) {
+        if (chk.dc > maxDC) maxDC = chk.dc;
+        // A combination that fails any limit state (e.g. slenderness in uplift) governs over a higher passing D/C
+        if (bestDC < 0 || (!chk.pass && bestChk.pass) || (chk.pass === bestChk.pass && chk.dc > bestDC)) {
           bestDC = chk.dc;
           bestCombo = c;
           bestForces = f;
@@ -1270,8 +1297,6 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       elemForcesByCase[idx][dcObj.id].chk = checkAISC360(e, sec, f, grade, inp.method, deflM);
     });
 
-    if (bestDC > maxDC) maxDC = bestDC;
-
     return {
       ...e,
       sec,
@@ -1279,7 +1304,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       govCombo: bestCombo,
       chk: bestChk,
       dc: bestDC,
-      pass: bestChk.pass,
+      pass: bestChk.pass && bestChk.deflPass,
       byCase: elemForcesByCase[idx],
     };
   });
@@ -1294,8 +1319,116 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     reactionsByCase,
     bmdByCase,
     maxDC,
+    allPass: stability.isStable && elemResults.every((e) => e.pass),
     totalWeightKg,
   };
+}
+
+interface DeflectionElementData {
+  ez: [number, number, number];
+  T: Float64Array[];
+  EI: number;
+  qz: number;
+}
+
+/**
+ * Service deflection of each physical member.
+ * Collinear FEM segments of the same group are chained between real points of support (column heads, and king posts
+ * for the ridge), and the largest displacement from the straight chord of that span is reported for all its segments.
+ * Overhangs report tip displacement relative to the root; purlins are simple spans between rafters.
+ */
+function computeMemberDeflections(
+  model: RoofModel,
+  u: Float64Array,
+  data: DeflectionElementData[]
+): Array<{ deflM: number; spanM: number }> {
+  const { nodes, elems, supports } = model;
+  const out: Array<{ deflM: number; spanM: number }> = elems.map((e) => ({ deflM: 0, spanM: e.L }));
+  const byNode: number[][] = nodes.map(() => []);
+  elems.forEach((e, i) => {
+    byNode[e.n1].push(i);
+    byNode[e.n2].push(i);
+  });
+  const isSupport = new Set(supports.map((s) => s.nodeId));
+  const isBreak = (n: number, group: RoofMemberGroup) =>
+    isSupport.has(n) || (group === 'ridge' && byNode[n].some((i) => elems[i].group === 'king'));
+  const dir = (a: number, b: number): [number, number, number] => {
+    const p = nodes[a];
+    const q = nodes[b];
+    const l = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+    return [(q.x - p.x) / l, (q.y - p.y) / l, (q.z - p.z) / l];
+  };
+  const visited = new Uint8Array(elems.length);
+
+  // Walk from element i through node `end`; returns ordered [element, next node] steps
+  const walk = (i: number, start: number, end: number): Array<[number, number]> => {
+    const steps: Array<[number, number]> = [];
+    const d0 = dir(start, end);
+    let node = end;
+    while (!isBreak(node, elems[i].group)) {
+      const next = byNode[node].find((j) => {
+        const c = elems[j];
+        if (visited[j] || c.group !== elems[i].group || Boolean(c.isOverhang) !== Boolean(elems[i].isOverhang)) return false;
+        const d = dir(node, c.n1 === node ? c.n2 : c.n1);
+        return d[0] * d0[0] + d[1] * d0[1] + d[2] * d0[2] > 0.9999;
+      });
+      if (next === undefined) break;
+      visited[next] = 1;
+      node = elems[next].n1 === node ? elems[next].n2 : elems[next].n1;
+      steps.push([next, node]);
+    }
+    return steps;
+  };
+
+  elems.forEach((e, i) => {
+    if (visited[i]) return;
+    visited[i] = 1;
+    const dat = data[i];
+    if (e.group === 'purlin') {
+      out[i] = { deflM: Math.abs((5 * dat.qz * Math.pow(e.L, 4)) / (384 * dat.EI)), spanM: e.L };
+      return;
+    }
+    const fwd = walk(i, e.n1, e.n2);
+    const back = walk(i, e.n2, e.n1);
+    const chainNodes = [...back.map(([, n]) => n).reverse(), e.n1, e.n2, ...fwd.map(([, n]) => n)];
+    const chainElems = [...back.map(([j]) => j).reverse(), i, ...fwd.map(([j]) => j)];
+
+    const ez = dat.ez;
+    const disp = (n: number) => u[n * 6] * ez[0] + u[n * 6 + 1] * ez[1] + u[n * 6 + 2] * ez[2];
+    const stations = [0];
+    chainElems.forEach((j) => stations.push(stations[stations.length - 1] + elems[j].L));
+    const span = stations[stations.length - 1];
+    const first = chainNodes[0];
+    const last = chainNodes[chainNodes.length - 1];
+
+    let deflM = 0;
+    if (e.isOverhang) {
+      deflM = Math.abs(disp(last) - disp(first));
+    } else {
+      const wA = disp(first);
+      const wB = disp(last);
+      const fromChord = (w: number, x: number) => Math.abs(w - (wA + ((wB - wA) * x) / span));
+      chainNodes.forEach((n, k) => {
+        deflM = Math.max(deflM, fromChord(disp(n), stations[k]));
+      });
+      chainElems.forEach((j, k) => {
+        const el = elems[j];
+        const { T, qz, EI } = data[j];
+        const dL = (row: number) => {
+          let v = 0;
+          for (let c = 0; c < 6; c++) v += T[row][c] * u[el.n1 * 6 + c] + T[row][c + 6] * u[el.n2 * 6 + c];
+          return v;
+        };
+        // Hermite midpoint (ry = −dw/dx) plus the fixed-end sag of the segment's own uniform load
+        const wMid = (dL(2) + dL(8)) / 2 + (el.L / 8) * (dL(10) - dL(4)) + (qz * Math.pow(el.L, 4)) / (384 * EI);
+        deflM = Math.max(deflM, fromChord(wMid, stations[k] + el.L / 2));
+      });
+    }
+    chainElems.forEach((j) => {
+      out[j] = { deflM, spanM: span };
+    });
+  });
+  return out;
 }
 
 /**
@@ -1305,7 +1438,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
 export function exportRoofReactionsV1(
   model: RoofModel,
   result: RoofAnalysisResult,
-  version = '0.2.0'
+  version = APP_VERSION
 ): RoofReactionsV1 {
   const { supports, inp } = model;
   const toAction = (r?: { Rx: number; Ry: number; Rz: number }): ForceAction3D => ({
@@ -1396,7 +1529,7 @@ export function exportRoofReactionsV1(
  */
 export function autoOptimizeRoofSections(
   inp: RoofInputs
-): { nextSections: RoofInputs['sections']; changedGroups: string[]; maxDC: number } {
+): { nextSections: RoofInputs['sections']; changedGroups: string[]; maxDC: number; allPass: boolean } {
   const nextSections = { ...inp.sections };
   const changed = new Set<string>();
   const allSorted = Object.values(SEC_MAP).sort((a, b) => a.w - b.w);
@@ -1412,19 +1545,29 @@ export function autoOptimizeRoofSections(
   ];
 
   let lastRes: RoofAnalysisResult | null = null;
-  for (let pass = 0; pass < 4; pass++) {
+  // Overhang tips also move because the member they are fixed to rotates, so a tip-only failure is not cured by
+  // upsizing the tail itself: once everything else passes, stiffen the eave beam and the rafters in turn.
+  const isTipOnly = (e: RoofElementResult) => Boolean(e.isOverhang) && e.chk.pass && !e.chk.deflPass;
+
+  for (let pass = 0; pass < 8; pass++) {
     const curInp: RoofInputs = { ...inp, sections: nextSections, memberOverrides: undefined };
     const model = buildRoofModel(curInp);
     const res = solve3DFEM(model);
     lastRes = res;
 
     let anyUpgrade = false;
+    const coreFailAnywhere = res.elemResults.some((e) => !e.pass && !isTipOnly(e));
+    const tipDemand = coreFailAnywhere
+      ? 0
+      : Math.max(0, ...res.elemResults.filter(isTipOnly).map((e) => e.chk.deflCm / e.chk.deflAllowCm));
+    const tipGroup = pass % 2 === 0 ? 'eave' : 'rafter';
     groups.forEach((grp) => {
       const elems = res.elemResults.filter((e) => e.group === grp);
       if (elems.length === 0) return;
       const worst = elems.reduce((w, e) => (e.dc > w.dc ? e : w), elems[0]);
-      const anyDeflFail = elems.some((e) => !e.chk.deflPass);
-      if (worst.dc <= 0.95 && worst.pass && !anyDeflFail) return;
+      const anyFail = elems.some((e) => !e.pass && !isTipOnly(e));
+      const tipRatio = grp === tipGroup ? tipDemand : 0;
+      if (worst.dc <= 0.95 && !anyFail && tipRatio === 0) return;
 
       const curSec = SEC_MAP[nextSections[grp]];
       const candidates = allSorted.filter((s) => {
@@ -1432,19 +1575,17 @@ export function autoOptimizeRoofSections(
         return !s.isColdFormed && (s.type === curSec?.type || s.type === 'BOX' || s.type === '2C' || s.type === 'H');
       });
 
-      const heavier = candidates.filter((s) => s.w > (curSec?.w ?? 0) + 0.05);
+      const heavier = candidates.filter((s) => s.w > (curSec?.w ?? 0) + 0.05 && s.Ix >= (curSec?.Ix ?? 0) * tipRatio);
       let upgradedGroup = false;
       for (const cand of heavier) {
         const allOk = elems.every((e) => {
-          const chk = checkAISC360(
-            e,
-            cand,
-            e.forces,
-            res.grade,
-            inp.method,
-            (e.chk.deflCm / 100) * (e.sec.Ix / Math.max(1, cand.Ix))
-          );
-          return chk.pass && chk.dc <= 0.88 && chk.deflPass;
+          const deflM = (e.chk.deflCm / 100) * (e.sec.Ix / Math.max(1, cand.Ix));
+          return res.combos
+            .filter((c) => c.isStrength)
+            .every((c) => {
+              const chk = checkAISC360(e, cand, e.byCase[c.id], res.grade, inp.method, deflM);
+              return chk.pass && chk.dc <= 0.88 && (chk.deflPass || Boolean(e.isOverhang));
+            });
         });
         if (allOk) {
           nextSections[grp] = cand.id;
@@ -1454,7 +1595,7 @@ export function autoOptimizeRoofSections(
           break;
         }
       }
-      if (!upgradedGroup && heavier.length > 0 && (worst.dc > 1.0 || anyDeflFail)) {
+      if (!upgradedGroup && heavier.length > 0 && anyFail) {
         nextSections[grp] = heavier[heavier.length - 1].id;
         changed.add(grp);
         anyUpgrade = true;
@@ -1472,5 +1613,6 @@ export function autoOptimizeRoofSections(
     nextSections,
     changedGroups: Array.from(changed),
     maxDC: lastRes?.maxDC ?? 0,
+    allPass: lastRes?.allPass ?? false,
   };
 }

@@ -15,6 +15,10 @@ export interface MemberCheckContext {
   isOverhang?: boolean;
   /** Unbraced length for weak-axis buckling & LTB (m). Defaults to full designSpan. */
   unbracedLbM?: number;
+  /** Length used for the L/x deflection limit (m). Defaults to designSpan. */
+  deflSpanM?: number;
+  /** Overrides the default deflection ratio (L/x) */
+  deflRatio?: number;
 }
 
 /**
@@ -162,8 +166,9 @@ export function checkAISC360(
   const dc = Math.max(dcInt, rV);
 
   // 6. Service Deflection Limit
-  const deflLimitRatio = ctx.group === 'purlin' ? 180 : isOH ? 120 : 240;
-  const deflAllowCm = (Lspan * 100) / deflLimitRatio;
+  const deflLimitRatio = ctx.deflRatio ?? (ctx.group === 'purlin' ? 180 : isOH ? 120 : 240);
+  const deflSpanM = ctx.deflSpanM ?? Lspan;
+  const deflAllowCm = (deflSpanM * 100) / deflLimitRatio;
   const deflCm = Math.max(0, deflM || 0) * 100;
   const deflPass = deflCm <= deflAllowCm;
 
@@ -197,6 +202,7 @@ export function checkAISC360(
     Lbx,
     Lby,
     Lspan,
+    deflSpanM,
     compact,
     bt,
     lp,

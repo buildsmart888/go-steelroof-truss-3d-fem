@@ -1,36 +1,57 @@
 import type { DesignMethod, LoadCode, LoadCombination } from '../types/steel';
 
 /**
- * Load combinations aligned with:
- * - Thai Ministerial Regulation B.E. 2566 / EIT (วสท.):
- *   1.4D + 1.7Lr, 0.75(1.4D + 1.7Lr + 1.6W), 0.9D + 1.6W (and uplift -W)
- * - AISC 360 / ASCE 7 LRFD & ASD
+ * Load combinations:
+ * - Thai Ministerial Regulation B.E. 2566, clause 7 (strength): 1.4D+1.7L, 0.75(1.4D+1.7L)+1.6W, 0.9D+1.6W
+ * - Thai Ministerial Regulation B.E. 2566, clause 6 (working stress): D+L, D+0.75(L+W), 0.6D+W
+ * - ASCE 7 LRFD & ASD
+ *
+ * Wind level: the regulation's minimum pressures are service-level, and ASCE 7 combinations expect strength-level wind.
+ * With loadCode 'aisc' the user's `wl` is taken as strength-level (1.0W / 0.6W). With 'both' a single service-level `wl`
+ * feeds both codes, so the ASCE set uses its equivalent W_ult = 1.6W.
  */
+const pair = (
+  id: number,
+  prefix: string,
+  name: string,
+  D: number,
+  Lr: number,
+  W: number
+): LoadCombination[] => [
+  { id: `${prefix}${id}`, name: `${name}+`, D, Lr, W, isStrength: true },
+  { id: `${prefix}${id + 1}`, name: `${name}−${Lr === 0 ? ' (Uplift)' : ''}`, D, Lr, W: -W, isStrength: true },
+];
+
 export function getLoadCombinations(method: DesignMethod, loadCode: LoadCode): LoadCombination[] {
   const thai: LoadCombination[] = [
     { id: 'U1', name: '1.4D + 1.7Lr', D: 1.4, Lr: 1.7, W: 0, isStrength: true },
-    { id: 'U2', name: '0.75(1.4D + 1.7Lr + 1.6W+)', D: 1.05, Lr: 1.275, W: 1.2, isStrength: true },
-    { id: 'U3', name: '0.75(1.4D + 1.7Lr + 1.6W−)', D: 1.05, Lr: 1.275, W: -1.2, isStrength: true },
-    { id: 'U4', name: '0.9D + 1.6W+', D: 0.9, Lr: 0, W: 1.6, isStrength: true },
-    { id: 'U5', name: '0.9D + 1.6W− (Uplift)', D: 0.9, Lr: 0, W: -1.6, isStrength: true },
+    ...pair(2, 'U', '0.75(1.4D + 1.7Lr) + 1.6W', 1.05, 1.275, 1.6),
+    ...pair(4, 'U', '0.9D + 1.6W', 0.9, 0, 1.6),
   ];
+
+  const thaiAsd: LoadCombination[] = [
+    { id: 'T1', name: 'D + Lr', D: 1.0, Lr: 1.0, W: 0, isStrength: true },
+    ...pair(2, 'T', 'D + 0.75(Lr + W)', 1.0, 0.75, 0.75),
+    ...pair(4, 'T', '0.6D + W', 0.6, 0, 1.0),
+  ];
+
+  const isBoth = loadCode === 'both';
+  const kW = isBoth ? 1.6 : 1.0;
+  const f = (x: number) => Number((x * kW).toFixed(3));
 
   const aisc: LoadCombination[] = [
     { id: 'A1', name: '1.4D', D: 1.4, Lr: 0, W: 0, isStrength: true },
     { id: 'A2', name: '1.2D + 1.6Lr', D: 1.2, Lr: 1.6, W: 0, isStrength: true },
-    { id: 'A3', name: '1.2D + 0.5Lr + 1.0W+', D: 1.2, Lr: 0.5, W: 1.0, isStrength: true },
-    { id: 'A4', name: '1.2D + 0.5Lr + 1.0W−', D: 1.2, Lr: 0.5, W: -1.0, isStrength: true },
-    { id: 'A5', name: '0.9D + 1.0W+', D: 0.9, Lr: 0, W: 1.0, isStrength: true },
-    { id: 'A6', name: '0.9D + 1.0W− (Uplift)', D: 0.9, Lr: 0, W: -1.0, isStrength: true },
+    ...pair(3, 'A', `1.2D + 0.5Lr + ${kW.toFixed(1)}W`, 1.2, 0.5, f(1.0)),
+    ...pair(5, 'A', `0.9D + ${kW.toFixed(1)}W`, 0.9, 0, f(1.0)),
   ];
 
   const asd: LoadCombination[] = [
     { id: 'S1', name: 'D', D: 1.0, Lr: 0, W: 0, isStrength: true },
     { id: 'S2', name: 'D + Lr', D: 1.0, Lr: 1.0, W: 0, isStrength: true },
-    { id: 'S3', name: 'D + 0.75Lr + 0.45W+', D: 1.0, Lr: 0.75, W: 0.45, isStrength: true },
-    { id: 'S4', name: 'D + 0.75Lr + 0.45W−', D: 1.0, Lr: 0.75, W: -0.45, isStrength: true },
-    { id: 'S5', name: 'D + 0.6W+', D: 1.0, Lr: 0, W: 0.6, isStrength: true },
-    { id: 'S6', name: '0.6D + 0.6W− (Uplift)', D: 0.6, Lr: 0, W: -0.6, isStrength: true },
+    ...pair(3, 'S', `D + 0.75Lr + ${f(0.45)}W`, 1.0, 0.75, f(0.45)),
+    { id: 'S5', name: `D + ${f(0.6)}W+`, D: 1.0, Lr: 0, W: f(0.6), isStrength: true },
+    { id: 'S6', name: `0.6D + ${f(0.6)}W− (Uplift)`, D: 0.6, Lr: 0, W: -f(0.6), isStrength: true },
   ];
 
   const sls: LoadCombination = {
@@ -42,7 +63,11 @@ export function getLoadCombinations(method: DesignMethod, loadCode: LoadCode): L
     isStrength: false,
   };
 
-  if (method === 'ASD') return [...asd, sls];
+  if (method === 'ASD') {
+    if (loadCode === 'thai2566') return [...thaiAsd, sls];
+    if (loadCode === 'aisc') return [...asd, sls];
+    return [...thaiAsd, ...asd, sls];
+  }
   if (loadCode === 'thai2566') return [...thai, sls];
   if (loadCode === 'aisc') return [...aisc, sls];
   return [...thai, ...aisc, sls];

@@ -14,6 +14,7 @@ import type { ForceAction3D, RoofReactionsV1, SupportReactionExport } from '../t
 import { checkAISC360 } from './aisc360';
 import { getDisplayCases, getLoadCombinations } from './loadCombinations';
 import { SEC_MAP, SECTIONS, STEEL_GRADES } from './sections';
+import { APP_VERSION } from '../version';
 
 const TRUSS_CODE: Record<TrussMemberGroup, string> = {
   tc: 'TC',
@@ -37,11 +38,15 @@ export function buildTrussModel(inp: TrussInputs): TrussModel {
     return id;
   };
 
+  const memKeys = new Set<string>();
   const addMem = (n1: number, n2: number, group: TrussMemberGroup, tribH = 0, isOH = false) => {
+    const key = n1 < n2 ? `${n1}_${n2}` : `${n2}_${n1}`;
+    if (memKeys.has(key)) return;
     const a = nodes[n1];
     const b = nodes[n2];
     const L = Math.hypot(b.x - a.x, b.z - a.z);
     if (L < 0.05) return;
+    memKeys.add(key);
     cnt[group]++;
     members.push({
       id: `${TRUSS_CODE[group]}${cnt[group]}`,
@@ -141,13 +146,17 @@ function gaussSolve(A: number[][], b: number[]): { x: number[]; singularCount: n
   const n = b.length;
   const M = A.map((row, i) => [...row, b[i]]);
   let singularCount = 0;
+  // Pivots are compared with the matrix scale: an absolute tolerance misses mechanisms because EA/L is ~1e7
+  let scale = 0;
+  for (let i = 0; i < n; i++) scale = Math.max(scale, Math.abs(A[i][i]));
+  const tol = Math.max(scale * 1e-11, 1e-12);
 
   for (let i = 0; i < n; i++) {
     let piv = i;
     for (let r = i + 1; r < n; r++) {
       if (Math.abs(M[r][i]) > Math.abs(M[piv][i])) piv = r;
     }
-    if (Math.abs(M[piv][i]) < 1e-10) {
+    if (Math.abs(M[piv][i]) < tol) {
       singularCount++;
       continue;
     }
@@ -160,8 +169,9 @@ function gaussSolve(A: number[][], b: number[]): { x: number[]; singularCount: n
       for (let c = i; c <= n; c++) M[r][c] -= f * M[i][c];
     }
   }
-  const x = M.map((row, i) => (Number.isFinite(row[n]) && Math.abs(row[i]) > 1e-10 ? row[n] : 0));
-  return { x, singularCount };
+  // A mechanism has no meaningful displacement: return zeros and let the caller report instability
+  if (singularCount > 0) return { x: new Array(n).fill(0), singularCount };
+  return { x: M.map((row) => (Number.isFinite(row[n]) ? row[n] : 0)), singularCount };
 }
 
 /**
@@ -169,7 +179,9 @@ function gaussSolve(A: number[][], b: number[]): { x: number[]; singularCount: n
  * Fixes over prototype:
  * 1. Frame mode includes true Fixed-End Moments (±w*L^2/12) on Top Chords.
  * 2. Wind pressure (+W / -W) acts NORMAL to sloped top chords (generating horizontal wind force).
- * 3. Explicit StabilityReport instead of silently swallowing singular matrices.
+ * 3. In pin-jointed mode the eave overhang is a cantilever tail of the first top chord panel (it cannot be a pinned bar).
+ *    Its load goes to the heel, and its root moment to the end panel as a force couple, so equilibrium is exact.
+ * 4. Explicit StabilityReport instead of silently swallowing singular matrices.
  */
 export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
   const { nodes, members, inp } = model;
@@ -193,6 +205,17 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     Wp: new Float64Array(nDOF),
     Wm: new Float64Array(nDOF),
   };
+
+  const isTail = (m: TrussMember) => !isFrame && m.isOH;
+  const tailNodes = new Set<number>();
+  if (!isFrame) {
+    members.filter((m) => m.isOH).forEach((m) => {
+      const tip = m.n1 === model.topIds[0] || m.n1 === model.topIds[model.topIds.length - 1] ? m.n2 : m.n1;
+      tailNodes.add(tip);
+      fixed[tip * dpn] = 1;
+      fixed[tip * dpn + 1] = 1;
+    });
+  }
 
   // Track distributed transverse load on each top chord for exact Fixed-End Moments in Frame mode
   const memberDistNormal: Array<{ DL: number; Lr: number; Wp: number; Wm: number }> = members.map(() => ({
@@ -270,6 +293,36 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     });
   }
 
+  // Move overhang tip loads to the heel and turn their moment into a couple across the adjoining top chord panel
+  if (!isFrame) {
+    const nTop = model.topIds.length;
+    tailNodes.forEach((tip) => {
+      const left = nodes[tip].x < nodes[model.topIds[0]].x;
+      const root = left ? model.topIds[0] : model.topIds[nTop - 1];
+      const inner = left ? model.topIds[1] : model.topIds[nTop - 2];
+      const ax = nodes[tip].x - nodes[root].x;
+      const az = nodes[tip].z - nodes[root].z;
+      const bx = nodes[inner].x - nodes[root].x;
+      const bz = nodes[inner].z - nodes[root].z;
+      const b2 = bx * bx + bz * bz;
+      (Object.keys(unitLoads) as Array<keyof typeof unitLoads>).forEach((k) => {
+        const v = unitLoads[k];
+        const fx = v[tip * dpn];
+        const fz = v[tip * dpn + 1];
+        const moment = ax * fz - az * fx;
+        // Force at `inner` perpendicular to the panel giving the same moment about the root
+        const px = (-bz * moment) / b2;
+        const pz = (bx * moment) / b2;
+        v[inner * dpn] += px;
+        v[inner * dpn + 1] += pz;
+        v[root * dpn] += fx - px;
+        v[root * dpn + 1] += fz - pz;
+        v[tip * dpn] = 0;
+        v[tip * dpn + 1] = 0;
+      });
+    });
+  }
+
   const K = Array.from({ length: nDOF }, () => new Float64Array(nDOF));
   const elemInfo = members.map((m) => {
     const sec = SEC_MAP[m.secId] || SEC_MAP['BOX-50x50x2.3'];
@@ -289,7 +342,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
         [-EA_L * c * c, -EA_L * c * s, EA_L * c * c, EA_L * c * s],
         [-EA_L * c * s, -EA_L * s * s, EA_L * c * s, EA_L * s * s],
       ];
-      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) K[map[i]][map[j]] += kG[i][j];
+      if (!isTail(m)) for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) K[map[i]][map[j]] += kG[i][j];
       return { m, sec, c, s, EA_L, map, kLoc: null as number[][] | null, T: null as number[][] | null };
     } else {
       const L = m.L;
@@ -357,6 +410,17 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     freeIdx.forEach((gi, i) => {
       dAll[gi] = solved.x[i];
     });
+    // Tail tips follow the rotation of the adjoining panel (display only)
+    tailNodes.forEach((tip) => {
+      const nTop = model.topIds.length;
+      const left = nodes[tip].x < nodes[model.topIds[0]].x;
+      const root = left ? model.topIds[0] : model.topIds[nTop - 1];
+      const inner = left ? model.topIds[1] : model.topIds[nTop - 2];
+      const ratio = (nodes[tip].x - nodes[root].x) / (nodes[inner].x - nodes[root].x);
+      for (let k = 0; k < 2; k++) {
+        dAll[tip * dpn + k] = dAll[root * dpn + k] + ratio * (dAll[inner * dpn + k] - dAll[root * dpn + k]);
+      }
+    });
     dispByCase[lc.id] = dAll;
 
     const calcR = (nid: number) => ({
@@ -371,20 +435,37 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
       const w1 = dAll[m.n1 * dpn + 1];
       const u2 = dAll[m.n2 * dpn];
       const w2 = dAll[m.n2 * dpn + 1];
-      const P = EA_L * ((u2 - u1) * c + (w2 - w1) * s);
+      let P = isTail(m) ? 0 : EA_L * ((u2 - u1) * c + (w2 - w1) * s);
       let M = 0;
+      const fwMult = lc.W >= 0 ? lc.W : Math.abs(lc.W);
+      const qnComb = (i: number) => {
+        const dn = memberDistNormal[i];
+        return dn.DL * lc.D + dn.Lr * lc.Lr + (lc.W >= 0 ? dn.Wp : dn.Wm) * fwMult;
+      };
       if (isFrame && kLoc && T) {
         const dg = [u1, w1, dAll[m.n1 * dpn + 2], u2, w2, dAll[m.n2 * dpn + 2]];
         const dl = T.map((row) => row.reduce((sum, v, k) => sum + v * dg[k], 0));
         const fl = kLoc.map((row) => row.reduce((sum, v, k) => sum + v * dl[k], 0));
-        const dn = memberDistNormal[idx];
-        const fwMult = lc.W >= 0 ? lc.W : Math.abs(lc.W);
-        const qn = dn.DL * lc.D + dn.Lr * lc.Lr + (lc.W >= 0 ? dn.Wp : dn.Wm) * fwMult;
+        const qn = qnComb(idx);
         const fem = (qn * m.L * m.L) / 12;
         const mStart = fl[2] - fem;
         const mEnd = fl[5] + fem;
         const mMid = Math.abs((mStart - mEnd) / 2 + (qn * m.L * m.L) / 8);
         M = Math.max(Math.abs(mStart), Math.abs(mEnd), mMid);
+      }
+      if (isTail(m)) {
+        M = Math.abs((qnComb(idx) * m.L * m.L) / 2);
+        const tipIsN2 = tailNodes.has(m.n2);
+        const dn = memberDistNormal[idx];
+        const vertical = ((dn.DL * lc.D + dn.Lr * lc.Lr) * m.L) / Math.max(1e-6, Math.abs(c));
+        P = vertical * (tipIsN2 ? s : -s);
+      } else if (!isFrame && m.group === 'tc') {
+        // End panel also carries the root moment of the overhang tail
+        members.forEach((t, ti) => {
+          if (!isTail(t)) return;
+          const root = tailNodes.has(t.n1) ? t.n2 : t.n1;
+          if (m.n1 === root || m.n2 === root) M = Math.max(M, Math.abs((qnComb(ti) * t.L * t.L) / 2));
+        });
       }
       memByCase[idx][lc.id] = { P, M };
     });
@@ -394,7 +475,11 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     isStable: maxSingular === 0,
     singularDofCount: maxSingular,
     minPivotRatio: maxSingular === 0 ? 1 : 0,
-    warnings: maxSingular > 0 ? [`โครงถักพบความไม่เสถียร/กลไก (${maxSingular} DOF)`] : [],
+    warnings: maxSingular > 0 ? [
+            `โครงถักเป็นกลไก (Mechanism) ${maxSingular} DOF ผลคำนวณใช้ไม่ได้${
+              isFrame ? ' กรุณาตรวจรูปทรงและจุดรองรับ' : ' กรุณาเปลี่ยนเป็นโหมด Frame หรือเพิ่มชิ้นส่วนเอว'
+            }`,
+          ] : [],
   };
 
   const slsDisp = dispByCase['SLS'] || dispByCase[combos[0].id];
@@ -414,7 +499,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     let govCombo = combos[0];
     let bestDC = -1;
     let bestChk = checkAISC360(
-      { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: ei.m.L },
+      { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: ei.m.L, deflSpanM: inp.span, deflRatio: 240 },
       ei.sec,
       { Pu: 0, Mux: 0, Muy: 0, Vu: 0, M1: 0, M2: 0 },
       grade,
@@ -427,14 +512,15 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
       .forEach((c) => {
         const fm = memByCase[idx][c.id];
         const chk = checkAISC360(
-          { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: ei.m.L },
+          { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: ei.m.L, deflSpanM: inp.span, deflRatio: 240 },
           ei.sec,
           { Pu: fm.P, Mux: fm.M, Muy: 0, Vu: 0, M1: fm.M, M2: fm.M },
           grade,
           inp.method,
           maxDeflM
         );
-        if (chk.dc > bestDC || bestDC < 0 || (!chk.pass && bestChk.pass)) {
+        if (chk.dc > maxDC) maxDC = chk.dc;
+        if (bestDC < 0 || (!chk.pass && bestChk.pass) || (chk.pass === bestChk.pass && chk.dc > bestDC)) {
           bestDC = chk.dc;
           govCombo = c;
           govP = fm.P;
@@ -443,7 +529,6 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
         }
       });
 
-    if (bestDC > maxDC) maxDC = bestDC;
     return {
       ...ei.m,
       sec: ei.sec,
@@ -457,6 +542,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     };
   });
 
+  const deflPass = deflCm <= deflAllowCm;
   return {
     combos,
     displayCases,
@@ -466,11 +552,12 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     dispByCase,
     reactByCase,
     maxDC,
+    allPass: stability.isStable && deflPass && memberResults.every((m) => m.pass),
     weightOne,
     weightTotal: weightOne * inp.nBays,
     deflCm,
     deflAllowCm,
-    deflPass: deflCm <= deflAllowCm,
+    deflPass,
   };
 }
 
@@ -481,7 +568,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
 export function exportTrussReactionsV1(
   model: TrussModel,
   result: TrussAnalysisResult,
-  version = '0.2.0'
+  version = APP_VERSION
 ): RoofReactionsV1 {
   const { inp } = model;
   const strengthCombos = result.combos.filter((c) => c.isStrength);
@@ -641,7 +728,7 @@ export function computeTrussRecommendations(
 export function autoOptimizeTrussSections(
   inp: TrussInputs,
   prefFamily: 'ALL' | SectionType = 'ALL'
-): { nextSections: TrussInputs['sections']; changedGroups: string[]; maxDC: number } {
+): { nextSections: TrussInputs['sections']; changedGroups: string[]; maxDC: number; allPass: boolean } {
   const nextSections = { ...inp.sections };
   const changed = new Set<string>();
   let lastRes: TrussAnalysisResult | null = null;
@@ -670,5 +757,6 @@ export function autoOptimizeTrussSections(
     nextSections,
     changedGroups: Array.from(changed),
     maxDC: lastRes?.maxDC ?? 0,
+    allPass: lastRes?.allPass ?? false,
   };
 }
