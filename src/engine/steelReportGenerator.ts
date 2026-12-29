@@ -1,4 +1,5 @@
 import type { RoofModel } from './fem3dSolver';
+import { getLoadWarnings } from './loadLimits';
 import { KATEX_PRINT_CSS_LINK, tex } from './mathTex';
 import type { RoofReactionsV1 } from '../types/roofReactions';
 import type {
@@ -40,8 +41,21 @@ function badge(pass: boolean, okText = 'PASS', ngText = 'FAIL'): string {
     : `<span class="calc-badge-ng">${ngText}</span>`;
 }
 
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Every value placed in the report HTML goes through this, numbers included: inputs can come from imported files. */
+function esc(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** A failing member represents its group even when a passing member has a higher D/C. */
+function pickWorst<T extends { pass: boolean; dc: number }>(items: T[]): T {
+  return items.reduce((w, e) => ((!e.pass && w.pass) || (e.pass === w.pass && e.dc > w.dc) ? e : w), items[0]);
 }
 
 interface GoverningMemberCardInput {
@@ -143,16 +157,16 @@ function buildGoverningMemberCalcHTML(m: GoverningMemberCardInput): string {
   const interEqHTML = useH1a
     ? `
       <div class="calc-eq-line">${tex(`\\text{Since } \\frac{P_r}{P_c} = ${chk.rP.toFixed(3)} \\ge 0.20 \\implies \\text{Use AISC Eq. H1-1a:}`)}</div>
-      <div class="calc-eq-line">${tex(`\\text{D/C} = \\frac{P_r}{P_c} + \\frac{8}{9}\\left(\\frac{M_{rx}}{M_{cx}} + \\frac{M_{ry}}{M_{cy}}\\right) = ${chk.rP.toFixed(3)} + \\frac{8}{9}\\left(${chk.rMx.toFixed(3)} + ${chk.rMy.toFixed(3)}\\right) = \\mathbf{${chk.dcInt.toFixed(3)}} ${chk.dcInt <= 1.0 ? '\\le' : '>'} 1.00`)} ${badge(chk.pass)}</div>
+      <div class="calc-eq-line">${tex(`\\text{D/C} = \\frac{P_r}{P_c} + \\frac{8}{9}\\left(\\frac{M_{rx}}{M_{cx}} + \\frac{M_{ry}}{M_{cy}}\\right) = ${chk.rP.toFixed(3)} + \\frac{8}{9}\\left(${chk.rMx.toFixed(3)} + ${chk.rMy.toFixed(3)}\\right) = \\mathbf{${chk.dcInt.toFixed(3)}} ${chk.dcInt <= 1.0 ? '\\le' : '>'} 1.00`)} ${badge(chk.dcInt <= 1.0)}</div>
     `
     : `
       <div class="calc-eq-line">${tex(`\\text{Since } \\frac{P_r}{P_c} = ${chk.rP.toFixed(3)} < 0.20 \\implies \\text{Use AISC Eq. H1-1b:}`)}</div>
-      <div class="calc-eq-line">${tex(`\\text{D/C} = \\frac{P_r}{2 P_c} + \\left(\\frac{M_{rx}}{M_{cx}} + \\frac{M_{ry}}{M_{cy}}\\right) = \\frac{${chk.rP.toFixed(3)}}{2} + (${chk.rMx.toFixed(3)} + ${chk.rMy.toFixed(3)}) = \\mathbf{${chk.dcInt.toFixed(3)}} ${chk.dcInt <= 1.0 ? '\\le' : '>'} 1.00`)} ${badge(chk.pass)}</div>
+      <div class="calc-eq-line">${tex(`\\text{D/C} = \\frac{P_r}{2 P_c} + \\left(\\frac{M_{rx}}{M_{cx}} + \\frac{M_{ry}}{M_{cy}}\\right) = \\frac{${chk.rP.toFixed(3)}}{2} + (${chk.rMx.toFixed(3)} + ${chk.rMy.toFixed(3)}) = \\mathbf{${chk.dcInt.toFixed(3)}} ${chk.dcInt <= 1.0 ? '\\le' : '>'} 1.00`)} ${badge(chk.dcInt <= 1.0)}</div>
     `;
 
   // Deflection check
   const deflEqHTML = `
-    <div class="calc-eq-line">${tex(`\\Delta_{\\text{SLS}} = ${chk.deflCm.toFixed(2)}\\text{ cm} ${chk.deflPass ? '\\le' : '>'} \\Delta_{\\text{allow}} = \\frac{L}{${chk.deflLimitRatio}} = \\frac{${(chk.Lspan * 100).toFixed(0)}}{${chk.deflLimitRatio}} = ${chk.deflAllowCm.toFixed(2)}\\text{ cm}`)} ${badge(chk.deflPass, 'DEFLECTION OK', 'DEFLECTION NG')}</div>
+    <div class="calc-eq-line">${tex(`\\Delta_{\\text{SLS}} = ${chk.deflCm.toFixed(2)}\\text{ cm} ${chk.deflPass ? '\\le' : '>'} \\Delta_{\\text{allow}} = \\frac{L}{${chk.deflLimitRatio}} = \\frac{${(chk.deflSpanM * 100).toFixed(0)}}{${chk.deflLimitRatio}} = ${chk.deflAllowCm.toFixed(2)}\\text{ cm}`)} ${badge(chk.deflPass, 'DEFLECTION OK', 'DEFLECTION NG')}</div>
   `;
 
   return `
@@ -231,6 +245,16 @@ export function buildSteelFullCalcReportHTML(params: {
   const combos = isRoof ? roofResult!.combos : trussResult!.combos;
   const stability = isRoof ? roofResult!.stability : trussResult!.stability;
   const maxDC = isRoof ? roofResult!.maxDC : trussResult!.maxDC;
+  const allPass = isRoof ? roofResult!.allPass : trussResult!.allPass;
+  const failCount = isRoof
+    ? roofResult!.elemResults.filter((e) => !e.pass).length
+    : trussResult!.memberResults.filter((m) => !m.pass).length;
+  const failNotes = [
+    ...stability.warnings,
+    ...(failCount > 0 ? [`ไม่ผ่าน ${failCount} ชิ้น (กำลัง ความชะลูด หรือการแอ่นตัว)`] : []),
+    ...(!isRoof && !trussResult!.deflPass ? ['โครงถักแอ่นตัวเกินเกณฑ์'] : []),
+  ];
+  const failNote = failNotes.length ? ` <strong>${esc(failNotes.join(' · '))}</strong>` : '';
   const slopeDeg = isRoof ? roofModel!.inp.slopeDeg : Math.atan((trussModel!.inp.rise) / Math.max(0.5, trussModel!.inp.span / 2)) * (180 / Math.PI);
   const cosS = Math.cos((slopeDeg * Math.PI) / 180);
 
@@ -243,9 +267,9 @@ export function buildSteelFullCalcReportHTML(params: {
     for (const grp of orderedGroups) {
       const items = roofResult.elemResults.filter((e) => e.group === grp);
       if (items.length === 0) continue;
-      const worst: RoofElementResult = items.reduce((w, e) => (e.dc > w.dc ? e : w), items[0]);
+      const worst: RoofElementResult = pickWorst(items);
       const totalLen = items.reduce((s, e) => s + e.L, 0);
-      const grpPass = items.every((e) => e.pass && e.chk.deflPass);
+      const grpPass = items.every((e) => e.pass);
 
       groupSummaryRows.push(`
         <tr>
@@ -277,7 +301,7 @@ export function buildSteelFullCalcReportHTML(params: {
             Muy: worst.forces.Muy,
             Vu: worst.forces.Vu,
             chk: worst.chk,
-            passAll: worst.pass && worst.chk.deflPass,
+            passAll: worst.pass,
           })
         );
       }
@@ -287,9 +311,9 @@ export function buildSteelFullCalcReportHTML(params: {
     for (const grp of orderedGroups) {
       const items = trussResult.memberResults.filter((m) => m.group === grp);
       if (items.length === 0) continue;
-      const worst: TrussMemberResult = items.reduce((w, m) => (m.dc > w.dc ? m : w), items[0]);
+      const worst: TrussMemberResult = pickWorst(items);
       const totalLen = items.reduce((s, m) => s + m.L, 0) * trussModel.inp.nBays;
-      const grpPass = items.every((m) => m.pass);
+      const grpPass = items.every((m) => m.pass) && (trussResult.deflPass || (grp !== 'tc' && grp !== 'bc'));
 
       groupSummaryRows.push(`
         <tr>
@@ -361,6 +385,10 @@ export function buildSteelFullCalcReportHTML(params: {
     )
     .join('');
 
+  const loadWarnings = getLoadWarnings(inp)
+    .map((w) => `<div style="color:#be123c;font-weight:700;">คำเตือน: ${esc(w.th)}</div>`)
+    .join('');
+
   const dlTotalSurf = inp.dlRoof + inp.dlCeil;
   const lrProj = inp.ll * cosS;
   const wpSurf = inp.wl * 0.6;
@@ -428,9 +456,9 @@ export function buildSteelFullCalcReportHTML(params: {
             <td>
               ${
                 isRoof && roofModel
-                  ? `ทรงหลังคา <strong>${esc(roofModel.inp.roofType.toUpperCase())}</strong> · กว้าง×ยาว = <strong>${roofModel.inp.W} × ${roofModel.inp.L} ม.</strong> · ความชัน ${roofModel.inp.slopeDeg}° · ชายคายื่นรอบด้าน ${roofModel.inp.oh} ม. · แอดจันทัน ${roofModel.inp.rafSp} ม. · แอดแป ${roofModel.inp.purSp} ม. (${roofModel.nodes.length} โหนด, ${roofModel.elems.length} ชิ้นส่วน, ${roofModel.supports.length} หัวเสา)`
+                  ? `ทรงหลังคา <strong>${esc(roofModel.inp.roofType.toUpperCase())}</strong> · กว้าง×ยาว = <strong>${num(roofModel.inp.W)} × ${num(roofModel.inp.L)} ม.</strong> · ความชัน ${num(roofModel.inp.slopeDeg)}° · ชายคายื่นรอบด้าน ${num(roofModel.inp.oh)} ม. · แอดจันทัน ${num(roofModel.inp.rafSp)} ม. · แอดแป ${num(roofModel.inp.purSp)} ม. (${roofModel.nodes.length} โหนด, ${roofModel.elems.length} ชิ้นส่วน, ${roofModel.supports.length} หัวเสา)`
                   : trussModel
-                  ? `โครงถัก <strong>${esc(trussModel.inp.type.toUpperCase())}</strong> (${esc(trussModel.inp.modelMode)}) · ช่วง Span = <strong>${trussModel.inp.span} ม.</strong> · สูง Rise = <strong>${trussModel.inp.rise} ม.</strong> · ชายคา ${trussModel.inp.oh} ม. · จำนวน ${trussModel.inp.nBays} โครง (ระยะห่าง ${trussModel.inp.spacing} ม.)`
+                  ? `โครงถัก <strong>${esc(trussModel.inp.type.toUpperCase())}</strong> (${esc(trussModel.inp.modelMode)}) · ช่วง Span = <strong>${num(trussModel.inp.span)} ม.</strong> · สูง Rise = <strong>${num(trussModel.inp.rise)} ม.</strong> · ชายคา ${num(trussModel.inp.oh)} ม. · จำนวน ${num(trussModel.inp.nBays)} โครง (ระยะห่าง ${num(trussModel.inp.spacing)} ม.)`
                   : ''
               }
             </td>
@@ -439,7 +467,7 @@ export function buildSteelFullCalcReportHTML(params: {
             <th>เสถียรภาพ 3D FEM &amp; สรุปผล</th>
             <td>
               ${badge(stability.isStable, 'STABLE', 'WARNING')} &nbsp;
-              Max D/C = <strong>${maxDC.toFixed(2)}</strong> ${badge(maxDC <= 1.0)} ·
+              Max D/C = <strong>${maxDC.toFixed(2)}</strong> ${badge(allPass)}${failNote} ·
               น้ำหนักเหล็กรวม = <strong>${exchange.totals.totalSteelWeightKg.toFixed(1)} kg</strong> ·
               แรงลงหัวเสารวม (SLS) = <strong>${exchange.totals.totalServiceDownKgf.toFixed(0)} kgf</strong>
             </td>
@@ -449,9 +477,10 @@ export function buildSteelFullCalcReportHTML(params: {
 
       <div class="a4-sec-title">2. น้ำหนักบรรทุกออกแบบและสมการรวมแรง (Design Loads &amp; Combinations — กฎกระทรวง พ.ศ. 2566 / วสท.)</div>
       <div class="calc-eq-box">
-        <div class="calc-eq-line">${tex(`\\text{Dead Load (พื้นผิวหลังคา): } w_D = DL_{\\text{roof}} + DL_{\\text{ceil}} = ${inp.dlRoof} + ${inp.dlCeil} = \\mathbf{${dlTotalSurf.toFixed(1)}\\text{ kg/m}^2} \\; (+\\text{น้ำหนักเหล็กจริงอัตโนมัติใน 3D FEM})`)}</div>
-        <div class="calc-eq-line">${tex(`\\text{Roof Live Load (ฉายแนวนอน): } w_{Lr} = L_r \\cos\\theta = ${inp.ll} \\times \\cos(${slopeDeg.toFixed(1)}^\\circ) = \\mathbf{${lrProj.toFixed(1)}\\text{ kg/m}^2}`)}</div>
+        <div class="calc-eq-line">${tex(`\\text{Dead Load (พื้นผิวหลังคา): } w_D = DL_{\\text{roof}} + DL_{\\text{ceil}} = ${num(inp.dlRoof)} + ${num(inp.dlCeil)} = \\mathbf{${dlTotalSurf.toFixed(1)}\\text{ kg/m}^2} \\; (+\\text{น้ำหนักเหล็กจริงอัตโนมัติใน 3D FEM})`)}</div>
+        <div class="calc-eq-line">${tex(`\\text{Roof Live Load (ฉายแนวนอน): } w_{Lr} = L_r \\cos\\theta = ${num(inp.ll)} \\times \\cos(${slopeDeg.toFixed(1)}^\\circ) = \\mathbf{${lrProj.toFixed(1)}\\text{ kg/m}^2}`)}</div>
         <div class="calc-eq-line">${tex(`\\text{Wind Load (ตั้งฉากผืนหลังคา): } w_{W+} = 0.60 W_L = \\mathbf{${wpSurf.toFixed(1)}\\text{ kg/m}^2}\\;(\\text{แรงกด}),\\quad w_{W-} = -0.85 W_L = \\mathbf{-${wmSurf.toFixed(1)}\\text{ kg/m}^2}\\;(\\text{แรงดูด Uplift})`)}</div>
+        ${loadWarnings}
       </div>
 
       <div class="table-scroll">

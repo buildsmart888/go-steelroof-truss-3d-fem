@@ -100,6 +100,8 @@ export interface RoofElement {
   isOverhang?: boolean;
   /** Unbraced length about weak axis in meters (e.g., purlin spacing on rafters) */
   unbracedLbM?: number;
+  /** Length over which service deflection is measured (m): whole member between real supports */
+  deflSpanM?: number;
   /** Optional roof slope surface normal unit vector for normal wind pressure */
   roofNormal?: [number, number, number];
 }
@@ -155,6 +157,7 @@ export interface AiscCheckResult {
   Lbx: number; // cm
   Lby: number; // cm
   Lspan: number; // m
+  deflSpanM: number; // m
   compact: 'Compact' | 'Non-compact' | 'Slender';
   bt: number;
   lp: number;
@@ -211,6 +214,8 @@ export interface RoofAnalysisResult {
   reactionsByCase: Record<string, Record<string, { Rx: number; Ry: number; Rz: number }>>;
   bmdByCase: Record<string, number[][]>;
   maxDC: number;
+  /** Stable, and every member passes strength, slenderness and deflection */
+  allPass: boolean;
   totalWeightKg: number;
 }
 
@@ -294,6 +299,8 @@ export interface TrussAnalysisResult {
   dispByCase: Record<string, Float64Array>;
   reactByCase: Record<string, { left: { Rx: number; Rz: number }; right: { Rx: number; Rz: number } }>;
   maxDC: number;
+  /** Stable, every member passes, and truss deflection is within limit */
+  allPass: boolean;
   weightOne: number;
   weightTotal: number;
   deflCm: number;
@@ -313,6 +320,8 @@ export interface TrussGroupRecommendation {
 
 export interface SuiteProjectState {
   version: string;
+  /** Calculation engine revision (see ENGINE_REV); absent in projects saved before it existed */
+  engineRev?: number;
   module: 'roof' | 'truss';
   roofInp: RoofInputs;
   trussInp: TrussInputs;

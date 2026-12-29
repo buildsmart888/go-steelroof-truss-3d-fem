@@ -17,7 +17,7 @@ Standard JSON contract for transferring column-head / eave support reactions fro
   "schema": "buildsmart.roof-reactions.v1",
   "exportedAt": "2026-12-25T10:00:00.000Z",
   "sourceApp": "go-steelroof-truss-3d-fem",
-  "sourceVersion": "0.2.0",
+  "sourceVersion": "0.1.0",
   "module": "roof",
   "projectName": "Hip Roof 8x12m",
   "designStandard": {

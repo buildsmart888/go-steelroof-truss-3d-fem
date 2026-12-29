@@ -257,7 +257,7 @@ describe('DXF & BOQ Exporters Verification', () => {
   });
 });
 
-describe('v0.9.8 Parity: All 6 Roof Shapes, 3D Purlins, Auto-Pass & IFC4 BIM', () => {
+describe('Parity: All 6 Roof Shapes, 3D Purlins, Auto-Pass & IFC4 BIM', () => {
   it('builds complete Hip roof with end/side jack rafters and 3D purlins cleanly connected and stable', () => {
     const model = buildRoofModel({ ...BASE_ROOF_INPUT, roofType: 'hip', enablePurlin: true, purSp: 1.0 });
     const res = solve3DFEM(model);

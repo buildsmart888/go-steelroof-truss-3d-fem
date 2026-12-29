@@ -1,0 +1,251 @@
+import type { RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
+import { APP_VERSION, ENGINE_REV } from '../version';
+import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SEC_MAP } from './sections';
+
+/** Everything that enters the app from a file, the cloud or local storage passes through this module. */
+
+export interface NumLimit {
+  min: number;
+  max: number;
+  int?: boolean;
+}
+
+const LOAD: NumLimit = { min: 0, max: 1000 };
+
+export const ROOF_LIMITS = {
+  W: { min: 3, max: 40 },
+  L: { min: 4, max: 80 },
+  wingW: { min: 2.5, max: 40 },
+  wingL: { min: 3, max: 40 },
+  manilaRatio: { min: 30, max: 80 },
+  slopeDeg: { min: 5, max: 55 },
+  oh: { min: 0, max: 3 },
+  rafSp: { min: 0.6, max: 4 },
+  colSp: { min: 2, max: 12 },
+  purSp: { min: 0.4, max: 3 },
+  dlRoof: LOAD,
+  dlCeil: LOAD,
+  ll: LOAD,
+  wl: LOAD,
+} satisfies Partial<Record<keyof RoofInputs, NumLimit>>;
+
+export const TRUSS_LIMITS = {
+  span: { min: 4, max: 60 },
+  rise: { min: 0.5, max: 15 },
+  edgeH: { min: 0, max: 6 },
+  curveTop: { min: 0, max: 10 },
+  curveBot: { min: 0, max: 10 },
+  panels: { min: 4, max: 20, int: true },
+  oh: { min: 0, max: 3 },
+  spacing: { min: 1, max: 12 },
+  nBays: { min: 1, max: 20, int: true },
+  dlRoof: LOAD,
+  dlCeil: LOAD,
+  ll: LOAD,
+  wl: LOAD,
+  ptTop: { min: 0, max: 20000 },
+  ptBot: { min: 0, max: 20000 },
+} satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
+
+/** Above this many members a solve would freeze the page for several seconds. */
+export const MAX_ROOF_MEMBERS = 6000;
+
+export const INITIAL_ROOF: RoofInputs = {
+  projectName: 'Hip Roof 8x12m',
+  engineer: '',
+  licenseNo: '',
+  roofType: 'hip',
+  W: 8.0,
+  L: 12.0,
+  wingW: 4.0,
+  wingL: 5.0,
+  manilaRatio: 60,
+  slopeDeg: 25,
+  oh: 0.8,
+  rafSp: 1.2,
+  colSp: 4.0,
+  enablePurlin: true,
+  purSp: 1.0,
+  diagStrut: false,
+  method: 'LRFD',
+  loadCode: 'thai2566',
+  steelGrade: 'SS400',
+  dlRoof: 10,
+  dlCeil: 15,
+  ll: 50,
+  wl: 60,
+  sections: { ...DEFAULT_ROOF_SECS },
+  memberOverrides: {},
+};
+
+export const INITIAL_TRUSS: TrussInputs = {
+  projectName: 'Pratt Truss 12m',
+  engineer: '',
+  licenseNo: '',
+  type: 'pratt',
+  modelMode: 'frame',
+  support: 'pin-roller',
+  span: 12.0,
+  rise: 2.0,
+  edgeH: 0.5,
+  curveTop: 0,
+  curveBot: 0,
+  panels: 8,
+  oh: 0.6,
+  spacing: 4.0,
+  nBays: 4,
+  method: 'LRFD',
+  loadCode: 'thai2566',
+  steelGrade: 'SS400',
+  dlRoof: 10,
+  dlCeil: 15,
+  ll: 50,
+  wl: 60,
+  ptTop: 0,
+  ptBot: 0,
+  sections: { ...DEFAULT_TRUSS_SECS },
+};
+
+type Raw = Record<string, unknown>;
+const asObj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
+
+const toNum = (v: unknown): number =>
+  typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+
+export function clampNum(v: number, lim: NumLimit): number {
+  const c = Math.min(lim.max, Math.max(lim.min, v));
+  return lim.int ? Math.round(c) : c;
+}
+
+const text = (v: unknown, fallback: string, max = 160): string => (typeof v === 'string' ? v.slice(0, max) : fallback);
+
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
+  allowed.includes(v as T) ? (v as T) : fallback;
+
+/** Copies limited numeric fields; records every field whose stored value had to change. */
+function readNumbers<T extends object>(raw: Raw, base: T, limits: Record<string, NumLimit>, issues: string[]): T {
+  const out = { ...base } as Raw;
+  for (const [key, lim] of Object.entries(limits)) {
+    if (raw[key] === undefined || raw[key] === null) continue;
+    const n = toNum(raw[key]);
+    if (!Number.isFinite(n)) {
+      issues.push(key);
+      continue;
+    }
+    const c = clampNum(n, lim);
+    if (c !== n) issues.push(key);
+    out[key] = c;
+  }
+  return out as T;
+}
+
+function readSections<T extends Record<string, string>>(raw: unknown, base: T, issues: string[]): T {
+  const src = asObj(raw);
+  const out: Record<string, string> = { ...base };
+  for (const key of Object.keys(base)) {
+    const v = src[key];
+    if (v === undefined) continue;
+    if (typeof v === 'string' && Object.hasOwn(SEC_MAP, v)) out[key] = v;
+    else issues.push(`sections.${key}`);
+  }
+  return out as T;
+}
+
+export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofInputs {
+  const raw = asObj(rawIn);
+  const base = INITIAL_ROOF;
+  const out = readNumbers(raw, base, ROOF_LIMITS, issues);
+  out.projectName = text(raw.projectName, base.projectName ?? '');
+  out.engineer = text(raw.engineer, '');
+  out.licenseNo = text(raw.licenseNo, '');
+  out.roofType = oneOf(raw.roofType, ['leanto', 'gable', 'hip', 'manila', 'L', 'T'] as const, base.roofType);
+  out.method = oneOf(raw.method, ['LRFD', 'ASD'] as const, base.method);
+  out.loadCode = oneOf(raw.loadCode, ['thai2566', 'aisc', 'both'] as const, base.loadCode);
+  out.steelGrade = oneOf(raw.steelGrade, ['SS400', 'A36', 'SS490', 'SM490'] as const, base.steelGrade);
+  out.enablePurlin = typeof raw.enablePurlin === 'boolean' ? raw.enablePurlin : base.enablePurlin;
+  out.diagStrut = typeof raw.diagStrut === 'boolean' ? raw.diagStrut : base.diagStrut;
+  out.sections = readSections(raw.sections, DEFAULT_ROOF_SECS, issues);
+
+  out.memberOverrides = {};
+  for (const [id, sec] of Object.entries(asObj(raw.memberOverrides))) {
+    if (/^[A-Z]{2}\d{1,5}$/.test(id) && typeof sec === 'string' && Object.hasOwn(SEC_MAP, sec)) out.memberOverrides[id] = sec;
+    else issues.push('memberOverrides');
+  }
+
+  const inPlan = (n: number) => Number.isFinite(n) && Math.abs(n) <= 1e5;
+  const origin = asObj(raw.planOrigin);
+  if (inPlan(toNum(origin.x)) && inPlan(toNum(origin.y))) {
+    out.planOrigin = { x: toNum(origin.x), y: toNum(origin.y) };
+  }
+  if (Array.isArray(raw.customSupports)) {
+    const cols = raw.customSupports.slice(0, 500).map(asObj);
+    const good = cols.filter((c) => inPlan(toNum(c.x)) && inPlan(toNum(c.y)));
+    if (good.length !== raw.customSupports.length) issues.push('customSupports');
+    out.customSupports = good.map((c, i) => ({
+      id: text(c.id, `C${i + 1}`, 40),
+      label: text(c.label, text(c.id, `C${i + 1}`, 40), 40),
+      x: toNum(c.x),
+      y: toNum(c.y),
+    }));
+    out.importedFromLabel = text(raw.importedFromLabel, '');
+  }
+  return out;
+}
+
+export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): TrussInputs {
+  const raw = asObj(rawIn);
+  const base = INITIAL_TRUSS;
+  const out = readNumbers(raw, base, TRUSS_LIMITS, issues);
+  out.projectName = text(raw.projectName, base.projectName ?? '');
+  out.engineer = text(raw.engineer, '');
+  out.licenseNo = text(raw.licenseNo, '');
+  out.type = oneOf(
+    raw.type,
+    ['pratt', 'howe', 'warren', 'fink', 'flat-pratt', 'mono', 'arch', 'scissors'] as const,
+    base.type
+  );
+  out.modelMode = oneOf(raw.modelMode, ['truss', 'frame'] as const, base.modelMode);
+  out.support = oneOf(raw.support, ['pin-roller', 'pin-pin'] as const, base.support);
+  out.method = oneOf(raw.method, ['LRFD', 'ASD'] as const, base.method);
+  out.loadCode = oneOf(raw.loadCode, ['thai2566', 'aisc', 'both'] as const, base.loadCode);
+  out.steelGrade = oneOf(raw.steelGrade, ['SS400', 'A36', 'SS490', 'SM490'] as const, base.steelGrade);
+  out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
+  return out;
+}
+
+/** Upper-bound member count, computed without building the model. */
+export function estimateRoofMembers(inp: RoofInputs): number {
+  const wing = inp.roofType === 'L' || inp.roofType === 'T' ? (inp.wingW ?? 4) * (inp.wingL ?? 5) : 0;
+  const area = (inp.W + 2 * inp.oh) * (inp.L + 2 * inp.oh) + wing;
+  const cos = Math.cos((inp.slopeDeg * Math.PI) / 180);
+  const cell = Math.max(0.6, inp.rafSp) * (inp.enablePurlin ? Math.max(0.5, inp.purSp) * cos : 2);
+  return Math.round((2.2 * area) / cell);
+}
+
+export interface ParsedProject {
+  state: SuiteProjectState;
+  /** Fields that were invalid or out of range and have been replaced */
+  issues: string[];
+  /** The project was last calculated by an engine revision with different results */
+  needsRecheck: boolean;
+}
+
+export function parseProjectState(rawIn: unknown): ParsedProject {
+  const raw = asObj(rawIn);
+  const issues: string[] = [];
+  const roofInp = sanitizeRoofInputs(raw.roofInp, issues);
+  if (estimateRoofMembers(roofInp) > MAX_ROOF_MEMBERS) {
+    throw new Error('แบบจำลองหลังคาใหญ่เกินไป กรุณาเพิ่มระยะจันทันหรือระยะแปในไฟล์ก่อนเปิด');
+  }
+  return {
+    state: {
+      version: APP_VERSION,
+      engineRev: ENGINE_REV,
+      module: raw.module === 'truss' ? 'truss' : 'roof',
+      roofInp,
+      trussInp: sanitizeTrussInputs(raw.trussInp, issues),
+    },
+    issues: [...new Set(issues)],
+    needsRecheck: raw.engineRev !== ENGINE_REV,
+  };
+}

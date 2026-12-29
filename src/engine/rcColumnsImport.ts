@@ -44,16 +44,26 @@ export function parseRcTopColumnsJSON(raw: string): RcTopColumnsV1 {
   if (!Array.isArray(obj.columns) || obj.columns.length < 2) {
     throw new Error('ต้องมีพิกัดเสาอย่างน้อย 2 ต้นในไฟล์ rc-columns.v1.json');
   }
-  const xs = obj.columns.map((c) => c.x);
-  const ys = obj.columns.map((c) => c.y);
-  const planBounds = obj.planBounds || {
-    minX: Math.min(...xs),
-    minY: Math.min(...ys),
-    maxX: Math.max(...xs),
-    maxY: Math.max(...ys),
-  };
+  const isCoord = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e5;
+  const columns = obj.columns.map((c, i): RcColumnImportItem => {
+    if (!c || !isCoord(c.x) || !isCoord(c.y)) {
+      throw new Error(`พิกัดเสาลำดับที่ ${i + 1} ไม่ใช่ตัวเลขที่ถูกต้อง`);
+    }
+    const id = String(c.id ?? `C${i + 1}`).slice(0, 40);
+    return { ...c, id, label: String(c.label ?? id).slice(0, 40), x: c.x, y: c.y };
+  });
+  const xs = columns.map((c) => c.x);
+  const ys = columns.map((c) => c.y);
+  const b = obj.planBounds;
+  const planBounds =
+    b && isCoord(b.minX) && isCoord(b.minY) && isCoord(b.maxX) && isCoord(b.maxY) && b.maxX > b.minX && b.maxY > b.minY
+      ? b
+      : { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
   return {
     ...(obj as RcTopColumnsV1),
+    projectName: String(obj.projectName ?? 'RC-FloorFEM').slice(0, 120),
+    storeyName: String(obj.storeyName ?? '-').slice(0, 40),
+    columns,
     planBounds,
   };
 }

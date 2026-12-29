@@ -411,7 +411,7 @@ export const StatusIssuesModal: React.FC<{
 
   const failing =
     module === 'roof'
-      ? roofElems.filter((e) => !e.pass || !e.chk.deflPass).sort((a, b) => b.dc - a.dc)
+      ? roofElems.filter((e) => !e.pass).sort((a, b) => b.dc - a.dc)
       : trussMems.filter((m) => !m.pass).sort((a, b) => b.dc - a.dc);
 
   return (
@@ -434,7 +434,7 @@ export const StatusIssuesModal: React.FC<{
           {stabilityWarnings.length > 0 && (
             <div className="warn-box">{stabilityWarnings.join(' · ')}</div>
           )}
-          {failing.length === 0 ? (
+          {failing.length === 0 && stabilityWarnings.length > 0 ? null : failing.length === 0 ? (
             <div style={{ padding: 18, textAlign: 'center', color: 'var(--pass-fg)', fontWeight: 700 }}>
               {tr('ทุกชิ้นส่วนผ่านเกณฑ์กำลังรับแรงและการแอ่นตัวตาม AISC 360-22 เรียบร้อยแล้ว', 'All members pass AISC 360-22 strength and deflection checks.')}
             </div>
@@ -505,7 +505,7 @@ export const MemberInspectorModal: React.FC<{
   const id = roofElem ? roofElem.id : trussMem!.id;
   const secId = roofElem ? roofElem.secId : trussMem!.secId;
   const dc = roofElem ? roofElem.dc : trussMem!.dc;
-  const pass = roofElem ? roofElem.pass && roofElem.chk.deflPass : trussMem!.pass;
+  const pass = roofElem ? roofElem.pass : trussMem!.pass;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>

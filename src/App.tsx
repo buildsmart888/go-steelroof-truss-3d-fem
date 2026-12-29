@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
+import { NumberInput } from './components/NumberInput';
 import PlanCanvas2D from './components/PlanCanvas2D';
 import ReportA4 from './components/ReportA4';
 import {
@@ -41,7 +42,18 @@ import {
 } from './engine/fem3dSolver';
 import { generateSteelIFC4 } from './engine/ifcExporter';
 import { parseRcTopColumnsJSON } from './engine/rcColumnsImport';
-import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SECTIONS } from './engine/sections';
+import { getLoadWarnings } from './engine/loadLimits';
+import {
+  estimateRoofMembers,
+  INITIAL_ROOF,
+  INITIAL_TRUSS,
+  MAX_ROOF_MEMBERS,
+  parseProjectState,
+  ROOF_LIMITS,
+  TRUSS_LIMITS,
+  type ParsedProject,
+} from './engine/projectSchema';
+import { SECTIONS } from './engine/sections';
 import {
   autoOptimizeTrussSections,
   buildTrussModel,
@@ -64,96 +76,26 @@ import type {
   ToastMessage,
   TrussInputs,
 } from './types/steel';
-import { APP_VERSION } from './version';
+import { APP_VERSION, ENGINE_REV } from './version';
 
 const AUTOSAVE_KEY = 'go_steelroof_autosave_v098';
 const MAX_HISTORY = 40;
 
-const INITIAL_ROOF: RoofInputs = {
-  projectName: 'Hip Roof 8x12m',
-  engineer: '',
-  licenseNo: '',
-  roofType: 'hip',
-  W: 8.0,
-  L: 12.0,
-  wingW: 4.0,
-  wingL: 5.0,
-  manilaRatio: 60,
-  slopeDeg: 25,
-  oh: 0.8,
-  rafSp: 1.2,
-  colSp: 4.0,
-  enablePurlin: true,
-  purSp: 1.0,
-  diagStrut: false,
-  method: 'LRFD',
-  loadCode: 'thai2566',
-  steelGrade: 'SS400',
-  dlRoof: 10,
-  dlCeil: 15,
-  ll: 30,
-  wl: 50,
-  sections: { ...DEFAULT_ROOF_SECS },
-  memberOverrides: {},
-};
-
-const INITIAL_TRUSS: TrussInputs = {
-  projectName: 'Pratt Truss 12m',
-  engineer: '',
-  licenseNo: '',
-  type: 'pratt',
-  modelMode: 'frame',
-  support: 'pin-roller',
-  span: 12.0,
-  rise: 2.0,
-  edgeH: 0.5,
-  curveTop: 0,
-  curveBot: 0,
-  panels: 8,
-  oh: 0.6,
-  spacing: 4.0,
-  nBays: 4,
-  method: 'LRFD',
-  loadCode: 'thai2566',
-  steelGrade: 'SS400',
-  dlRoof: 10,
-  dlCeil: 15,
-  ll: 30,
-  wl: 50,
-  ptTop: 0,
-  ptBot: 0,
-  sections: { ...DEFAULT_TRUSS_SECS },
-};
-
 const DEFAULT_STATE: SuiteProjectState = {
   version: APP_VERSION,
+  engineRev: ENGINE_REV,
   module: 'roof',
   roofInp: INITIAL_ROOF,
   trussInp: INITIAL_TRUSS,
 };
 
-function loadInitialState(): SuiteProjectState {
+function loadInitialState(): ParsedProject {
+  const fresh: ParsedProject = { state: DEFAULT_STATE, issues: [], needsRecheck: false };
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (!raw) return DEFAULT_STATE;
-    const parsed = JSON.parse(raw) as Partial<SuiteProjectState>;
-    return {
-      version: APP_VERSION,
-      module: parsed.module === 'truss' ? 'truss' : 'roof',
-      roofInp: {
-        ...INITIAL_ROOF,
-        ...(parsed.roofInp || {}),
-        sections: { ...DEFAULT_ROOF_SECS, ...(parsed.roofInp?.sections || {}) },
-        memberOverrides: parsed.roofInp?.memberOverrides || {},
-      },
-      trussInp: {
-        ...INITIAL_TRUSS,
-        ...(parsed.trussInp || {}),
-        sections: { ...DEFAULT_TRUSS_SECS, ...(parsed.trussInp?.sections || {}) },
-      },
-    };
+    return raw ? parseProjectState(JSON.parse(raw)) : fresh;
   } catch {
-    return DEFAULT_STATE;
+    return fresh;
   }
 }
 
@@ -173,6 +115,8 @@ export default function App() {
   const isMobile = useIsMobile();
   const { tr } = useI18n();
 
+  const [boot] = useState(loadInitialState);
+
   // Undo / Redo state stack for SuiteProjectState
   const [history, setHistory] = useState<{
     past: SuiteProjectState[];
@@ -180,11 +124,13 @@ export default function App() {
     future: SuiteProjectState[];
   }>(() => ({
     past: [],
-    present: loadInitialState(),
+    present: boot.state,
     future: [],
   }));
 
   const { module, roofInp, trussInp } = history.present;
+  const presentRef = useRef(history.present);
+  presentRef.current = history.present;
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
 
@@ -218,7 +164,36 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-3), { id, text, type }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
+    }, type === 'warn' || type === 'error' ? 8000 : 3400);
+  }, []);
+
+  // Tell the user when an opened project had bad values or was calculated by an engine with different results
+  const reportOpenIssues = useCallback(
+    (p: ParsedProject) => {
+      if (p.needsRecheck) {
+        pushToast(
+          tr(
+            'โครงการนี้คำนวณด้วยระบบคำนวณรุ่นก่อนแก้ไข ผลเปลี่ยนแล้ว กรุณาตรวจ D/C และแรงหัวเสาอีกครั้ง',
+            'This project was calculated by an earlier engine. Results have changed: please recheck D/C and reactions.'
+          ),
+          'warn'
+        );
+      }
+      if (p.issues.length > 0) {
+        pushToast(
+          tr(
+            `ค่าในไฟล์ไม่ถูกต้องหรือเกินช่วง ระบบปรับให้แล้ว: ${p.issues.join(', ')}`,
+            `Invalid or out-of-range values were replaced: ${p.issues.join(', ')}`
+          ),
+          'warn'
+        );
+      }
+    },
+    [pushToast, tr]
+  );
+  useEffect(() => {
+    reportOpenIssues(boot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Commit state change into undo/redo stack
@@ -234,12 +209,24 @@ export default function App() {
 
   const updateRoof = useCallback(
     (patch: Partial<RoofInputs> | ((prev: RoofInputs) => RoofInputs)) => {
+      const cur = presentRef.current.roofInp;
+      const next = typeof patch === 'function' ? patch(cur) : { ...cur, ...patch };
+      if (estimateRoofMembers(next) > MAX_ROOF_MEMBERS) {
+        pushToast(
+          tr(
+            `แบบจำลองจะมีชิ้นส่วนเกิน ${MAX_ROOF_MEMBERS} ชิ้น กรุณาเพิ่มระยะจันทันหรือระยะแปก่อน`,
+            `Model would exceed ${MAX_ROOF_MEMBERS} members. Increase rafter or purlin spacing first.`
+          ),
+          'warn'
+        );
+        return;
+      }
       commitState((s) => ({
         ...s,
         roofInp: typeof patch === 'function' ? patch(s.roofInp) : { ...s.roofInp, ...patch },
       }));
     },
-    [commitState]
+    [commitState, pushToast, tr]
   );
 
   const updateTruss = useCallback(
@@ -333,23 +320,31 @@ export default function App() {
   const activeBoq = module === 'roof' ? roofRun.boq : trussRun.boq;
 
   const statusSummary = useMemo(() => {
-    if (module === 'roof') {
-      const failCount = roofRun.result.elemResults.filter((e) => !e.pass || !e.chk.deflPass).length;
-      return {
-        allOk: failCount === 0 && roofRun.result.stability.isStable,
-        failCount,
-        maxDC: roofRun.result.maxDC,
-        isStable: roofRun.result.stability.isStable,
-      };
-    }
-    const failCount = trussRun.result.memberResults.filter((m) => !m.pass).length;
+    const res = module === 'roof' ? roofRun.result : trussRun.result;
+    const members: Array<{ pass: boolean }> =
+      module === 'roof' ? roofRun.result.elemResults : trussRun.result.memberResults;
+    const trussDeflFail = module === 'truss' && !trussRun.result.deflPass ? 1 : 0;
     return {
-      allOk: failCount === 0 && trussRun.result.stability.isStable && trussRun.result.deflPass,
-      failCount,
-      maxDC: trussRun.result.maxDC,
-      isStable: trussRun.result.stability.isStable,
+      allOk: res.allPass,
+      failCount: members.filter((m) => !m.pass).length + trussDeflFail,
+      maxDC: res.maxDC,
+      isStable: res.stability.isStable,
     };
   }, [module, roofRun, trussRun]);
+
+  const activeWarnings = useMemo(() => {
+    const list = [...activeStability.warnings];
+    if (module === 'truss' && activeStability.isStable && !trussRun.result.deflPass) {
+      const { deflCm, deflAllowCm } = trussRun.result;
+      list.push(
+        tr(
+          `โครงถักแอ่นตัว ${deflCm.toFixed(2)} ซม. เกิน L/240 = ${deflAllowCm.toFixed(2)} ซม.`,
+          `Truss deflection ${deflCm.toFixed(2)} cm exceeds L/240 = ${deflAllowCm.toFixed(2)} cm`
+        )
+      );
+    }
+    return list;
+  }, [activeStability, module, trussRun, tr]);
 
   const selectedRoofElem = useMemo(
     () => (module === 'roof' && selectedId ? roofRun.result.elemResults.find((e) => e.id === selectedId) ?? null : null),
@@ -371,8 +366,10 @@ export default function App() {
               `Auto-Pass ปรับหน้าตัด ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
               `Auto-Pass updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
             )
-          : tr('หน้าตัดโครงหลังคาทุกกลุ่มผ่านเกณฑ์อยู่แล้ว', 'All roof groups already pass AISC 360-22'),
-        opt.maxDC <= 1.0 ? 'success' : 'warn'
+          : opt.allPass
+          ? tr('หน้าตัดโครงหลังคาทุกกลุ่มผ่านเกณฑ์อยู่แล้ว', 'All roof groups already pass AISC 360-22')
+          : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับช่วงพาดหรือระยะเสา', 'Auto-Pass found no passing sections. Adjust spans or columns.'),
+        opt.allPass ? 'success' : 'warn'
       );
     } else {
       const opt = autoOptimizeTrussSections(trussInp);
@@ -383,8 +380,10 @@ export default function App() {
               `Auto-Pass โครงถักปรับ ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
               `Auto-Pass Truss updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
             )
-          : tr('หน้าตัดโครงถักทุกกลุ่มเหมาะสมและผ่านเกณฑ์อยู่แล้ว', 'All truss sections are already optimal'),
-        opt.maxDC <= 1.0 ? 'success' : 'warn'
+          : opt.allPass
+          ? tr('หน้าตัดโครงถักทุกกลุ่มเหมาะสมและผ่านเกณฑ์อยู่แล้ว', 'All truss sections are already optimal')
+          : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับความสูงโครงหรือช่วงพาด', 'Auto-Pass found no passing sections. Adjust rise or span.'),
+        opt.allPass ? 'success' : 'warn'
       );
     }
   }, [module, roofInp, trussInp, updateRoof, updateTruss, pushToast, tr]);
@@ -440,27 +439,21 @@ export default function App() {
 
   const handleLoadCloudProject = useCallback(
     (p: SteelCloudProject) => {
-      commitState(() => ({
-        version: APP_VERSION,
-        module: p.state.module || (p.appType === 'steel_truss' ? 'truss' : 'roof'),
-        roofInp: {
-          ...INITIAL_ROOF,
-          ...(p.state.roofInp || {}),
-          sections: { ...DEFAULT_ROOF_SECS, ...(p.state.roofInp?.sections || {}) },
-          memberOverrides: p.state.roofInp?.memberOverrides || {},
-        },
-        trussInp: {
-          ...INITIAL_TRUSS,
-          ...(p.state.trussInp || {}),
-          sections: { ...DEFAULT_TRUSS_SECS, ...(p.state.trussInp?.sections || {}) },
-        },
-      }));
+      let parsed: ParsedProject;
+      try {
+        parsed = parseProjectState({ ...p.state, module: p.state?.module || (p.appType === 'steel_truss' ? 'truss' : 'roof') });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'เปิดโครงการไม่สำเร็จ', 'error');
+        return;
+      }
+      commitState(() => parsed.state);
+      reportOpenIssues(parsed);
       setCloudProjectId(p.id);
       setSaveState('saved');
       setSelectedId(null);
       pushToast(tr(`เปิดโครงการ "${p.name}" แล้ว`, `Opened "${p.name}"`), 'success');
     },
-    [commitState, pushToast, tr]
+    [commitState, pushToast, reportOpenIssues, tr]
   );
 
   // Import / Export handlers
@@ -472,6 +465,18 @@ export default function App() {
         const { minX, minY, maxX, maxY } = parsed.planBounds;
         const W = Math.max(3, Number((maxX - minX).toFixed(3)));
         const L = Math.max(4, Number((maxY - minY).toFixed(3)));
+        if (
+          W > ROOF_LIMITS.W.max ||
+          L > ROOF_LIMITS.L.max ||
+          estimateRoofMembers({ ...presentRef.current.roofInp, W, L }) > MAX_ROOF_MEMBERS
+        ) {
+          throw new Error(
+            tr(
+              `ผังเสา ${W} × ${L} ม. ใหญ่เกินที่คำนวณได้ (สูงสุด ${ROOF_LIMITS.W.max} × ${ROOF_LIMITS.L.max} ม.) หรือระยะจันทัน/แปถี่เกินไป`,
+              `Column plan ${W} × ${L} m is too large (max ${ROOF_LIMITS.W.max} × ${ROOF_LIMITS.L.max} m) or rafter/purlin spacing is too fine`
+            )
+          );
+        }
         commitState((s) => ({
           ...s,
           module: 'roof',
@@ -561,25 +566,13 @@ export default function App() {
     async (file: File) => {
       try {
         const raw = await file.text();
-        const parsed = JSON.parse(raw) as Partial<SuiteProjectState>;
-        if (!parsed.roofInp && !parsed.trussInp) {
+        const json = JSON.parse(raw) as Partial<SuiteProjectState> | null;
+        if (!json || typeof json !== 'object' || (!json.roofInp && !json.trussInp)) {
           throw new Error(tr('ไม่ใช่ไฟล์โครงการ GO SteelRoof', 'Invalid project JSON file'));
         }
-        commitState(() => ({
-          version: APP_VERSION,
-          module: parsed.module === 'truss' ? 'truss' : 'roof',
-          roofInp: {
-            ...INITIAL_ROOF,
-            ...(parsed.roofInp || {}),
-            sections: { ...DEFAULT_ROOF_SECS, ...(parsed.roofInp?.sections || {}) },
-            memberOverrides: parsed.roofInp?.memberOverrides || {},
-          },
-          trussInp: {
-            ...INITIAL_TRUSS,
-            ...(parsed.trussInp || {}),
-            sections: { ...DEFAULT_TRUSS_SECS, ...(parsed.trussInp?.sections || {}) },
-          },
-        }));
+        const parsed = parseProjectState(json);
+        commitState(() => parsed.state);
+        reportOpenIssues(parsed);
         setCloudProjectId(undefined);
         setSelectedId(null);
         pushToast(tr('เปิดไฟล์โครงการเรียบร้อย', 'Opened project file'), 'success');
@@ -587,7 +580,7 @@ export default function App() {
         pushToast(err instanceof Error ? err.message : 'เปิดไฟล์ไม่สำเร็จ', 'error');
       }
     },
-    [commitState, pushToast, tr]
+    [commitState, pushToast, reportOpenIssues, tr]
   );
 
   const handlePrintA4 = useCallback(() => {
@@ -722,46 +715,22 @@ export default function App() {
         <div className="field-grid">
           <div>
             <label>{tr('กว้าง W (ม.)', 'Width W (m)')}</label>
-            <input
-              type="number"
-              step="0.5"
-              min={3}
-              value={roofInp.W}
-              onChange={(e) => updateRoof({ W: Math.max(3, Number(e.target.value) || 3) })}
-            />
+            <NumberInput step="0.5" value={roofInp.W} limits={ROOF_LIMITS.W} onCommit={(v) => updateRoof({ W: v })} />
           </div>
           <div>
             <label>{tr('ยาว L (ม.)', 'Length L (m)')}</label>
-            <input
-              type="number"
-              step="0.5"
-              min={4}
-              value={roofInp.L}
-              onChange={(e) => updateRoof({ L: Math.max(4, Number(e.target.value) || 4) })}
-            />
+            <NumberInput step="0.5" value={roofInp.L} limits={ROOF_LIMITS.L} onCommit={(v) => updateRoof({ L: v })} />
           </div>
 
           {(roofInp.roofType === 'L' || roofInp.roofType === 'T') && (
             <>
               <div>
                 <label>{tr('ปีกกว้าง Wing W (ม.)', 'Wing W (m)')}</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min={2.5}
-                  value={roofInp.wingW ?? 4}
-                  onChange={(e) => updateRoof({ wingW: Math.max(2.5, Number(e.target.value) || 4) })}
-                />
+                <NumberInput step="0.5" value={roofInp.wingW ?? 4} limits={ROOF_LIMITS.wingW} onCommit={(v) => updateRoof({ wingW: v })} />
               </div>
               <div>
                 <label>{tr('ปีกยาว Wing L (ม.)', 'Wing L (m)')}</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min={3}
-                  value={roofInp.wingL ?? 5}
-                  onChange={(e) => updateRoof({ wingL: Math.max(3, Number(e.target.value) || 5) })}
-                />
+                <NumberInput step="0.5" value={roofInp.wingL ?? 5} limits={ROOF_LIMITS.wingL} onCommit={(v) => updateRoof({ wingL: v })} />
               </div>
             </>
           )}
@@ -769,58 +738,25 @@ export default function App() {
           {roofInp.roofType === 'manila' && (
             <div style={{ gridColumn: '1 / -1' }}>
               <label>{tr('สัดส่วนจั่วมะนิลา (%)', 'Manila Gable Ratio (%)')}</label>
-              <input
-                type="number"
-                step="5"
-                min={30}
-                max={80}
-                value={roofInp.manilaRatio ?? 60}
-                onChange={(e) =>
-                  updateRoof({ manilaRatio: Math.max(30, Math.min(80, Number(e.target.value) || 60)) })
-                }
-              />
+              <NumberInput step="5" value={roofInp.manilaRatio ?? 60} limits={ROOF_LIMITS.manilaRatio} onCommit={(v) => updateRoof({ manilaRatio: v })} />
             </div>
           )}
 
           <div>
             <label>{tr('ความชัน (°)', 'Slope (°)')}</label>
-            <input
-              type="number"
-              min={5}
-              max={55}
-              value={roofInp.slopeDeg}
-              onChange={(e) => updateRoof({ slopeDeg: Math.max(5, Math.min(55, Number(e.target.value) || 25)) })}
-            />
+            <NumberInput value={roofInp.slopeDeg} limits={ROOF_LIMITS.slopeDeg} onCommit={(v) => updateRoof({ slopeDeg: v })} />
           </div>
           <div>
             <label>{tr('ชายคา OH (ม.)', 'Overhang (m)')}</label>
-            <input
-              type="number"
-              step="0.1"
-              min={0}
-              value={roofInp.oh}
-              onChange={(e) => updateRoof({ oh: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput step="0.1" value={roofInp.oh} limits={ROOF_LIMITS.oh} onCommit={(v) => updateRoof({ oh: v })} />
           </div>
           <div>
             <label>{tr('แอดจันทัน (ม.)', 'Rafter Sp (m)')}</label>
-            <input
-              type="number"
-              step="0.1"
-              min={0.6}
-              value={roofInp.rafSp}
-              onChange={(e) => updateRoof({ rafSp: Math.max(0.6, Number(e.target.value) || 1.2) })}
-            />
+            <NumberInput step="0.1" value={roofInp.rafSp} limits={ROOF_LIMITS.rafSp} onCommit={(v) => updateRoof({ rafSp: v })} />
           </div>
           <div>
             <label>{tr('แอดเสา (ม.)', 'Col Sp (m)')}</label>
-            <input
-              type="number"
-              step="0.5"
-              min={2}
-              value={roofInp.colSp}
-              onChange={(e) => updateRoof({ colSp: Math.max(2, Number(e.target.value) || 4) })}
-            />
+            <NumberInput step="0.5" value={roofInp.colSp} limits={ROOF_LIMITS.colSp} onCommit={(v) => updateRoof({ colSp: v })} />
           </div>
         </div>
 
@@ -835,13 +771,7 @@ export default function App() {
         {roofInp.enablePurlin && (
           <div style={{ marginBottom: 6 }}>
             <label>{tr('ระยะแอดแป (ม.)', 'Purlin Spacing (m)')}</label>
-            <input
-              type="number"
-              step="0.1"
-              min={0.4}
-              value={roofInp.purSp}
-              onChange={(e) => updateRoof({ purSp: Math.max(0.4, Number(e.target.value) || 1.0) })}
-            />
+            <NumberInput step="0.1" value={roofInp.purSp} limits={ROOF_LIMITS.purSp} onCommit={(v) => updateRoof({ purSp: v })} />
           </div>
         )}
         <label className="check-row">
@@ -880,41 +810,34 @@ export default function App() {
           </div>
           <div>
             <label>DL มุง (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={roofInp.dlRoof}
-              onChange={(e) => updateRoof({ dlRoof: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={roofInp.dlRoof} limits={ROOF_LIMITS.dlRoof} onCommit={(v) => updateRoof({ dlRoof: v })} />
           </div>
           <div>
             <label>DL ฝ้า (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={roofInp.dlCeil}
-              onChange={(e) => updateRoof({ dlCeil: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={roofInp.dlCeil} limits={ROOF_LIMITS.dlCeil} onCommit={(v) => updateRoof({ dlCeil: v })} />
           </div>
           <div>
             <label>Lr จร (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={roofInp.ll}
-              onChange={(e) => updateRoof({ ll: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={roofInp.ll} limits={ROOF_LIMITS.ll} onCommit={(v) => updateRoof({ ll: v })} />
           </div>
           <div>
             <label>WL ลม (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={roofInp.wl}
-              onChange={(e) => updateRoof({ wl: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={roofInp.wl} limits={ROOF_LIMITS.wl} onCommit={(v) => updateRoof({ wl: v })} />
           </div>
         </div>
+
+        {getLoadWarnings(roofInp).map((w) => (
+          <div key={w.field} className="warn-box" role="alert" style={{ marginBottom: 6, fontSize: 11 }}>
+            {tr(w.th, w.en)}
+          </div>
+        ))}
+        {roofInp.loadCode !== 'thai2566' && (
+          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+            {roofInp.loadCode === 'aisc'
+              ? tr('WL ใช้เป็นแรงลมระดับกำลัง (strength-level) ตาม ASCE 7', 'WL is taken as strength-level wind per ASCE 7')
+              : tr('WL ใช้เป็นแรงลมระดับใช้งานตามกฎกระทรวง ชุด ASCE 7 คูณ 1.6 ให้แล้ว', 'WL is taken as service-level wind; the ASCE 7 set applies 1.6 automatically')}
+          </div>
+        )}
 
         <div className="sec-heading">{tr('4. หน้าตัดเหล็กรูปพรรณ', '4. Steel Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1020,64 +943,27 @@ export default function App() {
           </div>
           <div>
             <label>Span (ม.)</label>
-            <input
-              type="number"
-              step="1"
-              min={4}
-              value={trussInp.span}
-              onChange={(e) => updateTruss({ span: Math.max(4, Number(e.target.value) || 4) })}
-            />
+            <NumberInput step="1" value={trussInp.span} limits={TRUSS_LIMITS.span} onCommit={(v) => updateTruss({ span: v })} />
           </div>
           <div>
             <label>Rise (ม.)</label>
-            <input
-              type="number"
-              step="0.2"
-              min={0.5}
-              value={trussInp.rise}
-              onChange={(e) => updateTruss({ rise: Math.max(0.5, Number(e.target.value) || 0.5) })}
-            />
+            <NumberInput step="0.2" value={trussInp.rise} limits={TRUSS_LIMITS.rise} onCommit={(v) => updateTruss({ rise: v })} />
           </div>
           <div>
             <label>{tr('จำนวนช่อง Panels', 'Panels')}</label>
-            <input
-              type="number"
-              step="2"
-              min={4}
-              max={20}
-              value={trussInp.panels}
-              onChange={(e) => updateTruss({ panels: Math.max(4, Math.min(20, Number(e.target.value) || 8)) })}
-            />
+            <NumberInput step="2" value={trussInp.panels} limits={TRUSS_LIMITS.panels} onCommit={(v) => updateTruss({ panels: v })} />
           </div>
           <div>
             <label>{tr('ชายคา OH (ม.)', 'Overhang (m)')}</label>
-            <input
-              type="number"
-              step="0.1"
-              min={0}
-              value={trussInp.oh}
-              onChange={(e) => updateTruss({ oh: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput step="0.1" value={trussInp.oh} limits={TRUSS_LIMITS.oh} onCommit={(v) => updateTruss({ oh: v })} />
           </div>
           <div>
             <label>{tr('ระยะห่างช่วง (ม.)', 'Bay Spacing (m)')}</label>
-            <input
-              type="number"
-              step="0.5"
-              min={1}
-              value={trussInp.spacing}
-              onChange={(e) => updateTruss({ spacing: Math.max(1, Number(e.target.value) || 4) })}
-            />
+            <NumberInput step="0.5" value={trussInp.spacing} limits={TRUSS_LIMITS.spacing} onCommit={(v) => updateTruss({ spacing: v })} />
           </div>
           <div>
             <label>{tr('จำนวนโครง (Bays)', 'No. of Trusses')}</label>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={trussInp.nBays}
-              onChange={(e) => updateTruss({ nBays: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })}
-            />
+            <NumberInput value={trussInp.nBays} limits={TRUSS_LIMITS.nBays} onCommit={(v) => updateTruss({ nBays: v })} />
           </div>
         </div>
 
@@ -1097,50 +983,31 @@ export default function App() {
           </div>
           <div>
             <label>DL มุง (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={trussInp.dlRoof}
-              onChange={(e) => updateTruss({ dlRoof: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={trussInp.dlRoof} limits={TRUSS_LIMITS.dlRoof} onCommit={(v) => updateTruss({ dlRoof: v })} />
           </div>
           <div>
             <label>DL ฝ้า (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={trussInp.dlCeil}
-              onChange={(e) => updateTruss({ dlCeil: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={trussInp.dlCeil} limits={TRUSS_LIMITS.dlCeil} onCommit={(v) => updateTruss({ dlCeil: v })} />
           </div>
           <div>
             <label>Lr จร (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={trussInp.ll}
-              onChange={(e) => updateTruss({ ll: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={trussInp.ll} limits={TRUSS_LIMITS.ll} onCommit={(v) => updateTruss({ ll: v })} />
           </div>
           <div>
             <label>WL ลม (kg/m²)</label>
-            <input
-              type="number"
-              min={0}
-              value={trussInp.wl}
-              onChange={(e) => updateTruss({ wl: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={trussInp.wl} limits={TRUSS_LIMITS.wl} onCommit={(v) => updateTruss({ wl: v })} />
           </div>
           <div>
             <label>{tr('Point ล่าง (kg)', 'Bottom Pt (kg)')}</label>
-            <input
-              type="number"
-              min={0}
-              value={trussInp.ptBot}
-              onChange={(e) => updateTruss({ ptBot: Math.max(0, Number(e.target.value) || 0) })}
-            />
+            <NumberInput value={trussInp.ptBot} limits={TRUSS_LIMITS.ptBot} onCommit={(v) => updateTruss({ ptBot: v })} />
           </div>
         </div>
+
+        {getLoadWarnings(trussInp).map((w) => (
+          <div key={w.field} className="warn-box" role="alert" style={{ marginBottom: 6, fontSize: 11 }}>
+            {tr(w.th, w.en)}
+          </div>
+        ))}
 
         <div className="sec-heading">{tr('3. หน้าตัดเหล็กรูปพรรณโครงถัก', '3. Truss Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1498,7 +1365,7 @@ export default function App() {
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                   <strong>{selectedRoofElem.id} ({selectedRoofElem.group})</strong>
-                  <span className={selectedRoofElem.pass && selectedRoofElem.chk.deflPass ? 'badge-pass' : 'badge-fail'}>
+                  <span className={selectedRoofElem.pass ? 'badge-pass' : 'badge-fail'}>
                     D/C {selectedRoofElem.dc.toFixed(2)}
                   </span>
                 </div>
@@ -1685,7 +1552,7 @@ export default function App() {
         module={module}
         roofElems={roofRun.result.elemResults}
         trussMems={trussRun.result.memberResults}
-        stabilityWarnings={activeStability.warnings}
+        stabilityWarnings={activeWarnings}
         onClose={() => setStatusIssuesOpen(false)}
         onSelectMember={(id) => {
           setSelectedId(id);
