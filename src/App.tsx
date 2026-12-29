@@ -47,6 +47,7 @@ import {
   GuideModal,
   MemberInspectorModal,
   NewProjectModal,
+  SaveConflictDialog,
   SaveProjectDialog,
   StatusIssuesModal,
 } from './components/SuiteModals';
@@ -59,13 +60,14 @@ import { buildBoqCSV } from './engine/boqEngine';
 import { buildRoofDXF, buildTrussDXF } from './engine/dxfExporter';
 import { buildRoofModel } from './engine/fem3dSolver';
 import { generateSteelIFC4 } from './engine/ifcExporter';
-import { parseRcTopColumnsJSON } from './engine/rcColumnsImport';
+import { parseRcTopColumnsJSON, roofOnColumns } from './engine/rcColumnsImport';
 import { getLoadWarnings } from './engine/loadLimits';
 import {
   estimateRoofMembers,
   INITIAL_ROOF,
   INITIAL_TRUSS,
   MAX_ROOF_MEMBERS,
+  newProjectId,
   parseProjectState,
   ROOF_LIMITS,
   TRUSS_LIMITS,
@@ -102,7 +104,7 @@ const DEFAULT_STATE: SuiteProjectState = {
 };
 
 function loadInitialState(): ParsedProject {
-  const fresh: ParsedProject = { state: DEFAULT_STATE, issues: [], needsRecheck: false };
+  const fresh: ParsedProject = { state: { ...DEFAULT_STATE, projectId: newProjectId() }, issues: [], needsRecheck: false };
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
     return raw ? parseProjectState(JSON.parse(raw)) : fresh;
@@ -156,7 +158,9 @@ export default function App() {
 
   // Cloud & Member state
   const [member, setMember] = useState<SuiteMemberUser | null>(null);
-  const [cloudProjectId, setCloudProjectId] = useState<string | undefined>(undefined);
+  /** Cloud project on screen, with the time of the copy we last saw */
+  const [cloudProject, setCloudProject] = useState<{ id: string; updatedAt: string } | undefined>(undefined);
+  const [conflictOpen, setConflictOpen] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('local');
 
   // Modals
@@ -417,7 +421,7 @@ export default function App() {
 
   // Cloud Save & Save As
   const performCloudSave = useCallback(
-    async (targetName: string, asNew = false) => {
+    async (targetName: string, mode: 'update' | 'new' | 'overwrite' = 'update') => {
       if (!member) {
         setAuthOpen(true);
         pushToast(tr('กรุณาเข้าสู่ระบบก่อนบันทึกขึ้นคลาวด์', 'Please sign in to save to cloud'), 'info');
@@ -431,25 +435,36 @@ export default function App() {
       };
       const res = await saveSteelCloudProject({
         user: member,
-        id: asNew ? undefined : cloudProjectId,
+        id: mode === 'new' ? undefined : cloudProject?.id,
+        expectedUpdatedAt: mode === 'update' ? cloudProject?.updatedAt : undefined,
         name: targetName,
         appType: module === 'roof' ? 'steel_roof' : 'steel_truss',
         state: nextState,
         exchangePayload: (module === 'roof' ? flushRoof() : flushTruss()).exchange,
       });
+      if (res.reason === 'conflict') {
+        setSaveState('dirty');
+        setConflictOpen(true);
+        return;
+      }
+      if (res.reason === 'missing') {
+        setCloudProject(undefined);
+        setSaveAsOpen(true);
+      }
       if (res.error) {
         setSaveState('dirty');
         pushToast(res.error, 'error');
         return;
       }
       if (res.project) {
-        setCloudProjectId(res.project.id);
-        setSaveState('saved');
+        setCloudProject({ id: res.project.id, updatedAt: res.project.updatedAt });
+        // Changes made while the save was on its way are not in it
+        setSaveState(presentRef.current === history.present ? 'saved' : 'dirty');
         setSaveAsOpen(false);
         pushToast(tr(`บันทึกโครงการ "${targetName}" เรียบร้อย`, `Saved "${targetName}"`), 'success');
       }
     },
-    [member, history.present, module, roofInp, trussInp, cloudProjectId, flushRoof, flushTruss, pushToast, tr]
+    [member, history.present, module, roofInp, trussInp, cloudProject, flushRoof, flushTruss, pushToast, tr]
   );
 
   const handleSave = useCallback(() => {
@@ -457,12 +472,12 @@ export default function App() {
       setAuthOpen(true);
       return;
     }
-    if (!cloudProjectId) {
+    if (!cloudProject) {
       setSaveAsOpen(true);
       return;
     }
-    void performCloudSave(activeProjectName, false);
-  }, [member, cloudProjectId, activeProjectName, performCloudSave]);
+    void performCloudSave(activeProjectName);
+  }, [member, cloudProject, activeProjectName, performCloudSave]);
 
   const handleLoadCloudProject = useCallback(
     (p: SteelCloudProject) => {
@@ -475,7 +490,7 @@ export default function App() {
       }
       commitState(() => parsed.state);
       reportOpenIssues(parsed);
-      setCloudProjectId(p.id);
+      setCloudProject({ id: p.id, updatedAt: p.updatedAt });
       setSaveState('saved');
       setSelectedId(null);
       pushToast(tr(`เปิดโครงการ "${p.name}" แล้ว`, `Opened "${p.name}"`), 'success');
@@ -489,17 +504,9 @@ export default function App() {
       try {
         const raw = await file.text();
         const parsed = parseRcTopColumnsJSON(raw);
-        const { minX, minY, maxX, maxY } = parsed.planBounds;
-        // The columns of an L or T roof include those under the wing
-        const { roofType, wingL = 5 } = presentRef.current.roofInp;
-        const wing = roofType === 'L' || roofType === 'T' ? wingL : 0;
-        const W = Math.max(3, Number((maxX - minX - wing).toFixed(3)));
-        const L = Math.max(4, Number((maxY - minY).toFixed(3)));
-        if (
-          W > ROOF_LIMITS.W.max ||
-          L > ROOF_LIMITS.L.max ||
-          estimateRoofMembers({ ...presentRef.current.roofInp, W, L }) > MAX_ROOF_MEMBERS
-        ) {
+        const nextRoof = roofOnColumns(presentRef.current.roofInp, parsed);
+        const { W, L } = nextRoof;
+        if (W > ROOF_LIMITS.W.max || L > ROOF_LIMITS.L.max || estimateRoofMembers(nextRoof) > MAX_ROOF_MEMBERS) {
           throw new Error(
             tr(
               `ผังเสา ${W} × ${L} ม. ใหญ่เกินที่คำนวณได้ (สูงสุด ${ROOF_LIMITS.W.max} × ${ROOF_LIMITS.L.max} ม.) หรือระยะจันทัน/แปถี่เกินไป`,
@@ -507,22 +514,6 @@ export default function App() {
             )
           );
         }
-        const nextRoof: RoofInputs = {
-          ...presentRef.current.roofInp,
-          projectName: `${parsed.projectName} (${parsed.storeyName})`,
-          W,
-          L,
-          planOrigin: { x: minX, y: minY },
-          customSupports: parsed.columns.map((c) => ({
-            id: c.id,
-            label: c.label,
-            x: Number((c.x - minX).toFixed(4)),
-            y: Number((c.y - minY).toFixed(4)),
-          })),
-          importedFromLabel: `${parsed.storeyName} · ${parsed.columns.length} ต้น`,
-          supportOverrides: {},
-          memberOverrides: {},
-        };
         commitState((s) => ({ ...s, module: 'roof', roofInp: nextRoof }));
         setSelectedId(null);
         const problem = buildRoofModel(nextRoof).issues?.find((i) => i.level === 'error');
@@ -581,11 +572,12 @@ export default function App() {
       roofResult: roof.result,
       trussModel: truss.model,
       trussResult: truss.result,
+      projectId: history.present.projectId,
     });
     const filename = module === 'roof' ? 'GO_SteelRoof_IFC4.ifc' : 'GO_SteelTruss_IFC4.ifc';
     downloadFile(filename, ifc, 'application/x-step;charset=utf-8');
     pushToast(tr(`ส่งออกโมเดล openBIM ${filename} แล้ว`, `Exported ${filename}`), 'success');
-  }, [module, flushRoof, flushTruss, pushToast, tr]);
+  }, [module, history.present.projectId, flushRoof, flushTruss, pushToast, tr]);
 
   const handleExportCSV = useCallback(() => {
     const csv = buildBoqCSV((module === 'roof' ? flushRoof() : flushTruss()).boq);
@@ -617,7 +609,7 @@ export default function App() {
         const parsed = parseProjectState(json);
         commitState(() => parsed.state);
         reportOpenIssues(parsed);
-        setCloudProjectId(undefined);
+        setCloudProject(undefined);
         setSelectedId(null);
         pushToast(tr('เปิดไฟล์โครงการเรียบร้อย', 'Opened project file'), 'success');
       } catch (err) {
@@ -659,6 +651,7 @@ export default function App() {
         else if (authOpen) setAuthOpen(false);
         else if (cloudOpen) setCloudOpen(false);
         else if (saveAsOpen) setSaveAsOpen(false);
+        else if (conflictOpen) setConflictOpen(false);
         else if (newProjectOpen) setNewProjectOpen(false);
         else if (guideOpen) setGuideOpen(false);
         else if (mobileDrawerOpen) setMobileDrawerOpen(false);
@@ -676,6 +669,7 @@ export default function App() {
     authOpen,
     cloudOpen,
     saveAsOpen,
+    conflictOpen,
     newProjectOpen,
     guideOpen,
     mobileDrawerOpen,
@@ -1682,9 +1676,14 @@ export default function App() {
           setCloudOpen(false);
           handleSave();
         }}
+        onDeleted={(id) => {
+          if (cloudProject?.id !== id) return;
+          setCloudProject(undefined);
+          setSaveState('local');
+        }}
         onLogout={() => {
           setMember(null);
-          setCloudProjectId(undefined);
+          setCloudProject(undefined);
           setSaveState('local');
           pushToast(tr('ออกจากระบบแล้ว', 'Signed out'), 'info');
         }}
@@ -1694,8 +1693,22 @@ export default function App() {
         open={saveAsOpen}
         initialName={activeProjectName}
         saving={saveState === 'saving'}
-        onSave={(name) => void performCloudSave(name, true)}
+        onSave={(name) => void performCloudSave(name, 'new')}
         onClose={() => setSaveAsOpen(false)}
+      />
+
+      <SaveConflictDialog
+        open={conflictOpen}
+        name={activeProjectName}
+        onClose={() => setConflictOpen(false)}
+        onOverwrite={() => {
+          setConflictOpen(false);
+          void performCloudSave(activeProjectName, 'overwrite');
+        }}
+        onSaveAsNew={() => {
+          setConflictOpen(false);
+          setSaveAsOpen(true);
+        }}
       />
 
       <NewProjectModal
@@ -1704,6 +1717,7 @@ export default function App() {
         onCreate={(opts) => {
           commitState((s) => ({
             ...s,
+            projectId: newProjectId(),
             module: opts.module,
             roofInp:
               opts.module === 'roof'
@@ -1729,7 +1743,7 @@ export default function App() {
                   }
                 : s.trussInp,
           }));
-          setCloudProjectId(undefined);
+          setCloudProject(undefined);
           setSelectedId(null);
           setActiveTab('3d');
           pushToast(tr(`สร้างโครงการ "${opts.projectName}" แล้ว`, `Created "${opts.projectName}"`), 'success');

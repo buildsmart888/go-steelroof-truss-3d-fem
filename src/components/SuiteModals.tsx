@@ -26,6 +26,7 @@ import {
   IconPass,
   IconRoof,
   IconSave,
+  IconSaveAs,
   IconSettings,
   IconSignOut,
   IconTruss,
@@ -134,23 +135,29 @@ export const CloudProjectsModal: React.FC<{
   onClose: () => void;
   onLoadProject: (p: SteelCloudProject) => void;
   onSaveCurrent: () => void;
+  onDeleted: (id: string) => void;
   onLogout: () => void;
-}> = ({ open, user, onClose, onLoadProject, onSaveCurrent, onLogout }) => {
+}> = ({ open, user, onClose, onLoadProject, onSaveCurrent, onDeleted, onLogout }) => {
   const { tr } = useI18n();
   const [projects, setProjects] = useState<SteelCloudProject[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const reload = async () => {
     if (!user) return;
     setLoading(true);
     try {
-      setProjects(await listSteelCloudProjects(user));
+      const res = await listSteelCloudProjects(user);
+      setProjects(res.projects);
+      setError(res.error ?? '');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    setConfirmId(null);
     if (open && user) void reload();
   }, [open, user]);
 
@@ -178,6 +185,8 @@ export const CloudProjectsModal: React.FC<{
           </div>
           {loading ? (
             <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)' }}>Loading...</div>
+          ) : error ? (
+            <div role="alert" className="warn-box"><IconWarning /> <span>{error}</span></div>
           ) : projects.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', border: '1px dashed var(--border-strong)', borderRadius: 8 }}>
               {tr('ยังไม่มีโครงการที่บันทึกไว้ กดปุ่ม "บันทึก" หรือ Ctrl+S เพื่อบันทึกโครงการแรก', 'No saved projects yet. Press Save or Ctrl+S.')}
@@ -196,17 +205,27 @@ export const CloudProjectsModal: React.FC<{
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => { onLoadProject(p); onClose(); }}>
                       <IconFolder /> {tr('เปิด', 'Open')}
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-icon"
-                      title={tr('ลบ', 'Delete')}
-                      onClick={async () => {
-                        await deleteSteelCloudProject(user, p.id);
-                        void reload();
-                      }}
-                    >
-                      <IconDelete />
-                    </button>
+                    {confirmId === p.id ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={async () => {
+                          const res = await deleteSteelCloudProject(user, p.id);
+                          setConfirmId(null);
+                          if (res.error) setError(res.error);
+                          else {
+                            onDeleted(p.id);
+                            void reload();
+                          }
+                        }}
+                      >
+                        <IconDelete /> {tr('ยืนยันลบ', 'Confirm delete')}
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-sm btn-icon" title={tr('ลบ', 'Delete')} aria-label={tr(`ลบ ${p.name}`, `Delete ${p.name}`)} onClick={() => setConfirmId(p.id)}>
+                        <IconDelete />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -271,6 +290,39 @@ export const SaveProjectDialog: React.FC<{
           </button>
         </div>
       </form>
+    </div>
+  );
+};
+
+/** Someone, or another tab, saved the project after it was opened here */
+export const SaveConflictDialog: React.FC<{
+  open: boolean;
+  name: string;
+  onOverwrite: () => void;
+  onSaveAsNew: () => void;
+  onClose: () => void;
+}> = ({ open, name, onOverwrite, onSaveAsNew, onClose }) => {
+  const { tr } = useI18n();
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title" style={{ width: 'min(460px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="with-icon" id="conflict-title"><IconWarning /> <strong>{tr('โครงการนี้ถูกบันทึกจากที่อื่นแล้ว', 'This project was saved elsewhere')}</strong></div>
+          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
+        </div>
+        <div className="modal-body" style={{ fontSize: 13, lineHeight: 1.6 }}>
+          {tr(
+            `"${name}" บนคลาวด์ใหม่กว่างานที่คุณเปิดอยู่ ยังไม่มีอะไรถูกเขียนทับ บันทึกเป็นโครงการใหม่จะเก็บไว้ทั้งสองฉบับ`,
+            `The cloud copy of "${name}" is newer than the one you opened. Nothing has been overwritten. Saving as a new project keeps both.`
+          )}
+        </div>
+        <div className="modal-footer" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" className="btn btn-sm" onClick={onClose}>{tr('ยกเลิก', 'Cancel')}</button>
+          <button type="button" className="btn btn-sm btn-danger" onClick={onOverwrite}>{tr('บันทึกทับ', 'Overwrite')}</button>
+          <button type="button" className="btn btn-sm btn-primary" onClick={onSaveAsNew}><IconSaveAs /> {tr('บันทึกเป็นโครงการใหม่', 'Save as new')}</button>
+        </div>
+      </div>
     </div>
   );
 };

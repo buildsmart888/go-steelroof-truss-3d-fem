@@ -1,4 +1,5 @@
 import type { RoofAnalysisResult, SteelSection, TrussAnalysisResult, TrussModel } from '../types/steel';
+import { roofRuns, trussRuns, type Run } from './memberRuns';
 import type { RoofModel } from './roofGeometry';
 
 /** Steel is sold in 6 m bars */
@@ -43,68 +44,8 @@ export interface BoqSummary {
   totalCostThb: number;
 }
 
-interface Bar {
-  n1: number;
-  n2: number;
-  L: number;
-  group: string;
-  sec: SteelSection;
-}
-interface Point {
-  x: number;
-  y: number;
-  z: number;
-}
-
-/** A straight member as built: distances of its nodes from one end, and which of them can carry a joint */
-interface Run {
-  stations: number[];
-  joints: boolean[];
-}
-
-/** Joins collinear elements of one group and section into the members that are really cut and lifted */
-function straightRuns(bars: Bar[], pts: Point[], isJoint: (node: number, group: string) => boolean): Array<Run & { bar: Bar }> {
-  const at: number[][] = pts.map(() => []);
-  bars.forEach((b, i) => {
-    at[b.n1].push(i);
-    at[b.n2].push(i);
-  });
-  const unit = (a: number, b: number) => {
-    const v = [pts[b].x - pts[a].x, pts[b].y - pts[a].y, pts[b].z - pts[a].z];
-    const l = Math.hypot(v[0], v[1], v[2]) || 1;
-    return v.map((c) => c / l);
-  };
-  const used = new Uint8Array(bars.length);
-  const walk = (i: number, from: number, to: number): Array<[number, number]> => {
-    const out: Array<[number, number]> = [];
-    const d0 = unit(from, to);
-    for (let node = to; ; ) {
-      const next = at[node].find((j) => {
-        const c = bars[j];
-        if (used[j] || c.group !== bars[i].group || c.sec.id !== bars[i].sec.id) return false;
-        const d = unit(node, c.n1 === node ? c.n2 : c.n1);
-        return d[0] * d0[0] + d[1] * d0[1] + d[2] * d0[2] > 0.9998;
-      });
-      if (next === undefined) return out;
-      used[next] = 1;
-      node = bars[next].n1 === node ? bars[next].n2 : bars[next].n1;
-      out.push([next, node]);
-    }
-  };
-  return bars.flatMap((bar, i) => {
-    if (used[i]) return [];
-    used[i] = 1;
-    const fwd = walk(i, bar.n1, bar.n2);
-    const back = walk(i, bar.n2, bar.n1).reverse();
-    const nodes = [...back.map(([, n]) => n), bar.n1, bar.n2, ...fwd.map(([, n]) => n)];
-    const stations = [0];
-    [...back.map(([j]) => j), i, ...fwd.map(([j]) => j)].forEach((j) => stations.push(stations[stations.length - 1] + bars[j].L));
-    return [{ bar, stations, joints: nodes.map((n) => isJoint(n, bar.group)) }];
-  });
-}
-
 /** Divides a member into pieces no longer than a bar, with joints on its supports where they are close enough */
-export function splitRun({ stations, joints }: Run): { pieces: number[]; splices: number } {
+export function splitRun({ stations, joints }: Pick<Run, 'stations' | 'joints'>): { pieces: number[]; splices: number } {
   const end = stations[stations.length - 1];
   const pieces: number[] = [];
   let splices = 0;
@@ -140,7 +81,7 @@ export function cutBars(pieces: number[]): CutPattern[] {
   return [...plans.values()].sort((a, b) => b.count - a.count);
 }
 
-function summarize(runs: Array<Run & { bar: Bar }>, copies: number): BoqSummary {
+function summarize(runs: Run[], copies: number): BoqSummary {
   const bySec = new Map<string, { sec: SteelSection; groups: Set<string>; pieces: number[]; splices: number }>();
   runs.forEach((run) => {
     const { sec, group } = run.bar;
@@ -181,17 +122,11 @@ function summarize(runs: Array<Run & { bar: Bar }>, copies: number): BoqSummary 
 }
 
 export function computeRoofBOQ(model: RoofModel, result: RoofAnalysisResult): BoqSummary {
-  const columns = new Set(model.supports.map((s) => s.nodeId));
-  const kings = new Set(model.elems.filter((e) => e.group === 'king').flatMap((e) => [e.n1, e.n2]));
-  // Eave beams are joined over columns, ridges over king posts, purlins over rafters
-  const isJoint = (n: number, g: string) => (g === 'eave' ? columns.has(n) : g === 'ridge' ? kings.has(n) : g === 'purlin');
-  return summarize(straightRuns(result.elemResults, model.nodes, isJoint), 1);
+  return summarize(roofRuns(model, result), 1);
 }
 
 export function computeTrussBOQ(model: TrussModel, result: TrussAnalysisResult): BoqSummary {
-  const pts = model.nodes.map((n) => ({ x: n.x, y: 0, z: n.z }));
-  const isJoint = (_: number, g: string) => g === 'tc' || g === 'bc'; // chords are spliced at panel points
-  return summarize(straightRuns(result.memberResults, pts, isJoint), model.inp.nBays);
+  return summarize(trussRuns(model, result), model.inp.nBays);
 }
 
 export function buildBoqCSV(summary: BoqSummary): string {

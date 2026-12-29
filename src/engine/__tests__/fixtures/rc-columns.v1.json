@@ -1,0 +1,148 @@
+{
+  "schema": "buildsmart.rc-columns.v1",
+  "exportedAt": "2026-12-29T09:00:00.000Z",
+  "sourceApp": "rc-floorfem-aci318-25",
+  "projectName": "อาคารพักอาศัย คสล. 2 ชั้น (ตัวอย่างถ่ายแรงลงเสา)",
+  "storeyId": "ST_FL2",
+  "storeyName": "ชั้น 2 (EL +3.20m)",
+  "elevationM": 3.2,
+  "units": {
+    "length": "m"
+  },
+  "planBounds": {
+    "minX": 0,
+    "minY": 0,
+    "maxX": 11.5,
+    "maxY": 10
+  },
+  "columns": [
+    {
+      "id": "C_0_0",
+      "label": "C2",
+      "x": 0,
+      "y": 0,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_0_1",
+      "label": "C2",
+      "x": 0,
+      "y": 3.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_0_2",
+      "label": "C2",
+      "x": 0,
+      "y": 7.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_0_3",
+      "label": "C2",
+      "x": 0,
+      "y": 10,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_1_0",
+      "label": "C2",
+      "x": 4,
+      "y": 0,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_1_1",
+      "label": "C2",
+      "x": 4,
+      "y": 3.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_1_2",
+      "label": "C2",
+      "x": 4,
+      "y": 7.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_1_3",
+      "label": "C2",
+      "x": 4,
+      "y": 10,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_2_0",
+      "label": "C2",
+      "x": 8,
+      "y": 0,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_2_1",
+      "label": "C2",
+      "x": 8,
+      "y": 3.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_2_2",
+      "label": "C2",
+      "x": 8,
+      "y": 7.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_2_3",
+      "label": "C2",
+      "x": 8,
+      "y": 10,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_3_0",
+      "label": "C2",
+      "x": 11.5,
+      "y": 0,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_3_1",
+      "label": "C2",
+      "x": 11.5,
+      "y": 3.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_3_2",
+      "label": "C2",
+      "x": 11.5,
+      "y": 7.5,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    },
+    {
+      "id": "C_3_3",
+      "label": "C2",
+      "x": 11.5,
+      "y": 10,
+      "sizeX": 0.25,
+      "sizeY": 0.25
+    }
+  ]
+}

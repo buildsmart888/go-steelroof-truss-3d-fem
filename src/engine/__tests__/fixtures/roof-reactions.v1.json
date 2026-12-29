@@ -1,0 +1,1278 @@
+{
+  "schema": "buildsmart.roof-reactions.v1",
+  "exportedAt": "2026-12-29T09:30:00.000Z",
+  "sourceApp": "go-steelroof-truss-3d-fem",
+  "sourceVersion": "v0.1.0",
+  "module": "roof",
+  "projectName": "อาคารพักอาศัย คสล. 2 ชั้น (ตัวอย่างถ่ายแรงลงเสา) (ชั้น 2 (EL +3.20m))",
+  "designStandard": {
+    "method": "LRFD",
+    "loadCode": "thai2566",
+    "steelGrade": "SS400"
+  },
+  "units": {
+    "length": "m",
+    "force": "kgf"
+  },
+  "planBounds": {
+    "minX": 0,
+    "minY": 0,
+    "maxX": 11.5,
+    "maxY": 10
+  },
+  "supports": [
+    {
+      "id": "S1",
+      "label": "C2",
+      "x": 0,
+      "y": 0,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -361.06,
+          "fyKgf": -352.52,
+          "fzDownKgf": 468.79
+        },
+        "Lr": {
+          "fxKgf": -326.8,
+          "fyKgf": -316.43,
+          "fzDownKgf": 450.4
+        },
+        "Wp": {
+          "fxKgf": -65.22,
+          "fyKgf": -56.92,
+          "fzDownKgf": 274.54
+        },
+        "Wm": {
+          "fxKgf": 92.4,
+          "fyKgf": 80.64,
+          "fzDownKgf": -388.93
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 157.77,
+            "fyKgf": 128.42,
+            "fzDownKgf": 6.9
+          },
+          "X+u": {
+            "fxKgf": 217.82,
+            "fyKgf": 171.66,
+            "fzDownKgf": -384.32
+          },
+          "X−d": {
+            "fxKgf": -164.01,
+            "fyKgf": -133.75,
+            "fzDownKgf": 17.44
+          },
+          "X−u": {
+            "fxKgf": 88.36,
+            "fyKgf": 66.18,
+            "fzDownKgf": -380.09
+          },
+          "Y+d": {
+            "fxKgf": 204.23,
+            "fyKgf": 228.96,
+            "fzDownKgf": -16.96
+          },
+          "Y+u": {
+            "fxKgf": 90.39,
+            "fyKgf": 113.01,
+            "fzDownKgf": -313.44
+          },
+          "Y−d": {
+            "fxKgf": -205.19,
+            "fyKgf": -230.56,
+            "fzDownKgf": 34.74
+          },
+          "Y−u": {
+            "fxKgf": -67.99,
+            "fyKgf": -64.75,
+            "fzDownKgf": -293.44
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 919.19,
+        "maxFactoredDownKgf": 1505.75,
+        "maxFactoredUpliftKgf": -200.37,
+        "maxHorizontalKgf": 1602.77
+      }
+    },
+    {
+      "id": "S2",
+      "label": "C2",
+      "x": 0,
+      "y": 3.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -474.9,
+          "fyKgf": 8.29,
+          "fzDownKgf": 656.68
+        },
+        "Lr": {
+          "fxKgf": -514.99,
+          "fyKgf": 8.92,
+          "fzDownKgf": 739.64
+        },
+        "Wp": {
+          "fxKgf": -312.31,
+          "fyKgf": 6.71,
+          "fzDownKgf": 576.14
+        },
+        "Wm": {
+          "fxKgf": 442.43,
+          "fyKgf": -9.51,
+          "fzDownKgf": -816.2
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": -9.34,
+            "fyKgf": 0.49,
+            "fzDownKgf": 290.45
+          },
+          "X+u": {
+            "fxKgf": 457.97,
+            "fyKgf": -9.35,
+            "fzDownKgf": -487.43
+          },
+          "X−d": {
+            "fxKgf": -18.51,
+            "fyKgf": 0.11,
+            "fzDownKgf": -240.89
+          },
+          "X−u": {
+            "fxKgf": 454.28,
+            "fyKgf": -9.51,
+            "fzDownKgf": -701.19
+          },
+          "Y+d": {
+            "fxKgf": -273.9,
+            "fyKgf": 4.92,
+            "fzDownKgf": 140.76
+          },
+          "Y+u": {
+            "fxKgf": 222.07,
+            "fyKgf": -5.51,
+            "fzDownKgf": -794.77
+          },
+          "Y−d": {
+            "fxKgf": 254.78,
+            "fyKgf": -4.49,
+            "fzDownKgf": -92.53
+          },
+          "Y−u": {
+            "fxKgf": 426.58,
+            "fyKgf": -9.15,
+            "fzDownKgf": -885.01
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1396.31,
+        "maxFactoredDownKgf": 2554.38,
+        "maxFactoredUpliftKgf": -825,
+        "maxHorizontalKgf": 1655.24
+      }
+    },
+    {
+      "id": "S3",
+      "label": "C2",
+      "x": 0,
+      "y": 7.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -381.9,
+          "fyKgf": 4.06,
+          "fzDownKgf": 529.28
+        },
+        "Lr": {
+          "fxKgf": -419.43,
+          "fyKgf": 4.72,
+          "fzDownKgf": 595.1
+        },
+        "Wp": {
+          "fxKgf": -260.95,
+          "fyKgf": 2.33,
+          "fzDownKgf": 464.87
+        },
+        "Wm": {
+          "fxKgf": 369.67,
+          "fyKgf": -3.3,
+          "fzDownKgf": -658.57
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 4.68,
+            "fyKgf": 1.57,
+            "fzDownKgf": 235.11
+          },
+          "X+u": {
+            "fxKgf": 392.43,
+            "fyKgf": -1.63,
+            "fzDownKgf": -390.65
+          },
+          "X−d": {
+            "fxKgf": -27.98,
+            "fyKgf": -1.37,
+            "fzDownKgf": -195.14
+          },
+          "X−u": {
+            "fxKgf": 379.29,
+            "fyKgf": -2.81,
+            "fzDownKgf": -563.75
+          },
+          "Y+d": {
+            "fxKgf": 205.67,
+            "fyKgf": 3.55,
+            "fzDownKgf": -69.44
+          },
+          "Y+u": {
+            "fxKgf": 348.94,
+            "fyKgf": -2.24,
+            "fzDownKgf": -714.36
+          },
+          "Y−d": {
+            "fxKgf": -221.39,
+            "fyKgf": -3.34,
+            "fzDownKgf": 108.48
+          },
+          "Y−u": {
+            "fxKgf": 183.74,
+            "fyKgf": -4.91,
+            "fzDownKgf": -645.54
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1124.38,
+        "maxFactoredDownKgf": 2058.28,
+        "maxFactoredUpliftKgf": -666.63,
+        "maxHorizontalKgf": 1353.35
+      }
+    },
+    {
+      "id": "S4",
+      "label": "C2",
+      "x": 0,
+      "y": 10,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -452.01,
+          "fyKgf": 461.99,
+          "fzDownKgf": 452.08
+        },
+        "Lr": {
+          "fxKgf": -424.46,
+          "fyKgf": 434.37,
+          "fzDownKgf": 430.35
+        },
+        "Wp": {
+          "fxKgf": -127.16,
+          "fyKgf": 130.91,
+          "fzDownKgf": 250.08
+        },
+        "Wm": {
+          "fxKgf": 180.14,
+          "fyKgf": -185.46,
+          "fzDownKgf": -354.28
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 140.82,
+            "fyKgf": -114.23,
+            "fzDownKgf": -19.69
+          },
+          "X+u": {
+            "fxKgf": 289.18,
+            "fyKgf": -265.48,
+            "fzDownKgf": -382.7
+          },
+          "X−d": {
+            "fxKgf": -152.48,
+            "fyKgf": 126.09,
+            "fzDownKgf": 42.02
+          },
+          "X−u": {
+            "fxKgf": 171.17,
+            "fyKgf": -168.79,
+            "fzDownKgf": -357.87
+          },
+          "Y+d": {
+            "fxKgf": -157,
+            "fyKgf": 177.45,
+            "fzDownKgf": 10.4
+          },
+          "Y+u": {
+            "fxKgf": 28.91,
+            "fyKgf": -43.25,
+            "fzDownKgf": -253.67
+          },
+          "Y−d": {
+            "fxKgf": 151.55,
+            "fyKgf": -170.8,
+            "fzDownKgf": 4.64
+          },
+          "Y−u": {
+            "fxKgf": 148.27,
+            "fyKgf": -177.96,
+            "fzDownKgf": -255.9
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 882.43,
+        "maxFactoredDownKgf": 1423.51,
+        "maxFactoredUpliftKgf": -205.44,
+        "maxHorizontalKgf": 1937.33
+      }
+    },
+    {
+      "id": "S5",
+      "label": "C2",
+      "x": 4,
+      "y": 0,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 7.38,
+          "fyKgf": -703.31,
+          "fzDownKgf": 807.21
+        },
+        "Lr": {
+          "fxKgf": 8.16,
+          "fyKgf": -773.74,
+          "fzDownKgf": 858.77
+        },
+        "Wp": {
+          "fxKgf": 6.29,
+          "fyKgf": -487.44,
+          "fzDownKgf": 628.68
+        },
+        "Wm": {
+          "fxKgf": -8.91,
+          "fyKgf": 690.54,
+          "fzDownKgf": -890.64
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 11.74,
+            "fyKgf": -311.22,
+            "fzDownKgf": 179.69
+          },
+          "X+u": {
+            "fxKgf": -1.38,
+            "fyKgf": 435.21,
+            "fzDownKgf": -839.77
+          },
+          "X−d": {
+            "fxKgf": -11.21,
+            "fyKgf": 268.93,
+            "fzDownKgf": -123.76
+          },
+          "X−u": {
+            "fxKgf": -10.62,
+            "fyKgf": 668.62,
+            "fzDownKgf": -961.86
+          },
+          "Y+d": {
+            "fxKgf": 4.56,
+            "fyKgf": -18.37,
+            "fzDownKgf": 307.73
+          },
+          "Y+u": {
+            "fxKgf": -7.99,
+            "fyKgf": 662.87,
+            "fzDownKgf": -558.44
+          },
+          "Y−d": {
+            "fxKgf": -4.01,
+            "fyKgf": -19.86,
+            "fzDownKgf": -268.33
+          },
+          "Y−u": {
+            "fxKgf": -11.3,
+            "fyKgf": 662.3,
+            "fzDownKgf": -781.28
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1665.98,
+        "maxFactoredDownKgf": 2948.39,
+        "maxFactoredUpliftKgf": -812.48,
+        "maxHorizontalKgf": 2505.07
+      }
+    },
+    {
+      "id": "S6",
+      "label": "C2",
+      "x": 4,
+      "y": 3.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -2.26,
+          "fyKgf": 0,
+          "fzDownKgf": 74.56
+        },
+        "Lr": {
+          "fxKgf": -2.35,
+          "fyKgf": 0,
+          "fzDownKgf": 21.69
+        },
+        "Wp": {
+          "fxKgf": -1.19,
+          "fyKgf": 0,
+          "fzDownKgf": 18.24
+        },
+        "Wm": {
+          "fxKgf": 1.69,
+          "fyKgf": 0,
+          "fzDownKgf": -25.84
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": -1.53,
+            "fyKgf": 0,
+            "fzDownKgf": 1.8
+          },
+          "X+u": {
+            "fxKgf": 0.15,
+            "fyKgf": 0,
+            "fzDownKgf": -28.06
+          },
+          "X−d": {
+            "fxKgf": 1.43,
+            "fyKgf": 0,
+            "fzDownKgf": -0.16
+          },
+          "X−u": {
+            "fxKgf": 1.34,
+            "fyKgf": 0,
+            "fzDownKgf": -28.84
+          },
+          "Y+d": {
+            "fxKgf": -3.37,
+            "fyKgf": 0,
+            "fzDownKgf": 19.7
+          },
+          "Y+u": {
+            "fxKgf": 0.94,
+            "fyKgf": 0,
+            "fzDownKgf": -9.74
+          },
+          "Y−d": {
+            "fxKgf": 3.24,
+            "fyKgf": 0,
+            "fzDownKgf": -18.68
+          },
+          "Y−u": {
+            "fxKgf": 3.49,
+            "fyKgf": 0,
+            "fzDownKgf": -24.59
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 96.24,
+        "maxFactoredDownKgf": 141.25,
+        "maxFactoredUpliftKgf": 20.95,
+        "maxHorizontalKgf": 10.76
+      }
+    },
+    {
+      "id": "S7",
+      "label": "C2",
+      "x": 4,
+      "y": 7.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -4.94,
+          "fyKgf": 0,
+          "fzDownKgf": 75.72
+        },
+        "Lr": {
+          "fxKgf": -5.32,
+          "fyKgf": 0,
+          "fzDownKgf": 31.89
+        },
+        "Wp": {
+          "fxKgf": -2.92,
+          "fyKgf": 0,
+          "fzDownKgf": 26.1
+        },
+        "Wm": {
+          "fxKgf": 4.14,
+          "fyKgf": 0,
+          "fzDownKgf": -36.98
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": -2.47,
+            "fyKgf": 0,
+            "fzDownKgf": 2.29
+          },
+          "X+u": {
+            "fxKgf": 1.78,
+            "fyKgf": 0,
+            "fzDownKgf": -40.69
+          },
+          "X−d": {
+            "fxKgf": 2.22,
+            "fyKgf": 0,
+            "fzDownKgf": 0.06
+          },
+          "X−u": {
+            "fxKgf": 3.67,
+            "fyKgf": 0,
+            "fzDownKgf": -41.59
+          },
+          "Y+d": {
+            "fxKgf": 5.18,
+            "fyKgf": 0,
+            "fzDownKgf": -25.74
+          },
+          "Y+u": {
+            "fxKgf": 6.6,
+            "fyKgf": 0,
+            "fzDownKgf": -34.39
+          },
+          "Y−d": {
+            "fxKgf": -5.44,
+            "fyKgf": 0,
+            "fzDownKgf": 27.18
+          },
+          "Y−u": {
+            "fxKgf": 2.49,
+            "fyKgf": 0,
+            "fzDownKgf": -13.93
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 107.62,
+        "maxFactoredDownKgf": 163.65,
+        "maxFactoredUpliftKgf": 1.61,
+        "maxHorizontalKgf": 20.68
+      }
+    },
+    {
+      "id": "S8",
+      "label": "C2",
+      "x": 4,
+      "y": 10,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 9.56,
+          "fyKgf": 584.71,
+          "fzDownKgf": 743.09
+        },
+        "Lr": {
+          "fxKgf": 10.61,
+          "fyKgf": 645.74,
+          "fzDownKgf": 796.22
+        },
+        "Wp": {
+          "fxKgf": 7.6,
+          "fyKgf": 406.8,
+          "fzDownKgf": 587.57
+        },
+        "Wm": {
+          "fxKgf": -10.77,
+          "fyKgf": -576.31,
+          "fzDownKgf": -832.39
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 12.83,
+            "fyKgf": 290.67,
+            "fzDownKgf": 173.87
+          },
+          "X+u": {
+            "fxKgf": -2.89,
+            "fyKgf": -335.32,
+            "fzDownKgf": -782.98
+          },
+          "X−d": {
+            "fxKgf": -12.17,
+            "fyKgf": -255.49,
+            "fzDownKgf": -121.6
+          },
+          "X−u": {
+            "fxKgf": -12.95,
+            "fyKgf": -555.05,
+            "fzDownKgf": -901.85
+          },
+          "Y+d": {
+            "fxKgf": -6.09,
+            "fyKgf": 25.19,
+            "fzDownKgf": -267.72
+          },
+          "Y+u": {
+            "fxKgf": -13.48,
+            "fyKgf": -564.63,
+            "fzDownKgf": -736.24
+          },
+          "Y−d": {
+            "fxKgf": 6.72,
+            "fyKgf": 7.53,
+            "fzDownKgf": 304.51
+          },
+          "Y−u": {
+            "fxKgf": -8.52,
+            "fyKgf": -571.47,
+            "fzDownKgf": -514.88
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1539.3,
+        "maxFactoredDownKgf": 2735.53,
+        "maxFactoredUpliftKgf": -774.19,
+        "maxHorizontalKgf": 2088.45
+      }
+    },
+    {
+      "id": "S9",
+      "label": "C2",
+      "x": 8,
+      "y": 0,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -2,
+          "fyKgf": -620.34,
+          "fzDownKgf": 725.16
+        },
+        "Lr": {
+          "fxKgf": -1.89,
+          "fyKgf": -682.47,
+          "fzDownKgf": 772.23
+        },
+        "Wp": {
+          "fxKgf": -2.03,
+          "fyKgf": -435.37,
+          "fzDownKgf": 568.3
+        },
+        "Wm": {
+          "fxKgf": 2.88,
+          "fyKgf": 616.77,
+          "fzDownKgf": -805.09
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 10.28,
+            "fyKgf": 264.76,
+            "fzDownKgf": -122.93
+          },
+          "X+u": {
+            "fxKgf": 4.92,
+            "fyKgf": 613.73,
+            "fzDownKgf": -872.58
+          },
+          "X−d": {
+            "fxKgf": -10.44,
+            "fyKgf": -302.58,
+            "fzDownKgf": 173.48
+          },
+          "X−u": {
+            "fxKgf": -3.41,
+            "fyKgf": 385.47,
+            "fzDownKgf": -753.33
+          },
+          "Y+d": {
+            "fxKgf": -2.19,
+            "fyKgf": -24.72,
+            "fzDownKgf": 278.87
+          },
+          "Y+u": {
+            "fxKgf": 3.47,
+            "fyKgf": 582.28,
+            "fzDownKgf": -505.85
+          },
+          "Y−d": {
+            "fxKgf": 1.95,
+            "fyKgf": -9.08,
+            "fzDownKgf": -243.2
+          },
+          "Y−u": {
+            "fxKgf": 5.07,
+            "fyKgf": 588.33,
+            "fzDownKgf": -707.8
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1497.39,
+        "maxFactoredDownKgf": 2655.28,
+        "maxFactoredUpliftKgf": -743.49,
+        "maxHorizontalKgf": 2218.1
+      }
+    },
+    {
+      "id": "S10",
+      "label": "C2",
+      "x": 8,
+      "y": 3.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -0.95,
+          "fyKgf": 0,
+          "fzDownKgf": 70.93
+        },
+        "Lr": {
+          "fxKgf": -1.21,
+          "fyKgf": 0,
+          "fzDownKgf": 17.29
+        },
+        "Wp": {
+          "fxKgf": -0.94,
+          "fyKgf": 0,
+          "fzDownKgf": 14.42
+        },
+        "Wm": {
+          "fxKgf": 1.33,
+          "fyKgf": 0,
+          "fzDownKgf": -20.42
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": -1.17,
+            "fyKgf": 0,
+            "fzDownKgf": -0.42
+          },
+          "X+u": {
+            "fxKgf": 1.22,
+            "fyKgf": 0,
+            "fzDownKgf": -22.76
+          },
+          "X−d": {
+            "fxKgf": 1.09,
+            "fyKgf": 0,
+            "fzDownKgf": 1.72
+          },
+          "X−u": {
+            "fxKgf": 2.13,
+            "fyKgf": 0,
+            "fzDownKgf": -21.9
+          },
+          "Y+d": {
+            "fxKgf": 2.74,
+            "fyKgf": 0,
+            "fzDownKgf": 15.05
+          },
+          "Y+u": {
+            "fxKgf": 1.74,
+            "fyKgf": 0,
+            "fzDownKgf": -8.06
+          },
+          "Y−d": {
+            "fxKgf": -2.78,
+            "fyKgf": 0,
+            "fzDownKgf": -14.23
+          },
+          "Y−u": {
+            "fxKgf": -0.4,
+            "fyKgf": 0,
+            "fzDownKgf": -19.39
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 88.21,
+        "maxFactoredDownKgf": 128.69,
+        "maxFactoredUpliftKgf": 27.41,
+        "maxHorizontalKgf": 7
+      }
+    },
+    {
+      "id": "S11",
+      "label": "C2",
+      "x": 8,
+      "y": 7.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 6.5,
+          "fyKgf": 0,
+          "fzDownKgf": 67.15
+        },
+        "Lr": {
+          "fxKgf": 6.97,
+          "fyKgf": 0,
+          "fzDownKgf": 22.15
+        },
+        "Wp": {
+          "fxKgf": 4.29,
+          "fyKgf": 0,
+          "fzDownKgf": 18.22
+        },
+        "Wm": {
+          "fxKgf": -6.08,
+          "fyKgf": 0,
+          "fzDownKgf": -25.82
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": -2.32,
+            "fyKgf": 0,
+            "fzDownKgf": 0.02
+          },
+          "X+u": {
+            "fxKgf": -6.23,
+            "fyKgf": 0,
+            "fzDownKgf": -29.6
+          },
+          "X−d": {
+            "fxKgf": 2.69,
+            "fyKgf": 0,
+            "fzDownKgf": 1.62
+          },
+          "X−u": {
+            "fxKgf": -4.21,
+            "fyKgf": 0,
+            "fzDownKgf": -28.96
+          },
+          "Y+d": {
+            "fxKgf": -5,
+            "fyKgf": 0,
+            "fzDownKgf": -19.21
+          },
+          "Y+u": {
+            "fxKgf": -7.48,
+            "fyKgf": 0,
+            "fzDownKgf": -23.94
+          },
+          "Y−d": {
+            "fxKgf": 5.31,
+            "fyKgf": 0,
+            "fzDownKgf": 20.19
+          },
+          "Y−u": {
+            "fxKgf": -3.49,
+            "fyKgf": 0,
+            "fzDownKgf": -8.7
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 89.3,
+        "maxFactoredDownKgf": 131.67,
+        "maxFactoredUpliftKgf": 13.07,
+        "maxHorizontalKgf": 24.22
+      }
+    },
+    {
+      "id": "S12",
+      "label": "C2",
+      "x": 8,
+      "y": 10,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": -10.14,
+          "fyKgf": 544.71,
+          "fzDownKgf": 679.61
+        },
+        "Lr": {
+          "fxKgf": -10.87,
+          "fyKgf": 601.87,
+          "fzDownKgf": 730.12
+        },
+        "Wp": {
+          "fxKgf": -7.64,
+          "fyKgf": 385.05,
+          "fzDownKgf": 540.9
+        },
+        "Wm": {
+          "fxKgf": 10.83,
+          "fyKgf": -545.49,
+          "fzDownKgf": -766.28
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 11.45,
+            "fyKgf": -252.16,
+            "fzDownKgf": -121.32
+          },
+          "X+u": {
+            "fxKgf": 13.18,
+            "fyKgf": -540.52,
+            "fzDownKgf": -831.46
+          },
+          "X−d": {
+            "fxKgf": -12.11,
+            "fyKgf": 285.54,
+            "fzDownKgf": 169.42
+          },
+          "X−u": {
+            "fxKgf": 3.7,
+            "fyKgf": -324.2,
+            "fzDownKgf": -714.49
+          },
+          "Y+d": {
+            "fxKgf": 4.42,
+            "fyKgf": 8.37,
+            "fzDownKgf": -242.97
+          },
+          "Y+u": {
+            "fxKgf": 12.42,
+            "fyKgf": -529.58,
+            "fzDownKgf": -678.91
+          },
+          "Y−d": {
+            "fxKgf": -5.03,
+            "fyKgf": 22.01,
+            "fzDownKgf": 276.97
+          },
+          "Y−u": {
+            "fxKgf": 8.77,
+            "fyKgf": -524.3,
+            "fzDownKgf": -477.78
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1409.73,
+        "maxFactoredDownKgf": 2509.93,
+        "maxFactoredUpliftKgf": -718.7,
+        "maxHorizontalKgf": 1955.75
+      }
+    },
+    {
+      "id": "S13",
+      "label": "C2",
+      "x": 11.5,
+      "y": 0,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 339.72,
+          "fyKgf": -321.9,
+          "fzDownKgf": 425.35
+        },
+        "Lr": {
+          "fxKgf": 303.08,
+          "fyKgf": -282.36,
+          "fzDownKgf": 402.01
+        },
+        "Wp": {
+          "fxKgf": 48.71,
+          "fyKgf": -33.78,
+          "fzDownKgf": 237.57
+        },
+        "Wm": {
+          "fxKgf": -69.01,
+          "fyKgf": 47.86,
+          "fzDownKgf": -336.56
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 166.94,
+            "fyKgf": -135.49,
+            "fzDownKgf": 18.57
+          },
+          "X+u": {
+            "fxKgf": -69.03,
+            "fyKgf": 40.13,
+            "fzDownKgf": -327.17
+          },
+          "X−d": {
+            "fxKgf": -162.13,
+            "fyKgf": 132.15,
+            "fzDownKgf": 2.49
+          },
+          "X−u": {
+            "fxKgf": -201.42,
+            "fyKgf": 147.81,
+            "fzDownKgf": -333.65
+          },
+          "Y+d": {
+            "fxKgf": -206.43,
+            "fyKgf": 231.57,
+            "fzDownKgf": -33.57
+          },
+          "Y+u": {
+            "fxKgf": -67.74,
+            "fyKgf": 80.99,
+            "fzDownKgf": -278.86
+          },
+          "Y−d": {
+            "fxKgf": 206.05,
+            "fyKgf": -231.3,
+            "fzDownKgf": 48.98
+          },
+          "Y−u": {
+            "fxKgf": 91.83,
+            "fyKgf": -98.06,
+            "fzDownKgf": -246.93
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 827.36,
+        "maxFactoredDownKgf": 1339.29,
+        "maxFactoredUpliftKgf": -155.67,
+        "maxHorizontalKgf": 1513.85
+      }
+    },
+    {
+      "id": "S14",
+      "label": "C2",
+      "x": 11.5,
+      "y": 3.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 518.41,
+          "fyKgf": 9.55,
+          "fzDownKgf": 673.91
+        },
+        "Lr": {
+          "fxKgf": 562.62,
+          "fyKgf": 10.27,
+          "fzDownKgf": 758.35
+        },
+        "Wp": {
+          "fxKgf": 343.93,
+          "fyKgf": 7.46,
+          "fzDownKgf": 589.37
+        },
+        "Wm": {
+          "fxKgf": -487.23,
+          "fyKgf": -10.58,
+          "fzDownKgf": -834.94
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 1.14,
+            "fyKgf": -0.05,
+            "fzDownKgf": -247.48
+          },
+          "X+u": {
+            "fxKgf": -499.33,
+            "fyKgf": -10.23,
+            "fzDownKgf": -721.61
+          },
+          "X−d": {
+            "fxKgf": 29.46,
+            "fyKgf": 0.71,
+            "fzDownKgf": 298.21
+          },
+          "X−u": {
+            "fxKgf": -487.93,
+            "fyKgf": -9.93,
+            "fzDownKgf": -502.07
+          },
+          "Y+d": {
+            "fxKgf": 283.24,
+            "fyKgf": 4.76,
+            "fzDownKgf": 146.13
+          },
+          "Y+u": {
+            "fxKgf": -260.23,
+            "fyKgf": -6.81,
+            "fzDownKgf": -808.34
+          },
+          "Y−d": {
+            "fxKgf": -261.73,
+            "fyKgf": -4.26,
+            "fzDownKgf": -97
+          },
+          "Y−u": {
+            "fxKgf": -471.05,
+            "fyKgf": -10.3,
+            "fzDownKgf": -902.4
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1432.26,
+        "maxFactoredDownKgf": 2617.49,
+        "maxFactoredUpliftKgf": -837.32,
+        "maxHorizontalKgf": 1812.29
+      }
+    },
+    {
+      "id": "S15",
+      "label": "C2",
+      "x": 11.5,
+      "y": 7.5,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 438.13,
+          "fyKgf": 5.02,
+          "fzDownKgf": 549.36
+        },
+        "Lr": {
+          "fxKgf": 481.43,
+          "fyKgf": 5.76,
+          "fzDownKgf": 617.17
+        },
+        "Wp": {
+          "fxKgf": 301.49,
+          "fyKgf": 3.16,
+          "fzDownKgf": 480.33
+        },
+        "Wm": {
+          "fxKgf": -427.12,
+          "fyKgf": -4.48,
+          "fzDownKgf": -680.47
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 10.75,
+            "fyKgf": -1.7,
+            "fzDownKgf": -201.07
+          },
+          "X+u": {
+            "fxKgf": -434.76,
+            "fyKgf": -4.24,
+            "fzDownKgf": -586.65
+          },
+          "X−d": {
+            "fxKgf": 16.08,
+            "fyKgf": 1.97,
+            "fzDownKgf": 242.4
+          },
+          "X−u": {
+            "fxKgf": -432.61,
+            "fyKgf": -2.76,
+            "fzDownKgf": -408.23
+          },
+          "Y+d": {
+            "fxKgf": -211.71,
+            "fyKgf": 3.28,
+            "fzDownKgf": -73.51
+          },
+          "Y+u": {
+            "fxKgf": -405.13,
+            "fyKgf": -3.16,
+            "fzDownKgf": -734.49
+          },
+          "Y−d": {
+            "fxKgf": 230.51,
+            "fyKgf": -3.03,
+            "fzDownKgf": 113.61
+          },
+          "Y−u": {
+            "fxKgf": -234.06,
+            "fyKgf": -5.6,
+            "fzDownKgf": -662.11
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 1166.53,
+        "maxFactoredDownKgf": 2132.26,
+        "maxFactoredUpliftKgf": -680.76,
+        "maxHorizontalKgf": 1556.35
+      }
+    },
+    {
+      "id": "S16",
+      "label": "C2",
+      "x": 11.5,
+      "y": 10,
+      "z": 3.2,
+      "restraint": "pin",
+      "unfactored": {
+        "DL": {
+          "fxKgf": 370.46,
+          "fyKgf": 379.73,
+          "fzDownKgf": 383.8
+        },
+        "Lr": {
+          "fxKgf": 334.46,
+          "fyKgf": 343.36,
+          "fzDownKgf": 354.64
+        },
+        "Wp": {
+          "fxKgf": 68.04,
+          "fyKgf": 71.08,
+          "fzDownKgf": 195.21
+        },
+        "Wm": {
+          "fxKgf": -96.38,
+          "fyKgf": -100.69,
+          "fzDownKgf": -276.55
+        },
+        "windCases": {
+          "X+d": {
+            "fxKgf": 157.7,
+            "fyKgf": 128.95,
+            "fzDownKgf": 44.49
+          },
+          "X+u": {
+            "fxKgf": -95.78,
+            "fyKgf": -93.95,
+            "fzDownKgf": -280.87
+          },
+          "X−d": {
+            "fxKgf": -151.2,
+            "fyKgf": -122.31,
+            "fzDownKgf": -27.01
+          },
+          "X−u": {
+            "fxKgf": -220.05,
+            "fyKgf": -195.04,
+            "fzDownKgf": -309.64
+          },
+          "Y+d": {
+            "fxKgf": 155.64,
+            "fyKgf": 176.12,
+            "fzDownKgf": 23.62
+          },
+          "Y+u": {
+            "fxKgf": 46.57,
+            "fyKgf": 33.66,
+            "fzDownKgf": -185.88
+          },
+          "Y−d": {
+            "fxKgf": -154.54,
+            "fyKgf": -173.9,
+            "fzDownKgf": -12.2
+          },
+          "Y−u": {
+            "fxKgf": -73.42,
+            "fyKgf": -101.74,
+            "fzDownKgf": -199.74
+          }
+        }
+      },
+      "envelope": {
+        "serviceDownKgf": 738.45,
+        "maxFactoredDownKgf": 1167.51,
+        "maxFactoredUpliftKgf": -150,
+        "maxHorizontalKgf": 1557.58
+      }
+    }
+  ],
+  "totals": {
+    "totalSteelWeightKg": 3190.95,
+    "totalServiceDownKgf": 14980.68,
+    "supportCount": 16
+  }
+}
