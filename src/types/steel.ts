@@ -225,6 +225,13 @@ export interface AiscCheckResult {
   compMode: CompressionMode;
   Aw: number; // cm²
   Cv: number;
+  Mny: number; // nominal weak-axis strength, kgf-m
+  /** Unbraced length for twisting (cm) */
+  Lz: number;
+  /** Bending with shear in a cold-formed web (S100 H2); 0 where it does not apply */
+  rMV: number;
+  /** The free leg of an angle is on the compression side */
+  stemComp: boolean;
   /** Web crippling ratio at the end bearing, purlins only */
   rW: number;
   inter: 'H1-1a' | 'H1-1b' | 'AISI H1';
@@ -290,7 +297,10 @@ export interface RoofAnalysisResult {
   elemResults: RoofElementResult[];
   dispByCase: Record<string, Float64Array>;
   reactionsByCase: Record<string, Record<string, { Rx: number; Ry: number; Rz: number }>>;
-  bmdByCase: Record<string, number[][]>;
+  /** Internal forces along every element, see memberLines.ts */
+  lineByCase: Record<string, Float64Array>;
+  /** Resultant of the applied loads (kgf) */
+  appliedByCase: Record<string, { Fx: number; Fy: number; Fz: number }>;
   maxDC: number;
   /** Stable, and every member passes strength, slenderness and deflection */
   allPass: boolean;
@@ -382,6 +392,10 @@ export interface TrussAnalysisResult {
   memberResults: TrussMemberResult[];
   dispByCase: Record<string, Float64Array>;
   reactByCase: Record<string, { left: { Rx: number; Rz: number }; right: { Rx: number; Rz: number } }>;
+  /** Internal forces along every member, see memberLines.ts */
+  lineByCase: Record<string, Float64Array>;
+  /** Resultant of the applied loads on one truss (kgf) */
+  appliedByCase: Record<string, { Fx: number; Fz: number }>;
   maxDC: number;
   /** Stable, every member passes, and truss deflection is within limit */
   allPass: boolean;

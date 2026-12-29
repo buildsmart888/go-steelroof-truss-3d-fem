@@ -10,7 +10,7 @@ import type {
   TrussMemberGroup,
 } from '../types/steel';
 import {
-  AISI_FACTORS, cfCompression, cfFlexure, cfShear, cfWebCrippling, effectiveArea, effectiveSy, upliftR,
+  AISI_FACTORS, cfCompression, cfFlexure, cfShear, cfWebCrippling, effectiveArea, effectiveSy, flats, upliftR,
 } from './aisiS100';
 import { isColdFormedShape, sectionProps } from './sectionProps';
 
@@ -303,8 +303,8 @@ export function checkAISC360(
 
   // 1. Local slenderness, shown in the report
   const root = Math.sqrt(E / Fy);
-  const wt = slenderness(sec);
-  const bt = wt.b;
+  const cfFlat = cold ? flats(sec) : undefined;
+  const bt = cfFlat ? cfFlat.w / cfFlat.t : slenderness(sec).b;
   let lp: number;
   let lr: number;
   if (cold) [lp, lr] = [0.328 * 1.28 * root, 60];
@@ -455,7 +455,8 @@ export function checkAISC360(
     compact, bt, lp, lr,
     KLrx, KLry, KLr,
     Fe, Fcr, Ae, compMode,
-    Pc, Mcx, Mcy,
+    Pc, Mcx, Mcy, Mny: Mny / 100, Lz: LbBottom, rMV,
+    stemComp: flex.bottom || !directed,
     Mnx: flex.Mn / 100,
     Lb: flex.Lb,
     Cb: isOH ? 1 : flex.Cb,

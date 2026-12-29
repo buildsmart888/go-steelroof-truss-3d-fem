@@ -18,6 +18,7 @@ import {
   MAX_ROOF_MEMBERS,
   parseProjectState,
 } from '../projectSchema';
+import { forcesAt } from '../memberLines';
 import { parseRcTopColumnsJSON } from '../rcColumnsImport';
 import { SEC_MAP, STEEL_GRADES } from '../sections';
 import { buildSteelFullCalcReportHTML } from '../steelReportGenerator';
@@ -30,6 +31,9 @@ const SHAPES: RoofType[] = ['gable', 'hip', 'leanto', 'manila', 'L', 'T'];
 const TRUSSES: TrussType[] = ['pratt', 'howe', 'warren', 'fink', 'flat-pratt', 'mono', 'arch', 'scissors'];
 const E = STEEL_GRADES.SS400.E * 1e4; // kg/m²
 const near = (a: number, b: number, rel = 1e-3) => expect(Math.abs(a - b)).toBeLessThanOrEqual(Math.abs(b) * rel + 1e-6);
+
+/** Bending moment of element i at x/L = t */
+const at = (line: Float64Array, i: number, t: number, len = 4) => forcesAt(line, i, t * len).M;
 
 /** Straight beam along `dir`, loaded by self-weight only, meshed with n elements. */
 function beam(opts: {
@@ -81,24 +85,24 @@ describe('B1-B3: beam theory', () => {
   it.each([1, 2, 4])('B2 fixed-fixed beam, %i elements: ends −wL²/12, midspan +wL²/24', (n) => {
     if (n === 1) {
       const m = beam({ L, n, ends: 'fixed' });
-      const f = solve3DFEM(m).bmdByCase.DL[0];
-      near(f[0], (-sec.w * L * L) / 12);
-      near(f[3], (sec.w * L * L) / 24);
-      near(f[6], (-sec.w * L * L) / 12);
+      const f = solve3DFEM(m).lineByCase.DL;
+      near(at(f, 0, 0), (-sec.w * L * L) / 12);
+      near(at(f, 0, 0.5), (sec.w * L * L) / 24);
+      near(at(f, 0, 1), (-sec.w * L * L) / 12);
       return;
     }
     const r = solve3DFEM(beam({ L, n, ends: 'fixed' }));
-    const bmd = r.bmdByCase.DL;
-    near(bmd[0][0], (-sec.w * L * L) / 12);
-    near(bmd[n / 2 - 1][6], (sec.w * L * L) / 24);
-    near(bmd[n - 1][6], (-sec.w * L * L) / 12);
+    const bmd = r.lineByCase.DL;
+    near(at(bmd, 0, 0), (-sec.w * L * L) / 12);
+    near(at(bmd, n / 2 - 1, 1, L / n), (sec.w * L * L) / 24);
+    near(at(bmd, n - 1, 1, L / n), (-sec.w * L * L) / 12);
     near(r.elemResults[0].byCase.DL.Mux, (sec.w * L * L) / 12);
     near(r.elemResults[0].chk.deflCm, ((sec.w * L ** 4) / (384 * EI)) * 100);
   });
 
   it('bending moment is continuous across every internal node', () => {
-    const bmd = solve3DFEM(beam({ L, n: 6, ends: 'fixed' })).bmdByCase.DL;
-    for (let i = 0; i < 5; i++) expect(bmd[i][6]).toBeCloseTo(bmd[i + 1][0], 6);
+    const bmd = solve3DFEM(beam({ L, n: 6, ends: 'fixed' })).lineByCase.DL;
+    for (let i = 0; i < 5; i++) expect(at(bmd, i, 1, L / 6)).toBeCloseTo(at(bmd, i + 1, 0), 6);
   });
 
   it.each([
@@ -108,7 +112,7 @@ describe('B1-B3: beam theory', () => {
     const r = solve3DFEM(beam({ L: 2, n: 4, dir, ends: 'cantilever' }));
     const w = sec.w * Math.hypot(dir[0], dir[1]);
     near(r.elemResults[0].byCase.DL.Mux, (w * 4) / 2);
-    near(r.bmdByCase.DL[0][0], (-w * 4) / 2);
+    near(at(r.lineByCase.DL, 0, 0), (-w * 4) / 2);
     near(r.elemResults[0].chk.deflCm, ((w * 16) / (8 * EI)) * 100);
   });
 });

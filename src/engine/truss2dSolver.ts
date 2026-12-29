@@ -15,6 +15,7 @@ import type { ForceAction3D, RoofReactionsV1, SupportReactionExport } from '../t
 import { checkAISC360 } from './aisc360';
 import { getDisplayCases, getLoadCombinations } from './loadCombinations';
 import { netCoefficient, TRUSS_WIND_CASES, UNIFORM_PRESSURE, UNIFORM_SUCTION } from './wind';
+import { LINE } from './memberLines';
 import { SEC_MAP, SECTIONS, STEEL_GRADES } from './sections';
 import { APP_VERSION } from '../version';
 
@@ -406,6 +407,8 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
   let maxSingular = 0;
   const dispByCase: Record<string, Float64Array> = {};
   const reactByCase: Record<string, { left: { Rx: number; Rz: number }; right: { Rx: number; Rz: number } }> = {};
+  const lineByCase: TrussAnalysisResult['lineByCase'] = {};
+  const appliedByCase: TrussAnalysisResult['appliedByCase'] = {};
   const memByCase: Array<Record<string, { P: number; M: number; V: number }>> = elemInfo.map(() => ({}));
 
   // One solution per unit case; every combination is a sum of them
@@ -440,6 +443,15 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
       }
     });
     dispByCase[lc.id] = dAll;
+    const line = new Float64Array(members.length * LINE);
+    lineByCase[lc.id] = line;
+    let Fx = 0;
+    let Fz = 0;
+    nodes.forEach((_, n) => {
+      Fx += F[n * dpn];
+      Fz += F[n * dpn + 1];
+    });
+    appliedByCase[lc.id] = { Fx, Fz };
 
     const calcR = (nid: number) => ({
       Rx: K[nid * dpn].reduce((s, v, j) => s + v * dAll[j], 0) - F[nid * dpn],
@@ -468,6 +480,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
         const mMid = Math.abs((mStart - mEnd) / 2 + (qn * m.L * m.L) / 8);
         M = Math.max(Math.abs(mStart), Math.abs(mEnd), mMid);
         V = Math.max(Math.abs(fl[1] - (qn * m.L) / 2), Math.abs(fl[4] - (qn * m.L) / 2));
+        line.set([0, 0, fl[1] - (qn * m.L) / 2, qn, -mStart], idx * LINE);
       }
       if (isTail(m)) {
         M = Math.abs((qnComb(idx) * m.L * m.L) / 2);
@@ -476,14 +489,20 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
         V = Math.abs(qnComb(idx) * m.L);
         const vertical = (((dn.DL ?? 0) * lc.D + (dn.Lr ?? 0) * lc.Lr) * m.L) / Math.max(1e-6, Math.abs(c));
         P = vertical * (tipIsN2 ? s : -s);
+        const q = qnComb(idx);
+        line.set(tipIsN2 ? [0, 0, -q * m.L, q, (q * m.L * m.L) / 2] : [0, 0, 0, q, 0], idx * LINE);
       } else if (!isFrame && m.group === 'tc') {
         // End panel also carries the root moment of the overhang tail
         members.forEach((t, ti) => {
           if (!isTail(t)) return;
           const root = tailNodes.has(t.n1) ? t.n2 : t.n1;
-          if (m.n1 === root || m.n2 === root) M = Math.max(M, Math.abs((qnComb(ti) * t.L * t.L) / 2));
+          if (m.n1 !== root && m.n2 !== root) return;
+          const Mr = (qnComb(ti) * t.L * t.L) / 2;
+          M = Math.max(M, Math.abs(Mr));
+          line.set(m.n1 === root ? [0, 0, -Mr / m.L, 0, Mr] : [0, 0, Mr / m.L, 0, 0], idx * LINE);
         });
       }
+      line[idx * LINE] = P;
       memByCase[idx][lc.id] = { P, M, V };
     });
   });
@@ -571,6 +590,8 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     memberResults,
     dispByCase,
     reactByCase,
+    lineByCase,
+    appliedByCase,
     maxDC,
     allPass: stability.isStable && deflPass && memberResults.every((m) => m.pass),
     weightOne,

@@ -39,7 +39,6 @@ export function slimRoofRun(run: RoofRun): RoofRun {
     ...run,
     result: {
       ...result,
-      bmdByCase: {},
       dispByCase: { SLS: result.dispByCase.SLS },
       elemResults: result.elemResults.map((e) => ({ ...e, byCase: { [e.govCombo.id]: e.byCase[e.govCombo.id] } })),
     },
