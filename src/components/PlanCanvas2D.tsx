@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { RoofModel } from '../engine/fem3dSolver';
+import { SUPPORT_TYPE_LABEL } from '../engine/roofSupports';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useI18n } from '../i18n/I18nContext';
 import type {
@@ -165,18 +166,23 @@ export default function PlanCanvas2D({
 
           {/* Column Supports & Smart Non-overlapping Reactions */}
           {supports.map((s) => {
-            const rSls = roofResult.reactionsByCase['SLS']?.[s.id]?.Rz ?? 0;
+            const sls = roofResult.reactionsByCase['SLS']?.[s.id];
+            const rSls = sls?.Rz ?? 0;
+            const hSls = sls ? Math.hypot(sls.Rx, sls.Ry) : 0;
+            const slides = s.type !== undefined && s.type !== 'pin';
             const dx = s.x < cx ? -1 : 1;
             const dy = s.y < cy ? 1 : -1;
             const px = sx(s.x);
             const py = sy(s.y);
             const boxW = 68;
-            const boxH = 18;
+            const boxH = 30;
             const bx = px + (dx < 0 ? -boxW - 6 : 6);
             const by = py + (dy > 0 ? 7 : -boxH - 7);
             return (
               <g key={s.id}>
-                <circle cx={px} cy={py} r={5.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.6} />
+                <circle cx={px} cy={py} r={5.5} fill={slides ? '#ffffff' : '#ef4444'} stroke={slides ? '#ef4444' : '#ffffff'} strokeWidth={slides ? 2.4 : 1.6}>
+                  <title>{tr(SUPPORT_TYPE_LABEL[s.type ?? 'pin'].th, SUPPORT_TYPE_LABEL[s.type ?? 'pin'].en)}</title>
+                </circle>
                 {showReactions && (
                   <g>
                     <rect
@@ -191,6 +197,9 @@ export default function PlanCanvas2D({
                     />
                     <text x={bx + boxW / 2} y={by + 12.5} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={9.5} fontWeight={700}>
                       {s.label}: {Math.round(rSls)}
+                    </text>
+                    <text x={bx + boxW / 2} y={by + 24.5} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={9} fontWeight={600}>
+                      H {Math.round(hSls)}
                     </text>
                   </g>
                 )}

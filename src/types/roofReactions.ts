@@ -13,6 +13,8 @@ export interface SupportReactionExport {
   x: number;
   y: number;
   z: number;
+  /** Horizontal restraint assumed at this support */
+  restraint?: 'pin' | 'rollerX' | 'rollerY' | 'rollerXY' | 'spring';
   unfactored: {
     DL: ForceAction3D;
     Lr: ForceAction3D;

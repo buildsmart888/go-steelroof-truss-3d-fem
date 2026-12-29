@@ -183,6 +183,16 @@ function gaussSolve(A: number[][], b: number[]): { x: number[]; singularCount: n
  *    Its load goes to the heel, and its root moment to the end panel as a force couple, so equilibrium is exact.
  * 4. Explicit StabilityReport instead of silently swallowing singular matrices.
  */
+/**
+ * Out-of-plane buckling length. Purlins brace the top chord at every panel point; nothing but the lateral braces
+ * the engineer specifies holds the bottom chord, which goes into compression under wind uplift.
+ */
+export function lateralLength(m: Pick<TrussMember, 'group' | 'L' | 'isOH'>, inp: TrussInputs): number {
+  if (m.group !== 'bc' || m.isOH) return m.L;
+  const brace = inp.bcBraceM && inp.bcBraceM > 0 ? inp.bcBraceM : inp.span;
+  return Math.max(m.L, Math.min(brace, inp.span));
+}
+
 export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
   const { nodes, members, inp } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
@@ -499,7 +509,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
     let govCombo = combos[0];
     let bestDC = -1;
     let bestChk = checkAISC360(
-      { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: ei.m.L, deflSpanM: inp.span, deflRatio: 240 },
+      { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: lateralLength(ei.m, inp), deflSpanM: inp.span, deflRatio: 240 },
       ei.sec,
       { Pu: 0, Mux: 0, Muy: 0, Vu: 0, M1: 0, M2: 0 },
       grade,
@@ -512,7 +522,7 @@ export function solve2DTruss(model: TrussModel): TrussAnalysisResult {
       .forEach((c) => {
         const fm = memByCase[idx][c.id];
         const chk = checkAISC360(
-          { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: ei.m.L, deflSpanM: inp.span, deflRatio: 240 },
+          { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: lateralLength(ei.m, inp), deflSpanM: inp.span, deflRatio: 240 },
           ei.sec,
           { Pu: fm.P, Mux: fm.M, Muy: 0, Vu: 0, M1: fm.M, M2: fm.M },
           grade,
@@ -684,7 +694,7 @@ export function computeTrussRecommendations(
         for (const c of result.combos.filter((x) => x.isStrength)) {
           const fm = m.byCase[c.id];
           const chk = checkAISC360(
-            { group: m.group, L: m.L, isOverhang: m.isOH, unbracedLbM: m.L },
+            { group: m.group, L: m.L, isOverhang: m.isOH, unbracedLbM: lateralLength(m, model.inp) },
             cand,
             { Pu: fm.P, Mux: fm.M, Muy: 0, Vu: 0, M1: fm.M, M2: fm.M },
             result.grade,

@@ -1,5 +1,7 @@
 import type { RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
+import { MEMBER_KEY } from './memberKey';
+import { DEFAULT_SUPPORT_K } from './roofSupports';
 import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SEC_MAP } from './sections';
 
 /** Everything that enters the app from a file, the cloud or local storage passes through this module. */
@@ -27,6 +29,7 @@ export const ROOF_LIMITS = {
   dlCeil: LOAD,
   ll: LOAD,
   wl: LOAD,
+  supportK: { min: 10, max: 100000 },
 } satisfies Partial<Record<keyof RoofInputs, NumLimit>>;
 
 export const TRUSS_LIMITS = {
@@ -45,6 +48,7 @@ export const TRUSS_LIMITS = {
   wl: LOAD,
   ptTop: { min: 0, max: 20000 },
   ptBot: { min: 0, max: 20000 },
+  bcBraceM: { min: 0, max: 60 },
 } satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
 
 /** Above this many members a solve would freeze the page for several seconds. */
@@ -75,6 +79,9 @@ export const INITIAL_ROOF: RoofInputs = {
   ll: 50,
   wl: 60,
   sections: { ...DEFAULT_ROOF_SECS },
+  supportMode: 'pin',
+  supportK: DEFAULT_SUPPORT_K,
+  supportOverrides: {},
   memberOverrides: {},
 };
 
@@ -103,8 +110,11 @@ export const INITIAL_TRUSS: TrussInputs = {
   wl: 60,
   ptTop: 0,
   ptBot: 0,
+  bcBraceM: 3,
   sections: { ...DEFAULT_TRUSS_SECS },
 };
+
+const SUPPORT_TYPES = ['pin', 'rollerX', 'rollerY', 'rollerXY', 'spring'] as const;
 
 type Raw = Record<string, unknown>;
 const asObj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
@@ -168,8 +178,16 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
 
   out.memberOverrides = {};
   for (const [id, sec] of Object.entries(asObj(raw.memberOverrides))) {
-    if (/^[A-Z]{2}\d{1,5}$/.test(id) && typeof sec === 'string' && Object.hasOwn(SEC_MAP, sec)) out.memberOverrides[id] = sec;
+    if (MEMBER_KEY.test(id) && typeof sec === 'string' && Object.hasOwn(SEC_MAP, sec)) out.memberOverrides[id] = sec;
     else issues.push('memberOverrides');
+  }
+
+  out.supportMode = oneOf(raw.supportMode, ['pin', 'roller', 'spring'] as const, 'pin');
+  out.supportOverrides = {};
+  for (const [key, type] of Object.entries(asObj(raw.supportOverrides))) {
+    const ok = SUPPORT_TYPES.find((t) => t === type);
+    if (/^C@-?\d{1,7},-?\d{1,7}$/.test(key) && ok) out.supportOverrides[key] = ok;
+    else issues.push('supportOverrides');
   }
 
   const inPlan = (n: number) => Number.isFinite(n) && Math.abs(n) <= 1e5;
@@ -215,11 +233,11 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
 
 /** Upper-bound member count, computed without building the model. */
 export function estimateRoofMembers(inp: RoofInputs): number {
-  const wing = inp.roofType === 'L' || inp.roofType === 'T' ? (inp.wingW ?? 4) * (inp.wingL ?? 5) : 0;
+  const wing = inp.roofType === 'L' || inp.roofType === 'T' ? ((inp.wingW ?? 4) + 2 * inp.oh) * (inp.wingL ?? 5) : 0;
   const area = (inp.W + 2 * inp.oh) * (inp.L + 2 * inp.oh) + wing;
   const cos = Math.cos((inp.slopeDeg * Math.PI) / 180);
-  const cell = Math.max(0.6, inp.rafSp) * (inp.enablePurlin ? Math.max(0.5, inp.purSp) * cos : 2);
-  return Math.round((2.2 * area) / cell);
+  const cell = Math.max(0.6, inp.rafSp) * (inp.enablePurlin ? inp.purSp * cos : 2);
+  return Math.round((2.5 * area) / cell);
 }
 
 export interface ParsedProject {

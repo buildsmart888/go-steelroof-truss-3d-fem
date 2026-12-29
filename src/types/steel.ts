@@ -86,6 +86,28 @@ export interface Support3D {
   fixRx?: boolean;
   fixRy?: boolean;
   fixRz?: boolean;
+  /** Horizontal restraint; the vertical direction is always held. Defaults to pin. */
+  type?: SupportType;
+  /** Horizontal spring stiffness (kgf/cm), used when type is 'spring' */
+  k?: number;
+  /** Position-based key used to store a setting for this column */
+  key?: string;
+  /** Real position of an imported column when it differs from the beam line (m) */
+  srcX?: number;
+  srcY?: number;
+  /** Direction this column releases when the far side of the roof is on rollers */
+  farRelease?: SupportType;
+}
+
+export type SupportType = 'pin' | 'rollerX' | 'rollerY' | 'rollerXY' | 'spring';
+/** Setting for all columns: every head pinned, far side on rollers, or every head on springs */
+export type SupportMode = 'pin' | 'roller' | 'spring';
+
+export interface ModelIssue {
+  /** An error means the model does not represent the input, so the roof cannot be reported as passing */
+  level: 'error' | 'info';
+  th: string;
+  en: string;
 }
 
 export interface RoofElement {
@@ -104,6 +126,9 @@ export interface RoofElement {
   deflSpanM?: number;
   /** Optional roof slope surface normal unit vector for normal wind pressure */
   roofNormal?: [number, number, number];
+  /** Position-based key used to store a section for this member */
+  key?: string;
+  isOverridden?: boolean;
 }
 
 export interface RoofInputs {
@@ -131,7 +156,12 @@ export interface RoofInputs {
   ll: number;      // kg/m^2
   wl: number;      // kg/m^2 (basic design wind pressure)
   sections: Record<Exclude<RoofMemberGroup, 'strut'>, string>;
-  /** Optional per-member section overrides keyed by member id */
+  supportMode?: SupportMode;
+  /** Horizontal stiffness of one column head (kgf/cm) for spring supports */
+  supportK?: number;
+  /** Restraint of single columns, keyed by position (see supportKey) */
+  supportOverrides?: Record<string, SupportType>;
+  /** Optional per-member section overrides keyed by position (see memberKey) */
   memberOverrides?: Record<string, string>;
   /** Optional world origin (m) from RC-FloorFEM rc-columns.v1.json for zero-offset round-trip export */
   planOrigin?: { x: number; y: number };
@@ -246,6 +276,8 @@ export interface TrussInputs {
   wl: number;
   ptTop: number;
   ptBot: number;
+  /** Distance between lateral braces of the bottom chord (m); 0 = no brace between supports */
+  bcBraceM?: number;
   sections: Record<TrussMemberGroup, string>;
 }
 
