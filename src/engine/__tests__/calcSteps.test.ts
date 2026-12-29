@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { MemberForces } from '../../types/steel';
 import { checkAISC360, type MemberCheckContext } from '../aisc360';
-import { digits, memberSteps, readDigits } from '../calcSteps';
+import { memberSteps } from '../calcSteps';
 import { tex } from '../mathTex';
 import { SECTIONS, STEEL_GRADES } from '../sections';
+import { digits, readDigits } from '../stepWriter';
 
 const near = (a: number, b: number, rel: number) => expect(Math.abs(a - b)).toBeLessThanOrEqual(Math.abs(b) * rel + 1e-9);
 

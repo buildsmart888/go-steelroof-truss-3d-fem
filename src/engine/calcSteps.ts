@@ -4,82 +4,26 @@ import {
   AISI_FACTORS, distortionalBuckling, effectiveBending, effectiveSy, flats, lippedFlange, upliftR,
 } from './aisiS100';
 import { sectionProps } from './sectionProps';
+import { digits, stepWriter, type CalcStep } from './stepWriter';
 
-/**
- * Every line of the member calculation as a formula with its numbers put in.
- * The numbers are rounded before they are printed, and `calc(printed)` has to give the printed result again,
- * so an engineer who repeats the book by hand reaches the same strength. A test checks this for every line.
- */
 export type StepGroup = 'local' | 'axial' | 'flex' | 'weak' | 'shear' | 'bearing' | 'inter';
-
-export interface CalcStep {
-  group: StepGroup;
-  latex: string;
-  ref?: string;
-  /** Exact inputs, the same inputs as printed, and the function that joins them; absent for a plain statement */
-  exact?: number[];
-  printed?: number[];
-  calc?: (...v: number[]) => number;
-  result: number;
-}
 
 const G = 7.8e5;
 const PI2 = Math.PI ** 2;
 
-/** Number as the book prints it: at least four significant digits */
-export function digits(v: number): string {
-  const a = Math.abs(v);
-  if (!Number.isFinite(v)) return '\\infty';
-  if (a === 0) return '0';
-  if (a >= 1e6 || a < 1e-3) {
-    const e = Math.floor(Math.log10(a));
-    return `${(v / 10 ** e).toFixed(4)}\\times10^{${e}}`;
-  }
-  if (a >= 1) return v.toFixed(a >= 1000 ? 0 : a >= 100 ? 1 : a >= 10 ? 2 : 3);
-  return v.toFixed(a >= 0.1 ? 4 : a >= 0.01 ? 5 : 6);
-}
-
-/** Value that a reader gets from the printed digits */
-export function readDigits(s: string): number {
-  if (s === '\\infty') return Infinity;
-  const m = /^(-?[\d.]+)\\times10\^\{(-?\d+)\}$/.exec(s);
-  return m ? Number(m[1]) * 10 ** Number(m[2]) : Number(s);
-}
-
-
+/** Strength of one member, step by step, from the same clauses the program checks */
 export function memberSteps(
   sec: SteelSection,
   chk: AiscCheckResult,
   forces: Pick<MemberForces, 'Pu' | 'Muy' | 'Vu'>
-): CalcStep[] {
-  const out: CalcStep[] = [];
-  let at: StepGroup = 'local';
+): CalcStep<StepGroup>[] {
+  const { out, step, say, least, at } = stepWriter<StepGroup>('local');
   const { Fy, E } = chk;
   const p = sectionProps(sec);
   const cold = chk.code === 'AISI';
   const root = Math.sqrt(E / Fy);
   const t = sec.t / 10;
   const [d, b] = [sec.d / 10, sec.b / 10];
-
-  /** Adds `sym = formula = numbers = result`. In `sub`, #0, #1… are replaced by the printed inputs. */
-  const step = (sym: string, formula: string, sub: string, exact: number[], calc: (...v: number[]) => number, unit = '', ref?: string): number => {
-    const result = calc(...exact);
-    const shown = exact.map(digits);
-    const filled = sub.replace(/#(\d+)/g, (_, i: string) => {
-      const s = shown[Number(i)];
-      return s.startsWith('-') || s.includes('times') ? `(${s})` : s;
-    });
-    out.push({
-      group: at, ref, exact, calc, result, printed: shown.map(readDigits),
-      latex: `${sym} = ${formula ? `${formula} = ` : ''}${filled} = ${digits(result)}${unit ? `\\text{ ${unit}}` : ''}`,
-    });
-    return result;
-  };
-  const say = (latex: string, result = NaN, ref?: string) => out.push({ group: at, latex, ref, result });
-  /** Smallest of several strengths already printed */
-  const least = (sym: string, parts: Array<[string, number]>, unit: string, ref?: string): number =>
-    step(sym, parts.length > 1 ? `\\min(${parts.map((x) => x[0]).join(',\\,')})` : parts[0][0],
-      parts.length > 1 ? `\\min(${parts.map((_, i) => `#${i}`).join(',\\,')})` : '#0', parts.map((x) => x[1]), (...v) => Math.min(...v), unit, ref);
 
   // ── Local slenderness ─────────────────────────────────────────────────────────────────────────
   const s = slenderness(sec);
@@ -114,7 +58,7 @@ export function memberSteps(
   }
 
   // ── Axial strength ────────────────────────────────────────────────────────────────────────────
-  at = 'axial';
+  at('axial');
   if (!chk.isComp) {
     step('P_n', 'F_y A_g', '#0 \\times #1', [Fy, sec.A], (x, y) => x * y, 'kgf', cold ? 'S100 Eq. D2-1' : 'AISC Eq. D2-1');
   } else {
@@ -206,7 +150,7 @@ export function memberSteps(
   step('\\frac{P_r}{P_c}', '', '\\frac{#0}{#1}', [Math.abs(forces.Pu), chk.Pc], (x, y) => x / y);
 
   // ── Strong-axis bending ───────────────────────────────────────────────────────────────────────
-  at = 'flex';
+  at('flex');
   const Lb = chk.Lb;
   const Mu = chk.rMx * chk.Mcx;
   const Mnx = cold ? coldBending() : hotBending();
@@ -214,18 +158,18 @@ export function memberSteps(
   step('\\frac{M_{rx}}{M_{cx}}', '', '\\frac{#0}{#1}', [Mu, chk.Mcx], (x, y) => x / y);
 
   // ── Weak-axis bending ─────────────────────────────────────────────────────────────────────────
-  at = 'weak';
+  at('weak');
   const Mny = weakBending();
   capacity('M_{cy}', 'M_{ny}', chk.phiB, Mny / 100, 'kg-m');
   step('\\frac{M_{ry}}{M_{cy}}', '', '\\frac{#0}{#1}', [Math.abs(forces.Muy), chk.Mcy], (x, y) => x / y);
 
   // ── Shear ─────────────────────────────────────────────────────────────────────────────────────
-  at = 'shear';
+  at('shear');
   capacity('V_c', 'V_n', chk.phiV, shear(), 'kgf');
   step('\\frac{V_r}{V_c}', '', '\\frac{#0}{#1}', [Math.abs(forces.Vu), chk.Vc], (x, y) => x / y);
 
   if (chk.rW > 0) {
-    at = 'bearing';
+    at('bearing');
     const f = flats(sec);
     const n = sec.type === '2C' ? 2 : 1;
     const Pn = step('P_n', `${n > 1 ? '2' : ''}Ct^2F_y\\left(1-C_R\\right)\\left(1+C_N\\sqrt{\\tfrac{N}{t}}\\right)\\left(1-C_h\\sqrt{\\tfrac{h}{t}}\\right)`,
@@ -237,7 +181,7 @@ export function memberSteps(
   }
 
   // ── Combined forces ───────────────────────────────────────────────────────────────────────────
-  at = 'inter';
+  at('inter');
   const { rP, rMx, rMy, rV } = chk;
   const [R, X, Y] = ['\\frac{P_r}{P_c}', '\\frac{M_{rx}}{M_{cx}}', '\\frac{M_{ry}}{M_{cy}}'];
   if (chk.inter === 'AISI H1') step('D/C', `${R}+${X}+${Y}`, '#0+#1+#2', [rP, rMx, rMy], (x, y, z) => x + y + z, '', 'S100 Eq. H1.2-1');
