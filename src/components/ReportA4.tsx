@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, FileCode, Printer } from 'lucide-react';
 import type { RoofModel } from '../engine/fem3dSolver';
 import {
   buildStandaloneReportDocument,
@@ -12,6 +11,7 @@ import type {
   TrussAnalysisResult,
   TrussModel,
 } from '../types/steel';
+import { IconCode, IconGuide, IconPrint, IconReport, IconSummary } from './icons';
 
 interface ReportA4Props {
   mode: 'roof' | 'truss';
@@ -64,7 +64,7 @@ export default function ReportA4({
     <div className="a4-stage">
       <div className="a4-bar no-print">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
-          <BookOpen size={15} />
+          <IconGuide />
           <span>{tr('รายการคำนวณโครงสร้างเหล็ก (Full Calculation Book)', 'Full Structural Calculation Book')}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -73,20 +73,20 @@ export default function ReportA4({
             className={`btn-sm ${detailed ? 'active' : ''}`}
             onClick={() => setDetailed(true)}
           >
-            {tr('เต็มเล่ม (แทนค่าสมการ)', 'Full Math')}
+            <IconReport /> {tr('เต็มเล่ม (แทนค่าสมการ)', 'Full Math')}
           </button>
           <button
             type="button"
             className={`btn-sm ${!detailed ? 'active' : ''}`}
             onClick={() => setDetailed(false)}
           >
-            {tr('สรุปย่อ', 'Summary')}
+            <IconSummary /> {tr('สรุปย่อ', 'Summary')}
           </button>
           <button type="button" className="btn btn-sm" onClick={handleExportHtml}>
-            <FileCode size={13} /> HTML
+            <IconCode /> HTML
           </button>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => window.print()}>
-            <Printer size={13} /> {tr('พิมพ์ / PDF (A4)', 'Print / PDF')}
+            <IconPrint /> {tr('พิมพ์ / PDF (A4)', 'Print / PDF')}
           </button>
         </div>
       </div>

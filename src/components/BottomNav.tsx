@@ -1,6 +1,6 @@
 import React from 'react';
-import { Box, FileText, LayoutGrid, SlidersHorizontal, Table2 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { Icon3D, IconBoq, IconParams, IconPlan, IconReport } from './icons';
 
 export type ActiveTab = '3d' | '2d' | 'report' | 'boq';
 
@@ -20,10 +20,10 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 }) => {
   const { tr } = useI18n();
   const items: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
-    { id: '3d', label: '3D FEM', icon: <Box size={18} /> },
-    { id: '2d', label: tr('ผัง 2D', '2D Plan', 'ຜັງ 2D'), icon: <LayoutGrid size={18} /> },
-    { id: 'report', label: tr('คำนวณ A4', 'Report', 'ລາຍງານ'), icon: <FileText size={18} /> },
-    { id: 'boq', label: 'BOQ/DXF', icon: <Table2 size={18} /> },
+    { id: '3d', label: '3D FEM', icon: <Icon3D size={24} /> },
+    { id: '2d', label: tr('ผัง 2D', '2D Plan', 'ຜັງ 2D'), icon: <IconPlan size={24} /> },
+    { id: 'report', label: tr('คำนวณ A4', 'Report', 'ລາຍງານ'), icon: <IconReport size={24} /> },
+    { id: 'boq', label: 'BOQ/DXF', icon: <IconBoq size={24} /> },
   ];
 
   return (
@@ -48,7 +48,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         aria-expanded={drawerOpen}
         onClick={onToggleDrawer}
       >
-        <SlidersHorizontal size={18} />
+        <IconParams size={24} />
         <span>{tr('ตั้งค่า', 'Params', 'ຕັ້ງຄ່າ')}</span>
       </button>
     </nav>

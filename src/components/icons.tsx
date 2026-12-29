@@ -1,0 +1,257 @@
+/**
+ * The only place icons are defined. General icons come from CoreUI Icons Free 3.x
+ * (https://coreui.io/icons, CC BY 4.0). Structural ones that CoreUI has no equivalent for are drawn here
+ * on the same 512 grid with the same 32-unit line, so at the default 16 px every line is exactly 1 px.
+ * Use 16, 24 or 32 px: other sizes blur the lines.
+ */
+import React from 'react';
+import {
+  cifGb,
+  cifLa,
+  cifTh,
+  cil3d,
+  cilAccountLogout,
+  cilBolt,
+  cilBook,
+  cilBuilding,
+  cilCalculator,
+  cilCheckAlt,
+  cilCheckCircle,
+  cilClone,
+  cilCloud,
+  cilCloudUpload,
+  cilCode,
+  cilColorPalette,
+  cilDataTransferDown,
+  cilDataTransferUp,
+  cilDescription,
+  cilEqualizer,
+  cilFindInPage,
+  cilFolderOpen,
+  cilFullscreen,
+  cilInfo,
+  cilLayers,
+  cilLinkAlt,
+  cilLockLocked,
+  cilLockUnlocked,
+  cilMap,
+  cilMoney,
+  cilMoon,
+  cilNoteAdd,
+  cilNotes,
+  cilOptions,
+  cilPencil,
+  cilPrint,
+  cilSave,
+  cilSettings,
+  cilSidebarClose,
+  cilSidebarOpen,
+  cilSpeedometer,
+  cilSpreadsheet,
+  cilSun,
+  cilTag,
+  cilTouchApp,
+  cilTrash,
+  cilUser,
+  cilUserPlus,
+  cilVector,
+  cilWarning,
+  cilX,
+  cilXCircle,
+  cilZoomIn,
+  cilZoomOut,
+} from '@coreui/icons';
+import type { RoofType, TrussType } from '../types/steel';
+
+export interface IconProps {
+  size?: number;
+  className?: string;
+  style?: React.CSSProperties;
+}
+export type IconComponent = React.FC<IconProps>;
+
+/** Icons are always decorative: a button that shows only an icon carries its own title and aria-label */
+const base = ({ size = 16, className, style }: IconProps) => ({
+  width: size,
+  height: size,
+  className: className ? `icon ${className}` : 'icon',
+  style,
+  'aria-hidden': true,
+  focusable: false,
+});
+
+/** CoreUI stores ["width height", body] */
+const core = ([box, body]: string[]): IconComponent =>
+  function CoreIcon(props) {
+    return <svg {...base(props)} viewBox={`0 0 ${box}`} fill="currentColor" dangerouslySetInnerHTML={{ __html: body }} />;
+  };
+
+const drawn = (body: React.ReactNode, strokeWidth = 32): IconComponent =>
+  function DrawnIcon(props) {
+    return (
+      <svg {...base(props)} viewBox="0 0 512 512" fill="none" stroke="currentColor" strokeWidth={strokeWidth}>
+        {body}
+      </svg>
+    );
+  };
+
+/* ---------- General (CoreUI) ---------- */
+export const IconWarning = core(cilWarning);
+export const IconPass = core(cilCheckCircle);
+export const IconFail = core(cilXCircle);
+export const IconInfo = core(cilInfo);
+export const IconCheck = core(cilCheckAlt);
+export const IconClose = core(cilX);
+export const IconSave = core(cilSave);
+export const IconSaveAs = core(cilClone);
+export const IconCloud = core(cilCloud);
+export const IconCloudUpload = core(cilCloudUpload);
+export const IconImport = core(cilDataTransferUp);
+export const IconExport = core(cilDataTransferDown);
+export const IconNewFile = core(cilNoteAdd);
+export const IconFolder = core(cilFolderOpen);
+export const IconReport = core(cilDescription);
+export const IconSummary = core(cilNotes);
+export const IconPrint = core(cilPrint);
+export const IconCode = core(cilCode);
+export const IconSpreadsheet = core(cilSpreadsheet);
+export const IconBoq = core(cilCalculator);
+export const IconDrawing = core(cilVector);
+export const IconBim = core(cilBuilding);
+export const IconLink = core(cilLinkAlt);
+export const IconLock = core(cilLockLocked);
+export const IconUnlock = core(cilLockUnlocked);
+export const IconAuto = core(cilBolt);
+export const IconParams = core(cilEqualizer);
+export const IconSettings = core(cilSettings);
+export const IconMore = core(cilOptions);
+export const IconSidebarHide = core(cilSidebarClose);
+export const IconSidebarShow = core(cilSidebarOpen);
+export const IconUser = core(cilUser);
+export const IconUserAdd = core(cilUserPlus);
+export const IconSignOut = core(cilAccountLogout);
+export const IconDelete = core(cilTrash);
+export const IconEdit = core(cilPencil);
+export const IconGuide = core(cilBook);
+export const IconSun = core(cilSun);
+export const IconMoon = core(cilMoon);
+export const IconPlan = core(cilMap);
+export const Icon3D = core(cil3d);
+export const IconPalette = core(cilColorPalette);
+export const IconRatio = core(cilSpeedometer);
+export const IconLabel = core(cilTag);
+export const IconZoomIn = core(cilZoomIn);
+export const IconZoomOut = core(cilZoomOut);
+export const IconFit = core(cilFullscreen);
+export const IconInspect = core(cilFindInPage);
+export const IconPick = core(cilTouchApp);
+export const IconMoney = core(cilMoney);
+export const IconLoads = core(cilLayers);
+
+const flag = ([box, body]: string[]): IconComponent =>
+  function FlagIcon({ size = 18 }) {
+    return (
+      <svg
+        {...base({ size })}
+        height={Math.round((size * 2) / 3)}
+        className="icon icon-flag"
+        viewBox={`0 0 ${box}`}
+        preserveAspectRatio="xMidYMid slice"
+        dangerouslySetInnerHTML={{ __html: body }}
+      />
+    );
+  };
+export const FLAG_ICON = { th: flag(cifTh), en: flag(cifGb), lo: flag(cifLa) };
+
+/* ---------- Structural (drawn for this app) ---------- */
+export const IconUndo = drawn(<path d="M176 96 64 208l112 112M64 208h256a112 112 0 0 1 0 224H176" />);
+export const IconRedo = drawn(<path d="m336 96 112 112-112 112M448 208H192a112 112 0 0 0 0 224h144" />);
+export const IconCaretDown = drawn(<path d="m96 176 160 160 160-160" />, 44);
+export const IconCaretRight = drawn(<path d="m176 96 160 160-160 160" />);
+
+const CUBE = 'M256 40 440 144v216L256 472 72 360V144z';
+export const IconViewIso = drawn(<path d={`${CUBE}M72 144l184 108 184-108M256 252v220`} />);
+export const IconViewTop = drawn(
+  <>
+    <path d="M256 40 440 144 256 252 72 144z" fill="currentColor" />
+    <path d={`${CUBE}M256 252v220`} />
+  </>
+);
+export const IconViewFront = drawn(
+  <>
+    <path d="m72 144 184 108v220L72 360z" fill="currentColor" />
+    <path d={`${CUBE}M440 144 256 252`} />
+  </>
+);
+export const IconViewSide = drawn(
+  <>
+    <path d="M440 144 256 252v220l184-112z" fill="currentColor" />
+    <path d={`${CUBE}m0 0 184 108`} />
+  </>
+);
+export const IconShaded = drawn(
+  <g fill="currentColor" stroke="none">
+    <path d="m256 24 190 108-190 108L66 132z" />
+    <path d="m56 164 184 106v218L56 380zM456 164 272 270v218l184-108z" />
+  </g>
+);
+export const IconHiddenLine = drawn(
+  <>
+    <path d={`${CUBE}M72 144l184 108 184-108M256 252v220`} />
+    <path d="M256 72v160M96 344l136-80M416 344l-136-80" strokeWidth={20} strokeDasharray="28 24" />
+  </>
+);
+export const IconWireframe = drawn(<path d={`${CUBE}M72 144l368 216M440 144 72 360M256 40v432`} />);
+
+export const IconRoof = drawn(<path d="M24 272 256 80l232 192M96 216v232M416 216v232M96 320h320M256 80v240" />);
+export const IconTruss = drawn(<path d="M32 384 256 128l224 256zM256 128v256M144 256l112 128 112-128" />);
+export const IconSection = drawn(<path d="M96 64h320v72H288v240h128v72H96v-72h128V136H96z" />);
+export const IconPurlin = drawn(<path d="M368 160V80H144v352h224v-80" />);
+export const IconSupport = drawn(
+  <>
+    <path d="M256 160 128 368h256zM64 432h384" />
+    <circle cx="256" cy="112" r="48" />
+  </>
+);
+export const IconReaction = drawn(<path d="M80 64h352M256 464V136M144 248l112-112 112 112" />);
+export const IconDeflection = drawn(
+  <>
+    <path d="M48 176c80 256 336 256 416 0M48 112v128M464 112v128" />
+    <path d="M80 176h352" strokeDasharray="48 32" />
+  </>
+);
+export const IconDimension = drawn(<path d="M48 128v256M464 128v256M64 256h384M144 176l-80 80 80 80M368 176l80 80-80 80" />);
+export const IconWeight = drawn(
+  <>
+    <path d="M144 176h224l80 272H64z" />
+    <circle cx="256" cy="112" r="64" />
+  </>
+);
+export const IconBars = drawn(<path d="M48 112h416v64H48zM48 224h416v64H48zM48 336h416v64H48z" />);
+
+/** Plan views of the six roof shapes: outline, ridges, hips and valleys */
+export const ROOF_SHAPE_ICON: Record<RoofType, IconComponent> = {
+  gable: drawn(<path d="M48 112h416v256H48zM48 240h416" />),
+  hip: drawn(<path d="M48 112h416v256H48zM176 240h160M48 112l128 128L48 368M464 112 336 240l128 128" />),
+  leanto: drawn(<path d="M48 112h416v256H48zM256 160v160M192 256l64 64 64-64" />),
+  manila: drawn(
+    <path d="M48 112h416v256H48zM144 240h224M144 192v96M368 192v96M48 112l96 80M48 368l96-80M464 112l-96 80M464 368l-96-80" />
+  ),
+  L: drawn(<path d="M48 64h416v192H240v192H48zM464 160H144v288M48 64l192 192" />),
+  T: drawn(<path d="M48 64h416v176H344v208H168V240H48zM48 152h416M256 152v296M168 240l88-88 88 88" />),
+};
+
+/** Elevations of the eight truss types, with the web layout that buildTrussModel generates */
+export const TRUSS_TYPE_ICON: Record<TrussType, IconComponent> = {
+  pratt: drawn(<path d="M32 384 256 128l224 256zM256 128v256M144 256v128M368 256v128M144 256l112 128 112-128" />, 24),
+  howe: drawn(<path d="M32 384 256 128l224 256zM256 128v256M144 256v128M368 256v128M144 384 256 128l112 256" />, 24),
+  warren: drawn(<path d="M32 384 256 128l224 256zM107 298l75 86 74-256 74 256 75-86" />, 24),
+  fink: drawn(<path d="M32 384 256 128l224 256zM144 256l48 128 64-256 64 256 48-128" />, 24),
+  'flat-pratt': drawn(
+    <path d="M32 160h448v224H32zM144 160v224M256 160v224M368 160v224M32 160l112 224M144 160l112 224 112-224M480 160 368 384" />,
+    24
+  ),
+  mono: drawn(<path d="M32 384h448V128zM181 299v85M331 213v171M181 384l150-171M331 384l149-256" />, 24),
+  arch: drawn(<path d="M32 384h448C400 64 112 64 32 384zM256 144v240M144 200v184M368 200v184M144 200l112 184 112-184" />, 24),
+  scissors: drawn(<path d="M32 400 256 112l224 288-224-112zM256 112v176M144 256v88M368 256v88" />, 24),
+};

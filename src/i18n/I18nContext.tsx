@@ -2,10 +2,10 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 
 export type Locale = 'th' | 'en' | 'lo';
 
-export const LOCALE_META: Record<Locale, { label: string; flag: string }> = {
-  th: { label: 'ไทย', flag: '🇹🇭' },
-  en: { label: 'EN', flag: '🇬🇧' },
-  lo: { label: 'ລາວ', flag: '🇱🇦' },
+export const LOCALE_META: Record<Locale, { label: string }> = {
+  th: { label: 'ไทย' },
+  en: { label: 'EN' },
+  lo: { label: 'ລາວ' },
 };
 
 const STORAGE_KEY = 'buildsmart_locale_v1';

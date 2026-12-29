@@ -1,21 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  Box,
-  CheckCircle2,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  Layers,
-  LayoutGrid,
-  PanelLeftClose,
-  PanelLeftOpen,
-  SlidersHorizontal,
-  Sparkles,
-  Table2,
-  Upload,
-  X,
-} from 'lucide-react';
+  Icon3D,
+  IconAuto,
+  IconBars,
+  IconBim,
+  IconBoq,
+  IconClose,
+  IconCloud,
+  IconCloudUpload,
+  IconDimension,
+  IconDrawing,
+  IconImport,
+  IconInspect,
+  IconLoads,
+  IconLock,
+  IconMoney,
+  IconParams,
+  IconPick,
+  IconPlan,
+  IconRatio,
+  IconReaction,
+  IconReport,
+  IconSave,
+  IconSection,
+  IconSidebarHide,
+  IconSidebarShow,
+  IconSpreadsheet,
+  IconSupport,
+  IconTruss,
+  IconUnlock,
+  IconViewIso,
+  IconWarning,
+  IconWeight,
+  ROOF_SHAPE_ICON,
+  TRUSS_TYPE_ICON,
+} from './components/icons';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { NumberInput } from './components/NumberInput';
 import PlanCanvas2D from './components/PlanCanvas2D';
@@ -640,10 +659,10 @@ export default function App() {
   const renderParamsForm = () =>
     module === 'roof' ? (
       <>
-        <div className="sec-heading">{tr('1. พิกัดเสา & ข้อมูลโครงการ', '1. Columns & Project')}</div>
+        <div className="sec-heading"><IconSupport /> {tr('1. พิกัดเสา & ข้อมูลโครงการ', '1. Columns & Project')}</div>
         <div style={{ marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
           <label className="btn" style={{ width: '100%' }}>
-            <Upload size={13} /> {tr('นำเข้าผังเสา RC-FloorFEM (.json)', 'Import RC Columns (.json)')}
+            <IconImport /> {tr('นำเข้าผังเสา RC-FloorFEM (.json)', 'Import RC Columns (.json)')}
             <input
               type="file"
               accept=".json,application/json"
@@ -657,7 +676,8 @@ export default function App() {
           </label>
           {roofInp.importedFromLabel && (
             <div className="list-row" style={{ padding: '5px 8px' }}>
-              <span style={{ fontSize: 10.5, color: 'var(--pass-fg)', fontWeight: 700 }}>
+              <span className="with-icon" style={{ fontSize: 10.5, color: 'var(--pass-fg)', fontWeight: 700 }}>
+                <IconLock />
                 ล็อกพิกัด: {roofInp.importedFromLabel}
               </span>
               <button
@@ -671,7 +691,7 @@ export default function App() {
                   })
                 }
               >
-                {tr('ปลดล็อก', 'Unlock')}
+                <IconUnlock /> {tr('ปลดล็อก', 'Unlock')}
               </button>
             </div>
           )}
@@ -687,17 +707,20 @@ export default function App() {
           </div>
           <div>
             <label>{tr('รูปทรงหลังคา', 'Roof Shape')}</label>
-            <select
-              value={roofInp.roofType}
-              onChange={(e) => updateRoof({ roofType: e.target.value as RoofInputs['roofType'] })}
-            >
-              <option value="hip">ปั้นหยา (Hip)</option>
-              <option value="gable">จั่ว (Gable)</option>
-              <option value="leanto">เพิงหมาแหงน (Lean-to)</option>
-              <option value="manila">มะนิลา (Manila)</option>
-              <option value="L">รูปตัว L (L-Shape)</option>
-              <option value="T">รูปตัว T (T-Shape)</option>
-            </select>
+            <div className="select-icon">
+              {createElement(ROOF_SHAPE_ICON[roofInp.roofType])}
+              <select
+                value={roofInp.roofType}
+                onChange={(e) => updateRoof({ roofType: e.target.value as RoofInputs['roofType'] })}
+              >
+                <option value="hip">ปั้นหยา (Hip)</option>
+                <option value="gable">จั่ว (Gable)</option>
+                <option value="leanto">เพิงหมาแหงน (Lean-to)</option>
+                <option value="manila">มะนิลา (Manila)</option>
+                <option value="L">รูปตัว L (L-Shape)</option>
+                <option value="T">รูปตัว T (T-Shape)</option>
+              </select>
+            </div>
           </div>
           <div>
             <label>{tr('วิธีออกแบบ', 'Design Method')}</label>
@@ -711,7 +734,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="sec-heading">{tr('2. มิติโครงหลังคา 3D', '2. 3D Roof Geometry')}</div>
+        <div className="sec-heading"><IconDimension /> {tr('2. มิติโครงหลังคา 3D', '2. 3D Roof Geometry')}</div>
         <div className="field-grid">
           <div>
             <label>{tr('กว้าง W (ม.)', 'Width W (m)')}</label>
@@ -783,7 +806,7 @@ export default function App() {
           {tr('เพิ่มค้ำยันทแยงเสาดั้ง (Diagonal Struts)', 'Add Diagonal Struts')}
         </label>
 
-        <div className="sec-heading">{tr('3. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '3. Loads & Steel Grade')}</div>
+        <div className="sec-heading"><IconLoads /> {tr('3. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '3. Loads & Steel Grade')}</div>
         <div className="field-grid">
           <div>
             <label>{tr('เกรดเหล็ก', 'Steel Grade')}</label>
@@ -839,7 +862,7 @@ export default function App() {
           </div>
         )}
 
-        <div className="sec-heading">{tr('4. หน้าตัดเหล็กรูปพรรณ', '4. Steel Sections')}</div>
+        <div className="sec-heading"><IconSection /> {tr('4. หน้าตัดเหล็กรูปพรรณ', '4. Steel Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(
             [
@@ -886,7 +909,7 @@ export default function App() {
       </>
     ) : (
       <>
-        <div className="sec-heading">{tr('1. รูปแบบโครงถัก & โหมด FEM', '1. Truss Geometry')}</div>
+        <div className="sec-heading"><IconTruss /> {tr('1. รูปแบบโครงถัก & โหมด FEM', '1. Truss Geometry')}</div>
         <div className="field-grid">
           <div style={{ gridColumn: '1 / -1' }}>
             <label>{tr('ชื่อโครงการ', 'Project Name')}</label>
@@ -897,19 +920,22 @@ export default function App() {
           </div>
           <div>
             <label>{tr('รูปแบบโครงถัก', 'Truss Type')}</label>
-            <select
-              value={trussInp.type}
-              onChange={(e) => updateTruss({ type: e.target.value as TrussInputs['type'] })}
-            >
-              <option value="pratt">Pratt</option>
-              <option value="howe">Howe</option>
-              <option value="warren">Warren</option>
-              <option value="fink">Fink</option>
-              <option value="flat-pratt">Flat Pratt</option>
-              <option value="mono">Mono-slope</option>
-              <option value="arch">Arch</option>
-              <option value="scissors">Scissors</option>
-            </select>
+            <div className="select-icon">
+              {createElement(TRUSS_TYPE_ICON[trussInp.type])}
+              <select
+                value={trussInp.type}
+                onChange={(e) => updateTruss({ type: e.target.value as TrussInputs['type'] })}
+              >
+                <option value="pratt">Pratt</option>
+                <option value="howe">Howe</option>
+                <option value="warren">Warren</option>
+                <option value="fink">Fink</option>
+                <option value="flat-pratt">Flat Pratt</option>
+                <option value="mono">Mono-slope</option>
+                <option value="arch">Arch</option>
+                <option value="scissors">Scissors</option>
+              </select>
+            </div>
           </div>
           <div>
             <label>{tr('โหมดวิเคราะห์', 'Analysis Mode')}</label>
@@ -967,7 +993,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="sec-heading">{tr('2. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '2. Loads & Grade')}</div>
+        <div className="sec-heading"><IconLoads /> {tr('2. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '2. Loads & Grade')}</div>
         <div className="field-grid">
           <div>
             <label>{tr('เกรดเหล็ก', 'Steel Grade')}</label>
@@ -1009,7 +1035,7 @@ export default function App() {
           </div>
         ))}
 
-        <div className="sec-heading">{tr('3. หน้าตัดเหล็กรูปพรรณโครงถัก', '3. Truss Sections')}</div>
+        <div className="sec-heading"><IconSection /> {tr('3. หน้าตัดเหล็กรูปพรรณโครงถัก', '3. Truss Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(
             [
@@ -1085,20 +1111,20 @@ export default function App() {
               onClick={() => setParamsCollapsed((v) => !v)}
               title={paramsCollapsed ? tr('แสดงแถบพารามิเตอร์', 'Show parameters') : tr('ซ่อนแถบพารามิเตอร์', 'Hide parameters')}
             >
-              {paramsCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+              {paramsCollapsed ? <IconSidebarShow /> : <IconSidebarHide />}
             </button>
             <nav className="tab-nav">
               <button type="button" className={`cad-tab ${activeTab === '3d' ? 'active' : ''}`} onClick={() => setActiveTab('3d')}>
-                <Box size={14} /> 1. 3D FEM
+                <Icon3D /> 1. 3D FEM
               </button>
               <button type="button" className={`cad-tab ${activeTab === '2d' ? 'active' : ''}`} onClick={() => setActiveTab('2d')}>
-                <LayoutGrid size={14} /> {tr('2. แปลน 2D & แรงปฏิกิริยา', '2. 2D Plan & Reactions')}
+                <IconPlan /> {tr('2. แปลน 2D & แรงปฏิกิริยา', '2. 2D Plan & Reactions')}
               </button>
               <button type="button" className={`cad-tab ${activeTab === 'report' ? 'active' : ''}`} onClick={() => setActiveTab('report')}>
-                <FileText size={14} /> {tr('3. รายการคำนวณ (A4)', '3. Calculation Report (A4)')}
+                <IconReport /> {tr('3. รายการคำนวณ (A4)', '3. Calculation Report (A4)')}
               </button>
               <button type="button" className={`cad-tab ${activeTab === 'boq' ? 'active' : ''}`} onClick={() => setActiveTab('boq')}>
-                <Table2 size={14} /> {tr('4. BOQ, Auto-Pass & DXF/IFC', '4. BOQ, Optimize & DXF/IFC')}
+                <IconBoq /> {tr('4. BOQ, Auto-Pass & DXF/IFC', '4. BOQ, Optimize & DXF/IFC')}
               </button>
             </nav>
           </div>
@@ -1119,7 +1145,7 @@ export default function App() {
         <main className={`card card-center ${activeTab === 'boq' ? 'padded' : ''}`}>
           {!activeStability.isStable && (
             <div className="warn-box" style={{ margin: 8 }}>
-              <AlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              <IconWarning style={{ verticalAlign: 'middle', marginRight: 6 }} />
               {activeStability.warnings.join(' | ')}
             </div>
           )}
@@ -1169,38 +1195,38 @@ export default function App() {
                 </h3>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button type="button" className="btn btn-sm" onClick={handleExportCSV}>
-                    <FileSpreadsheet size={13} /> CSV
+                    <IconSpreadsheet /> CSV
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => handleExportDXF(false)}>
-                    <Download size={13} /> 2D DXF
+                    <IconDrawing /> 2D DXF
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => handleExportDXF(true)}>
-                    <Download size={13} /> 3D DXF
+                    <IconViewIso /> 3D DXF
                   </button>
                   <button type="button" className="btn btn-sm" onClick={handleExportIFC}>
-                    <Layers size={13} /> IFC4 BIM
+                    <IconBim /> IFC4 BIM
                   </button>
                   <button type="button" className="btn btn-sm btn-primary" onClick={handleExportReactions}>
-                    <Download size={13} /> RC-FloorFEM JSON
+                    <IconReaction /> RC-FloorFEM JSON
                   </button>
                 </div>
               </div>
 
               <div className="kpi-row">
                 <div className="kpi">
-                  <div className="kpi-label">{tr('ความยาวสุทธิ', 'Net Length')}</div>
+                  <div className="kpi-label"><IconDimension /> {tr('ความยาวสุทธิ', 'Net Length')}</div>
                   <div className="kpi-val">{activeBoq.totalNetLengthM.toFixed(1)} ม.</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">{tr('จำนวนเหล็ก (6 ม.)', '6m Bars')}</div>
+                  <div className="kpi-label"><IconBars /> {tr('จำนวนเหล็ก (6 ม.)', '6m Bars')}</div>
                   <div className="kpi-val">{activeBoq.totalBars6m} เส้น</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">{tr('น้ำหนักรวม (+7%)', 'Total Weight (+7%)')}</div>
+                  <div className="kpi-label"><IconWeight /> {tr('น้ำหนักรวม (+7%)', 'Total Weight (+7%)')}</div>
                   <div className="kpi-val">{activeBoq.totalWeightKg.toFixed(0)} kg</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">{tr('งบค่าเหล็กประมาณการ', 'Est. Steel Cost')}</div>
+                  <div className="kpi-label"><IconMoney /> {tr('งบค่าเหล็กประมาณการ', 'Est. Steel Cost')}</div>
                   <div className="kpi-val">฿{Math.round(activeBoq.totalCostThb).toLocaleString()}</div>
                 </div>
               </div>
@@ -1242,7 +1268,7 @@ export default function App() {
                       {tr('คำแนะนำปรับหน้าตัดประหยัดและผ่านเกณฑ์ (Truss Auto-Optimize)', 'Truss Section Optimization Recommendations')}
                     </strong>
                     <button type="button" className="btn btn-sm btn-primary" onClick={handleAutoOptimize}>
-                      <Sparkles size={13} /> {tr('ใช้หน้าตัดแนะนำทั้งหมด', 'Apply All Recommended')}
+                      <IconAuto /> {tr('ใช้หน้าตัดแนะนำทั้งหมด', 'Apply All Recommended')}
                     </button>
                   </div>
                   <div className="table-scroll">
@@ -1297,10 +1323,10 @@ export default function App() {
               </div>
               <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setInspectorModalOpen(true)}>
-                  {tr('ตรวจ AISC', 'Inspect')}
+                  <IconInspect /> {tr('ตรวจ AISC', 'Inspect')}
                 </button>
-                <button type="button" className="btn btn-sm btn-icon" onClick={() => setSelectedId(null)}>
-                  <X size={13} />
+                <button type="button" className="btn btn-sm btn-icon" onClick={() => setSelectedId(null)} aria-label={tr('ปิด', 'Close')}>
+                  <IconClose />
                 </button>
               </div>
             </div>
@@ -1315,20 +1341,20 @@ export default function App() {
             </h3>
             <div className="kpi-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <div className="kpi">
-                <div className="kpi-label">{tr('เสถียรภาพ', 'Stability')}</div>
+                <div className="kpi-label"><IconSupport /> {tr('เสถียรภาพ', 'Stability')}</div>
                 <div
                   className="kpi-val"
                   style={{ fontSize: 12.5, color: activeStability.isStable ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
                 >
                   {activeStability.isStable ? (
-                    <span><CheckCircle2 size={12} style={{ verticalAlign: 'middle' }} /> Stable</span>
+                    'Stable'
                   ) : (
                     'Unstable'
                   )}
                 </div>
               </div>
               <div className="kpi">
-                <div className="kpi-label">Max D/C</div>
+                <div className="kpi-label"><IconRatio /> Max D/C</div>
                 <div
                   className="kpi-val"
                   style={{ color: statusSummary.allOk ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
@@ -1337,13 +1363,13 @@ export default function App() {
                 </div>
               </div>
               <div className="kpi">
-                <div className="kpi-label">{tr('น้ำหนักเหล็ก', 'Steel Wt')}</div>
+                <div className="kpi-label"><IconWeight /> {tr('น้ำหนักเหล็ก', 'Steel Wt')}</div>
                 <div className="kpi-val" style={{ fontSize: 13.5 }}>
                   {activeExchange.totals.totalSteelWeightKg.toFixed(0)} kg
                 </div>
               </div>
               <div className="kpi">
-                <div className="kpi-label">{tr('แรงหัวเสา SLS', 'SLS Load')}</div>
+                <div className="kpi-label"><IconReaction /> {tr('แรงหัวเสา SLS', 'SLS Load')}</div>
                 <div className="kpi-val" style={{ fontSize: 13.5 }}>
                   {activeExchange.totals.totalServiceDownKgf.toFixed(0)} kg
                 </div>
@@ -1357,7 +1383,7 @@ export default function App() {
                 style={{ width: '100%', marginBottom: 10 }}
                 onClick={handleAutoOptimize}
               >
-                <Sparkles size={13} /> {tr('Auto-Pass ปรับหน้าตัดให้ผ่าน', 'Auto-Pass Optimize')}
+                <IconAuto /> {tr('Auto-Pass ปรับหน้าตัดให้ผ่าน', 'Auto-Pass Optimize')}
               </button>
             )}
 
@@ -1382,7 +1408,7 @@ export default function App() {
                   style={{ width: '100%', marginTop: 8 }}
                   onClick={() => setInspectorModalOpen(true)}
                 >
-                  {tr('รายละเอียด AISC 360 / เปลี่ยนหน้าตัด', 'Full AISC Details / Override')}
+                  <IconInspect /> {tr('รายละเอียด AISC 360 / เปลี่ยนหน้าตัด', 'Full AISC Details / Override')}
                 </button>
               </div>
             ) : selectedTrussMem ? (
@@ -1405,11 +1431,12 @@ export default function App() {
                   style={{ width: '100%', marginTop: 8 }}
                   onClick={() => setInspectorModalOpen(true)}
                 >
-                  {tr('รายละเอียด AISC 360', 'Full AISC Details')}
+                  <IconInspect /> {tr('รายละเอียด AISC 360', 'Full AISC Details')}
                 </button>
               </div>
             ) : (
-              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, color: 'var(--text-muted)', fontSize: 11.5 }}>
+              <div className="inspector-empty">
+                <IconPick size={24} />
                 {tr(
                   'คลิกที่ชิ้นส่วนเหล็กในมุมมอง 3D หรือ 2D เพื่อตรวจค่า AISC 360-22 (LTB, Compactness, Deflection) หรือเปลี่ยนหน้าตัดรายชิ้น',
                   'Click any steel member in 3D or 2D to inspect AISC 360-22 checks or override its section.'
@@ -1433,7 +1460,8 @@ export default function App() {
             </span>
           </div>
           <div className="statusbar-group">
-            <span>
+            <span className="with-icon">
+              {saveState === 'saved' ? <IconCloud /> : saveState === 'saving' ? <IconCloudUpload /> : <IconSave />}
               {saveState === 'saved'
                 ? tr('บันทึกบนคลาวด์แล้ว', 'Saved to cloud')
                 : saveState === 'saving'
@@ -1452,11 +1480,11 @@ export default function App() {
           <div className="mobile-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="mobile-drawer-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <SlidersHorizontal size={15} />
+                <IconParams />
                 <strong>{module === 'roof' ? tr('ตั้งค่าโครงหลังคา 3D', '3D Roof Parameters') : tr('ตั้งค่าโครงถัก Truss', 'Truss Parameters')}</strong>
               </div>
-              <button type="button" className="btn btn-sm btn-icon" onClick={() => setMobileDrawerOpen(false)}>
-                <X size={15} />
+              <button type="button" className="btn btn-sm btn-icon" onClick={() => setMobileDrawerOpen(false)} aria-label={tr('ปิด', 'Close')}>
+                <IconClose />
               </button>
             </div>
             <div className="mobile-drawer-body">{renderParamsForm()}</div>
