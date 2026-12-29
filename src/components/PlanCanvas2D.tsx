@@ -1,26 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RoofModel } from '../engine/fem3dSolver';
+import {
+  axialMap, bounds, dimChain, distinct, fit, frameDiagram, GROUP_COLOR, middleFrame, planGrid, roofFrameLines, roofSectionElems, type ForceKey, type FrameBar, type Ink,
+} from '../engine/figures';
 import { SUPPORT_TYPE_LABEL } from '../engine/roofSupports';
-import { useIsMobile } from '../hooks/useIsMobile';
+import { usePanZoom } from '../hooks/usePanZoom';
 import { useI18n } from '../i18n/I18nContext';
-import type {
-  RoofAnalysisResult,
-  RoofMemberGroup,
-  TrussAnalysisResult,
-  TrussModel,
-} from '../types/steel';
-import { IconFit, IconLabel, IconPurlin, IconReaction, IconZoomIn, IconZoomOut } from './icons';
-
-const ROOF_CSS: Record<RoofMemberGroup, string> = {
-  eave: '#2563eb',
-  rafter: '#059669',
-  king: '#d97706',
-  ridge: '#7c3aed',
-  hip: '#e11d48',
-  valley: '#0891b2',
-  purlin: '#94a3b8',
-  strut: '#9333ea',
-};
+import type { RoofAnalysisResult, RoofMemberGroup, TrussAnalysisResult, TrussModel } from '../types/steel';
+import { IconDimension, IconFit, IconLabel, IconPurlin, IconReaction, IconZoomIn, IconZoomOut } from './icons';
 
 interface PlanCanvas2DProps {
   mode: 'roof' | 'truss';
@@ -33,277 +20,238 @@ interface PlanCanvas2DProps {
   onSelectMember: (id: string | null) => void;
 }
 
-export default function PlanCanvas2D({
-  mode,
-  roofModel,
-  roofResult,
-  trussModel,
-  trussResult,
-  theme,
-  selectedId,
-  onSelectMember,
-}: PlanCanvas2DProps) {
-  const isMobile = useIsMobile();
-  const { tr } = useI18n();
+const LIGHT: Ink = { line: '#64748b', text: '#0f172a', paper: '#ffffff' };
+const DARK: Ink = {
+  line: '#94a3b8', text: '#e2e8f0', paper: '#020617',
+  force: { N: '#a78bfa', V: '#38bdf8', M: '#fb7185' }, axial: { tension: '#60a5fa', compression: '#fb7185' },
+};
+const SELECTED = '#eab308';
+const FAILED = '#e11d48';
+const size = 11;
+
+/** Purlins first, then rafters, then the beams they rest on */
+const drawOrder = (g: RoofMemberGroup) => (g === 'purlin' ? 0 : g === 'king' || g === 'strut' ? 1 : g === 'rafter' ? 2 : 3);
+const Drawn = ({ svg }: { svg: string }) => <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: svg }} />;
+
+export default function PlanCanvas2D(props: PlanCanvas2DProps) {
+  const { mode, roofModel, roofResult, trussModel, trussResult, theme, selectedId, onSelectMember } = props;
+  const { tr, locale } = useI18n();
   const [showReactions, setShowReactions] = useState(true);
   const [showLabels, setShowLabels] = useState(false);
   const [showPurlins, setShowPurlins] = useState(true);
-  const [zoom, setZoom] = useState(1.0);
+  const [showDims, setShowDims] = useState(true);
+  const [force, setForce] = useState<ForceKey | null>(null);
+  const [caseId, setCaseId] = useState('SLS');
+  /** Position of the section drawn, or null for the plan */
+  const [cut, setCut] = useState<number | null>(null);
 
-  const bg = theme === 'dark' ? '#020617' : '#ffffff';
-  const ink = theme === 'dark' ? '#e2e8f0' : '#0f172a';
-  const mutedInk = theme === 'dark' ? '#94a3b8' : '#475569';
-  const gridColor = theme === 'dark' ? '#1e293b' : '#e2e8f0';
+  const ink = theme === 'dark' ? DARK : LIGHT;
+  const red = theme === 'dark' ? '#fca5a5' : '#b91c1c';
+  const isRoof = mode === 'roof';
+  const frames = useMemo(() => (roofModel ? roofFrameLines(roofModel) : []), [roofModel]);
+  const at = cut !== null && frames.length ? frames.reduce((a, v) => (Math.abs(v - cut) < Math.abs(a - cut) ? v : a)) : null;
+  const isPlan = isRoof && at === null;
+  const stage = useRef<HTMLDivElement>(null);
+  // The sheet takes the shape of the screen, close to one unit per pixel but never too narrow for the text
+  const [[W, H, bar], setSheet] = useState([960, 620, 50]);
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const fitSheet = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
+      const w = Math.min(1200, Math.max(620, el.clientWidth));
+      const k = w / el.clientWidth;
+      const tools = (el.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
+      setSheet([w, Math.round(el.clientHeight * k), Math.round((tools + 12) * k)]);
+    };
+    fitSheet();
+    const ro = new ResizeObserver(fitSheet);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, []);
+  const { ref, dragged, step, viewBox } = usePanZoom(W, H);
 
-  if (mode === 'roof' && roofModel && roofResult) {
-    const { nodes, supports } = roofModel;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const n of nodes) {
-      if (n.x < minX) minX = n.x;
-      if (n.x > maxX) maxX = n.x;
-      if (n.y < minY) minY = n.y;
-      if (n.y > maxY) maxY = n.y;
+  const result = isRoof ? roofResult : trussResult;
+  const cases = result?.displayCases ?? [];
+  const shown = cases.find((c) => c.id === caseId) ?? cases[0];
+
+  const drawing = useMemo((): ReactNode => {
+    if (!result || !shown) return null;
+    const line = result.lineByCase[shown.id];
+    const pick = (id: string) => () => !dragged.current && onSelectMember(id);
+    /** A member with a wide band, so it can be hit with a finger; the band is red when the member fails */
+    const member = (id: string, pass: boolean, a: [number, number], b: [number, number], stroke: string, width: number, opacity = 1) => (
+      <g key={id} style={{ cursor: 'pointer' }} onClick={pick(id)}>
+        <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={pass ? 'transparent' : FAILED} strokeOpacity={0.28} strokeWidth={Math.max(9, width + 6)} strokeLinecap="round" />
+        <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={id === selectedId ? SELECTED : stroke} strokeWidth={id === selectedId ? width + 2.4 : width} strokeOpacity={id === selectedId ? 1 : opacity} strokeLinecap="round" />
+      </g>
+    );
+    const name = (id: string, a: [number, number], b: [number, number], text = id) => (
+      <text key={`t${id}`} x={(a[0] + b[0]) / 2} y={(a[1] + b[1]) / 2 - 4} textAnchor="middle" fill={ink.text} stroke={ink.paper} strokeWidth={2.4} paintOrder="stroke" fontSize={8.5} fontWeight={600} pointerEvents="none">{text}</text>
+    );
+    const diagram = (bars: FrameBar[], reach: number, truss = false) =>
+      force ? <Drawn svg={truss && force === 'N' ? axialMap(bars, line, ink, 9.5) : frameDiagram(bars, line, force, reach, ink, 9.5)} /> : null;
+
+    if (isRoof && roofModel && roofResult) {
+      const { nodes, elems, supports } = roofModel;
+      const forces = roofResult.reactionsByCase[shown.id] ?? {};
+      if (at === null) {
+        const box = bounds(nodes.map((n) => n.x), nodes.map((n) => n.y));
+        const { X, Y } = fit(box, W, H, { l: 128, r: 104, t: bar + 92, b: 104 });
+        const P = (n: number): [number, number] => [X(nodes[n].x), Y(nodes[n].y)];
+        const [cx, cy] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+        const list = [...roofResult.elemResults].map((e, i) => ({ e, i })).filter(({ e }) => showPurlins || e.group !== 'purlin').sort((p, q) => drawOrder(p.e.group) - drawOrder(q.e.group));
+        const colX = supports.map((s) => X(s.x));
+        const colY = supports.map((s) => Y(s.y));
+        // The reaction boxes hang outside the columns; the dimensions start beyond them
+        const out = showReactions
+          ? { x: Math.max(0, 78 - (Math.min(...colX) - X(box.x0))), y: Math.max(0, 40 - (Y(box.y0) - Math.max(...colY))) }
+          : { x: 0, y: 0 };
+        return (
+          <>
+            {showDims && <Drawn svg={planGrid(roofModel, X, Y, ink, size, out)} />}
+            {list.map(({ e }) => {
+              const purlin = e.group === 'purlin';
+              const width = purlin ? 1.15 : drawOrder(e.group) === 3 ? 3.2 : 2.1;
+              return member(e.id, e.pass, P(e.n1), P(e.n2), force && !purlin ? ink.line : GROUP_COLOR[e.group], width, purlin ? 0.65 : 1);
+            })}
+            {diagram(list.filter(({ e }) => e.group !== 'purlin').map(({ e, i }) => ({ i, a: P(e.n1), b: P(e.n2), L: e.L })), 24)}
+            {showLabels && list.filter(({ e }) => e.group !== 'purlin' && e.group !== 'king').map(({ e }) => name(e.id, P(e.n1), P(e.n2)))}
+            {supports.map((s) => {
+              const r = forces[s.id];
+              const slides = s.type !== undefined && s.type !== 'pin';
+              const [px, py] = [X(s.x), Y(s.y)];
+              const bx = px + (s.x < cx ? -74 : 6);
+              const by = py + (s.y < cy ? 7 : -37);
+              return (
+                <g key={s.id}>
+                  <circle cx={px} cy={py} r={5.5} fill={slides ? '#ffffff' : '#ef4444'} stroke={slides ? '#ef4444' : '#ffffff'} strokeWidth={slides ? 2.4 : 1.6}>
+                    <title>{tr(SUPPORT_TYPE_LABEL[s.type ?? 'pin'].th, SUPPORT_TYPE_LABEL[s.type ?? 'pin'].en)}</title>
+                  </circle>
+                  {showReactions && r && (
+                    <g pointerEvents="none" textAnchor="middle" fill={red} fontSize={9.5} fontWeight={700}>
+                      <rect x={bx} y={by} width={68} height={30} rx={4} fill={theme === 'dark' ? '#0f172a' : '#fef2f2'} stroke="#ef4444" strokeWidth={0.9} />
+                      <text x={bx + 34} y={by + 12.5}>{s.label}: {Math.round(r.Rz)}</text>
+                      <text x={bx + 34} y={by + 24.5}>H {Math.round(Math.hypot(r.Rx, r.Ry))}</text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </>
+        );
+      }
+
+      const box = bounds(nodes.map((n) => n.x), nodes.map((n) => n.z));
+      const { X, Y } = fit(box, W, H, { l: 84, r: 50, t: bar + 60, b: 110 });
+      const P = (n: number): [number, number] => [X(nodes[n].x), Y(nodes[n].z)];
+      const list = roofSectionElems(roofModel, at).map((i) => ({ i, e: roofResult.elemResults[i] }));
+      const cols = distinct(supports.map((c) => c.x));
+      const base = Math.min(...supports.map((c) => c.z));
+      const yd = Y(box.y0) + 34;
+      const ids = new Set(list.map(({ i }) => i));
+      return (
+        <>
+          {elems.map((e, i) => (ids.has(i) || e.group === 'purlin' || (e.group !== 'king' && e.group !== 'eave') ? null : (
+            <line key={`b${e.id}`} x1={P(e.n1)[0]} y1={P(e.n1)[1]} x2={P(e.n2)[0]} y2={P(e.n2)[1]} stroke={ink.line} strokeOpacity={0.35} strokeWidth={1.6} />
+          )))}
+          {showDims && (
+            <Drawn svg={dimChain('x', distinct([box.x0, ...cols, box.x1]), X, yd, ink, size) + dimChain('x', [box.x0, box.x1], X, yd + 24, ink, size) + dimChain('y', [base, box.y1], Y, X(box.x0) - 22, ink, size)} />
+          )}
+          {list.map(({ e }) => member(e.id, e.pass, P(e.n1), P(e.n2), force ? ink.line : GROUP_COLOR[e.group], 3.2))}
+          {diagram(list.map(({ e, i }) => ({ i, a: P(e.n1), b: P(e.n2), L: e.L })), 46)}
+          {showLabels && list.map(({ e }) => name(e.id, P(e.n1), P(e.n2)))}
+        </>
+      );
     }
-    const padX = Math.max(1.2, (maxX - minX) * 0.14);
-    const padY = Math.max(1.2, (maxY - minY) * 0.14);
-    const bMinX = minX - padX;
-    const bMaxX = maxX + padX;
-    const bMinY = minY - padY;
-    const bMaxY = maxY + padY;
-    const spanX = Math.max(1, bMaxX - bMinX);
-    const spanY = Math.max(1, bMaxY - bMinY);
 
-    const vbW = isMobile ? 640 : 960;
-    const vbH = isMobile ? 760 : 620;
-    const sc = Math.min((vbW - 56) / spanX, (vbH - 96) / spanY) * zoom;
-    const ox = (vbW - spanX * sc) / 2 - bMinX * sc;
-    const oy = (vbH - spanY * sc) / 2 - bMinY * sc;
-    const sx = (x: number) => ox + x * sc;
-    const sy = (y: number) => vbH - (oy + y * sc);
-
-    // Distinct support grid coordinates for crisp architectural gridlines
-    const gridXs = Array.from(new Set(supports.map((s) => Number(s.x.toFixed(2))))).sort((a, b) => a - b);
-    const gridYs = Array.from(new Set(supports.map((s) => Number(s.y.toFixed(2))))).sort((a, b) => a - b);
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-
-    // Draw order: purlins first (underneath), then rafters, then eave/ridge/hip/valley on top
-    const drawOrder = (g: RoofMemberGroup) =>
-      g === 'purlin' ? 0 : g === 'king' || g === 'strut' ? 1 : g === 'rafter' ? 2 : 3;
-    const orderedElems = [...roofResult.elemResults]
-      .filter((e) => showPurlins || e.group !== 'purlin')
-      .sort((a, b) => drawOrder(a.group) - drawOrder(b.group));
-
-    return (
-      <div className="viewport-stage" style={{ background: bg }}>
-        <div className="viewport-toolbar">
-          <button type="button" className={`btn-sm ${showReactions ? 'active' : ''}`} onClick={() => setShowReactions((v) => !v)}>
-            <IconReaction /> {tr('แรงหัวเสา', 'Reactions')}
-          </button>
-          <button type="button" className={`btn-sm ${showPurlins ? 'active' : ''}`} onClick={() => setShowPurlins((v) => !v)}>
-            <IconPurlin /> {tr('แป', 'Purlins')}
-          </button>
-          <button type="button" className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
-            <IconLabel /> {tr('ชื่อชิ้นส่วน', 'Labels')}
-          </button>
-          <span className="toolbar-sep" />
-          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))} title={tr('ซูมออก', 'Zoom out')} aria-label={tr('ซูมออก', 'Zoom out')}><IconZoomOut /></button>
-          <button type="button" className="btn-sm btn-view" onClick={() => setZoom(1.0)} title={tr('พอดีจอ', 'Fit')} aria-label={tr('พอดีจอ', 'Fit')}><IconFit /></button>
-          <button type="button" className="btn-sm btn-view" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))} title={tr('ซูมเข้า', 'Zoom in')} aria-label={tr('ซูมเข้า', 'Zoom in')}><IconZoomIn /></button>
-        </div>
-
-        <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" className="plan-svg">
-          {/* Column Grid lines */}
-          {gridXs.map((gx, i) => (
-            <g key={`gx-${i}`}>
-              <line x1={sx(gx)} y1={44} x2={sx(gx)} y2={vbH - 22} stroke={gridColor} strokeDasharray="4,4" />
-              <text x={sx(gx)} y={36} textAnchor="middle" fill={mutedInk} fontSize={10.5} fontWeight={700}>
-                {gx.toFixed(1)}m
-              </text>
-            </g>
-          ))}
-          {gridYs.map((gy, i) => (
-            <g key={`gy-${i}`}>
-              <line x1={38} y1={sy(gy)} x2={vbW - 18} y2={sy(gy)} stroke={gridColor} strokeDasharray="4,4" />
-              <text x={6} y={sy(gy) + 4} fill={mutedInk} fontSize={10} fontWeight={600}>
-                {gy.toFixed(1)}m
-              </text>
-            </g>
-          ))}
-
-          {/* Structural members */}
-          {orderedElems.map((e) => {
-            const a = nodes[e.n1];
-            const b = nodes[e.n2];
-            const isSel = e.id === selectedId;
-            const isPurlin = e.group === 'purlin';
-            const stroke = isSel ? '#eab308' : !e.pass ? '#e11d48' : ROOF_CSS[e.group];
-            const mx = (sx(a.x) + sx(b.x)) / 2;
-            const my = (sy(a.y) + sy(b.y)) / 2;
+    if (!isRoof && trussModel && trussResult) {
+      const { nodes, inp } = trussModel;
+      const box = bounds(nodes.map((n) => n.x), nodes.map((n) => n.z));
+      const { X, Y } = fit(box, W, H, { l: 76, r: 40, t: bar + 50, b: 130 });
+      const P = (n: number): [number, number] => [X(nodes[n].x), Y(nodes[n].z)];
+      const r = trussResult.reactByCase[shown.id];
+      const bars = trussResult.memberResults.map((m, i): FrameBar => ({ i, a: P(m.n1), b: P(m.n2), L: m.L }));
+      const yd = Y(box.y0) + 66;
+      return (
+        <>
+          {showDims && (
+            <Drawn svg={dimChain('x', distinct([box.x0, ...trussModel.botIds.map((i) => nodes[i].x), box.x1]), X, yd, ink, size - 1) + dimChain('x', [0, inp.span], X, yd + 24, ink, size) + dimChain('y', [box.y0, box.y1], Y, X(box.x0) - 26, ink, size)} />
+          )}
+          {force === 'N' && diagram(bars, 0, true)}
+          {trussResult.memberResults.map((m) =>
+            member(m.id, m.pass, P(m.n1), P(m.n2), force === 'N' && m.id !== selectedId ? 'transparent' : force ? ink.line : m.group === 'tc' || m.group === 'bc' ? '#2563eb' : '#059669', m.group === 'tc' || m.group === 'bc' ? 3.6 : 2.4))}
+          {force !== 'N' && diagram(bars, 34)}
+          {nodes.map((n) => <circle key={n.id} cx={X(n.x)} cy={Y(n.z)} r={2.8} fill={ink.text} pointerEvents="none" />)}
+          {showLabels && force !== 'N' && trussResult.memberResults.map((m) => name(m.id, P(m.n1), P(m.n2)))}
+          {([[trussModel.supLeftId, r.left, 'RL', false], [trussModel.supRightId, r.right, 'RR', inp.support === 'pin-roller']] as const).map(([id, v, label, rolls]) => {
+            const [x, y] = P(id);
             return (
-              <g key={e.id} style={{ cursor: 'pointer' }} onClick={() => onSelectMember(e.id)}>
-                <line
-                  x1={sx(a.x)}
-                  y1={sy(a.y)}
-                  x2={sx(b.x)}
-                  y2={sy(b.y)}
-                  stroke={stroke}
-                  strokeWidth={isSel ? 5.5 : isPurlin ? 1.15 : e.group === 'eave' || e.group === 'ridge' || e.group === 'hip' || e.group === 'valley' ? 3.2 : 2.1}
-                  strokeOpacity={isPurlin && !isSel ? 0.65 : 1}
-                  strokeLinecap="round"
-                />
-                {showLabels && !isPurlin && e.group !== 'king' && (
-                  <text x={mx} y={my - 4} textAnchor="middle" fill={ink} fontSize={8.5} fontWeight={600}>
-                    {e.id}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-
-          {/* Column Supports & Smart Non-overlapping Reactions */}
-          {supports.map((s) => {
-            const sls = roofResult.reactionsByCase['SLS']?.[s.id];
-            const rSls = sls?.Rz ?? 0;
-            const hSls = sls ? Math.hypot(sls.Rx, sls.Ry) : 0;
-            const slides = s.type !== undefined && s.type !== 'pin';
-            const dx = s.x < cx ? -1 : 1;
-            const dy = s.y < cy ? 1 : -1;
-            const px = sx(s.x);
-            const py = sy(s.y);
-            const boxW = 68;
-            const boxH = 30;
-            const bx = px + (dx < 0 ? -boxW - 6 : 6);
-            const by = py + (dy > 0 ? 7 : -boxH - 7);
-            return (
-              <g key={s.id}>
-                <circle cx={px} cy={py} r={5.5} fill={slides ? '#ffffff' : '#ef4444'} stroke={slides ? '#ef4444' : '#ffffff'} strokeWidth={slides ? 2.4 : 1.6}>
-                  <title>{tr(SUPPORT_TYPE_LABEL[s.type ?? 'pin'].th, SUPPORT_TYPE_LABEL[s.type ?? 'pin'].en)}</title>
-                </circle>
+              <g key={label} pointerEvents="none">
+                <polygon points={`${x},${y + 4} ${x - 10},${y + 20} ${x + 10},${y + 20}`} fill={rolls ? ink.paper : '#ef4444'} stroke="#ef4444" strokeWidth={1.6} />
+                {rolls && <line x1={x - 11} y1={y + 24} x2={x + 11} y2={y + 24} stroke="#ef4444" strokeWidth={1.6} />}
                 {showReactions && (
-                  <g>
-                    <rect
-                      x={bx}
-                      y={by}
-                      width={boxW}
-                      height={boxH}
-                      rx={4}
-                      fill={theme === 'dark' ? '#0f172a' : '#fef2f2'}
-                      stroke="#ef4444"
-                      strokeWidth={0.9}
-                    />
-                    <text x={bx + boxW / 2} y={by + 12.5} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={9.5} fontWeight={700}>
-                      {s.label}: {Math.round(rSls)}
-                    </text>
-                    <text x={bx + boxW / 2} y={by + 24.5} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={9} fontWeight={600}>
-                      H {Math.round(hSls)}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-    );
-  }
-
-  // Truss 2D Elevation View
-  if (mode === 'truss' && trussModel && trussResult) {
-    const { nodes, inp } = trussModel;
-    const xs = nodes.map((n) => n.x);
-    const zs = nodes.map((n) => n.z);
-    const minX = Math.min(...xs) - 0.8;
-    const maxX = Math.max(...xs) + 0.8;
-    const minZ = Math.min(...zs) - 0.7;
-    const maxZ = Math.max(...zs) + 0.9;
-    const vbW = 920;
-    const vbH = 520;
-    const sc = Math.min((vbW - 76) / Math.max(1, maxX - minX), (vbH - 110) / Math.max(1, maxZ - minZ)) * zoom;
-    const ox = (vbW - (maxX - minX) * sc) / 2 - minX * sc;
-    const oy = (vbH - (maxZ - minZ) * sc) / 2 - minZ * sc;
-    const sx = (x: number) => ox + x * sc;
-    const sz = (z: number) => vbH - (oy + z * sc);
-    const rSls = trussResult.reactByCase['SLS'];
-
-    return (
-      <div className="viewport-stage" style={{ background: bg }}>
-        <div className="viewport-toolbar">
-          <button type="button" className={`btn-sm ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
-            {tr('แรงในแกน P (kgf)', 'Axial P (kgf)')}
-          </button>
-          <span className="toolbar-sep" />
-          <button type="button" className="btn-sm" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))} title={tr('ซูมออก', 'Zoom out')} aria-label={tr('ซูมออก', 'Zoom out')}><IconZoomOut /></button>
-          <button type="button" className="btn-sm btn-view" onClick={() => setZoom(1.0)} title={tr('พอดีจอ', 'Fit')} aria-label={tr('พอดีจอ', 'Fit')}><IconFit /></button>
-          <button type="button" className="btn-sm btn-view" onClick={() => setZoom((z) => Math.min(2.2, z + 0.15))} title={tr('ซูมเข้า', 'Zoom in')} aria-label={tr('ซูมเข้า', 'Zoom in')}><IconZoomIn /></button>
-        </div>
-
-        <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" className="plan-svg">
-          {trussResult.memberResults.map((m) => {
-            const a = nodes[m.n1];
-            const b = nodes[m.n2];
-            const isSel = m.id === selectedId;
-            const stroke = isSel
-              ? '#eab308'
-              : !m.pass
-              ? '#dc2626'
-              : m.P < 0
-              ? '#e11d48'
-              : '#2563eb';
-            const mx = (sx(a.x) + sx(b.x)) / 2;
-            const mz = (sz(a.z) + sz(b.z)) / 2;
-            return (
-              <g key={m.id} style={{ cursor: 'pointer' }} onClick={() => onSelectMember(m.id)}>
-                <line
-                  x1={sx(a.x)}
-                  y1={sz(a.z)}
-                  x2={sx(b.x)}
-                  y2={sz(b.z)}
-                  stroke={stroke}
-                  strokeWidth={isSel ? 5.5 : 3.4}
-                  strokeLinecap="round"
-                />
-                {showLabels && (
-                  <text x={mx} y={mz - 5} textAnchor="middle" fill={ink} fontSize={9.5} fontWeight={700}>
-                    {m.id} ({m.P >= 0 ? '+' : ''}{Math.round(m.P)})
+                  <text x={x} y={y + 40} textAnchor="middle" fill={red} fontSize={11.5} fontWeight={700}>
+                    {label} = {Math.round(v.Rz).toLocaleString()} kgf{Math.abs(v.Rx) >= 0.5 ? `, H = ${Math.round(v.Rx).toLocaleString()}` : ''}
                   </text>
                 )}
               </g>
             );
           })}
+        </>
+      );
+    }
+    return null;
+  }, [result, shown, isRoof, roofModel, roofResult, trussModel, trussResult, at, W, H, bar, ink, red, theme, force, showPurlins, showLabels, showReactions, showDims, selectedId, onSelectMember, dragged, tr]);
 
-          {nodes.map((nd) => (
-            <circle key={nd.id} cx={sx(nd.x)} cy={sz(nd.z)} r={3.6} fill={ink} />
-          ))}
+  if (!result || !shown) return null;
+  const toggle = (on: boolean, flip: () => void, icon: ReactNode, text: string) => (
+    <button type="button" className={`btn-sm ${on ? 'active' : ''}`} aria-pressed={on} onClick={flip}>{icon} {text}</button>
+  );
+  const forceName = { N: tr('แรงตามแกน', 'Axial force'), V: tr('แรงเฉือน', 'Shear'), M: tr('โมเมนต์', 'Moment') };
 
-          {[
-            { nd: nodes[trussModel.supLeftId], lbl: `RL = ${Math.round(rSls.left.Rz)} kg` },
-            { nd: nodes[trussModel.supRightId], lbl: `RR = ${Math.round(rSls.right.Rz)} kg` },
-          ].map((sp, i) => (
-            <g key={i}>
-              <polygon
-                points={`${sx(sp.nd.x)},${sz(sp.nd.z) + 4} ${sx(sp.nd.x) - 10},${sz(sp.nd.z) + 20} ${sx(sp.nd.x) + 10},${sz(sp.nd.z) + 20}`}
-                fill="#ef4444"
-              />
-              <text x={sx(sp.nd.x)} y={sz(sp.nd.z) + 37} textAnchor="middle" fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'} fontSize={11.5} fontWeight={800}>
-                {sp.lbl}
-              </text>
-            </g>
-          ))}
-
-          <text x={vbW / 2} y={vbH - 14} textAnchor="middle" fill={mutedInk} fontSize={11} fontWeight={600}>
-            {tr(
-              `แดง = แรงอัด · น้ำเงิน = แรงดึง · Span ${inp.span} ม. · Rise ${inp.rise} ม.`,
-              `Red = Compression · Blue = Tension · Span ${inp.span}m · Rise ${inp.rise}m`
-            )}
-          </text>
-        </svg>
+  return (
+    <div className="viewport-stage" ref={stage} style={{ background: ink.paper }}>
+      <div className="viewport-toolbar">
+        {isRoof && frames.length > 0 && (
+          <select
+            aria-label={tr('มุมมอง', 'View')} value={at === null ? 'plan' : 'cut'} style={{ width: 'auto' }}
+            onChange={(e) => setCut(e.target.value === 'plan' ? null : roofModel ? middleFrame(roofModel) : null)}
+          >
+            <option value="plan">{tr('ผังหลังคา', 'Plan')}</option>
+            <option value="cut">{tr('รูปตัด', 'Section')}</option>
+          </select>
+        )}
+        {at !== null && (
+          <select aria-label={tr('ตำแหน่งโครง', 'Frame')} value={at} style={{ width: 'auto' }} onChange={(e) => setCut(Number(e.target.value))}>
+            {frames.map((y) => <option key={y} value={y}>Y = {y.toFixed(2)} {tr('ม.', 'm')}</option>)}
+          </select>
+        )}
+        {toggle(showDims, () => setShowDims((v) => !v), <IconDimension />, tr('ระยะ', 'Dimensions'))}
+        {at === null && toggle(showReactions, () => setShowReactions((v) => !v), <IconReaction />, tr('แรงหัวเสา', 'Reactions'))}
+        {isPlan && toggle(showPurlins, () => setShowPurlins((v) => !v), <IconPurlin />, tr('แป', 'Purlins'))}
+        {toggle(showLabels, () => setShowLabels((v) => !v), <IconLabel />, tr('ชื่อชิ้นส่วน', 'Labels'))}
+        <span className="toolbar-sep" />
+        {(['N', 'V', 'M'] as const).map((k) => (
+          <button key={k} type="button" className={`btn-sm ${force === k ? 'active' : ''}`} aria-pressed={force === k} title={forceName[k]} onClick={() => setForce((f) => (f === k ? null : k))}>{k}</button>
+        ))}
+        <select aria-label={tr('กรณีน้ำหนัก', 'Load case')} value={shown.id} style={{ width: 'auto', maxWidth: 190 }} onChange={(e) => setCaseId(e.target.value)}>
+          {cases.map((c) => <option key={c.id} value={c.id}>{locale === 'th' && c.name !== c.id ? `${c.id}: ${c.name}` : c.id}</option>)}
+        </select>
+        <span className="toolbar-sep" />
+        <button type="button" className="btn-sm btn-view" onClick={() => step(1 / 1.25)} title={tr('ซูมออก', 'Zoom out')} aria-label={tr('ซูมออก', 'Zoom out')}><IconZoomOut /></button>
+        <button type="button" className="btn-sm btn-view" onClick={() => step(0)} title={tr('พอดีจอ', 'Fit')} aria-label={tr('พอดีจอ', 'Fit')}><IconFit /></button>
+        <button type="button" className="btn-sm btn-view" onClick={() => step(1.25)} title={tr('ซูมเข้า', 'Zoom in')} aria-label={tr('ซูมเข้า', 'Zoom in')}><IconZoomIn /></button>
       </div>
-    );
-  }
 
-  return null;
+      <svg ref={ref} viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="plan-svg">{drawing}</svg>
+
+      <div className="viewport-hint">
+        {force
+          ? `${forceName[force]} (${force === 'M' ? 'kgf-m' : 'kgf'}) · ${shown.id} · ${force === 'M' ? tr('เขียนด้านที่รับแรงดึง', 'drawn on the tension side') : force === 'N' ? tr('บวกคือดึง ลบคืออัด', 'positive is tension') : tr('ค่าสูงสุดของแต่ละท่อน', 'largest value of each bar')}`
+          : tr('สกรอลล์หรือถ่างนิ้ว: ซูม · ลาก: เลื่อน · คลิกชิ้นส่วน: ตรวจกำลัง · แถบแดง: ไม่ผ่าน', 'Scroll or pinch: zoom · Drag: move · Click a member: check · Red band: fails')}
+      </div>
+    </div>
+  );
 }

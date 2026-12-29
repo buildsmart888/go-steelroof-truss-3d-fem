@@ -19,6 +19,9 @@ export interface Ink {
   line: string;
   text: string;
   paper: string;
+  /** Force colours for a dark background */
+  force?: Record<ForceKey, string>;
+  axial?: { tension: string; compression: string };
 }
 export const PAPER_INK: Ink = { line: '#64748b', text: '#0f172a', paper: '#ffffff' };
 
@@ -61,15 +64,14 @@ export function distinct(v: number[]): number[] {
   return [...v].sort((a, b) => a - b).filter((x, i, a) => i === 0 || x - a[i - 1] > 0.05);
 }
 
-/** Grid lines, bubbles and dimensions around a roof plan whose outline is given in model units */
-export function planGrid(model: RoofModel, X: (v: number) => number, Y: (v: number) => number, ink: Ink, size = 9): string {
+/** Grid lines, bubbles and dimensions around a roof plan. `out` leaves extra room next to the outline. */
+export function planGrid(model: RoofModel, X: (v: number) => number, Y: (v: number) => number, ink: Ink, size = 9, out: { x: number; y: number } = { x: 0, y: 0 }): string {
   const ext = (f: (n: { x: number; y: number }) => number, pts: Array<{ x: number; y: number }>) => [Math.min(...pts.map(f)), Math.max(...pts.map(f))];
   const [x0, x1] = ext((n) => n.x, model.nodes);
   const [y0, y1] = ext((n) => n.y, model.nodes);
   const xs = distinct(model.supports.map((s) => s.x));
   const ys = distinct(model.supports.map((s) => s.y));
-  const top = Y(y1);
-  const left = X(x0);
+  const [top, bottom, left, right] = [Y(y1) - out.y, Y(y0) + out.y, X(x0) - out.x, X(x1) + out.x];
   const r = size;
   let s = '';
   xs.forEach((x, i) => {
@@ -80,8 +82,8 @@ export function planGrid(model: RoofModel, X: (v: number) => number, Y: (v: numb
   });
   // Column spacing next to the bubbles, overall size including the eaves on the other sides
   s += dimChain('x', xs, X, top - 1.7 * size, ink, size) + dimChain('y', ys, Y, left - 1.7 * size, ink, size);
-  s += dimChain('x', distinct([x0, xs[0], xs[xs.length - 1], x1]), X, Y(y0) + 2.2 * size, ink, size) + dimChain('x', [x0, x1], X, Y(y0) + 4.2 * size, ink, size);
-  s += dimChain('y', [y0, y1], Y, X(x1) + 2.6 * size, ink, size);
+  s += dimChain('x', distinct([x0, xs[0], xs[xs.length - 1], x1]), X, bottom + 2.2 * size, ink, size) + dimChain('x', [x0, x1], X, bottom + 4.2 * size, ink, size);
+  s += dimChain('y', [y0, y1], Y, right + 2.6 * size, ink, size);
   return s;
 }
 
@@ -89,7 +91,7 @@ interface Box {
   x0: number; x1: number; y0: number; y1: number;
 }
 /** Scale that fits a model box into the drawing, y up */
-function fit(b: Box, W: number, H: number, pad: { l: number; r: number; t: number; b: number }) {
+export function fit(b: Box, W: number, H: number, pad: { l: number; r: number; t: number; b: number }) {
   const s = Math.min((W - pad.l - pad.r) / Math.max(0.1, b.x1 - b.x0), (H - pad.t - pad.b) / Math.max(0.1, b.y1 - b.y0));
   const ox = pad.l + (W - pad.l - pad.r - (b.x1 - b.x0) * s) / 2;
   const oy = pad.t + (H - pad.t - pad.b - (b.y1 - b.y0) * s) / 2;
@@ -97,7 +99,7 @@ function fit(b: Box, W: number, H: number, pad: { l: number; r: number; t: numbe
 }
 const svg = (W: number, H: number, body: string, title: string) =>
   `<svg class="fig" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(title)}" font-family="Sarabun, sans-serif">${body}</svg>`;
-const bounds = (xs: number[], ys: number[]): Box => ({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
+export const bounds = (xs: number[], ys: number[]): Box => ({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
 
 const THICK: Partial<Record<RoofMemberGroup, number>> = { purlin: 0.6, rafter: 1.4, king: 1.2, strut: 1.2 };
 
@@ -116,11 +118,18 @@ export function roofPlanFigure(model: RoofModel, title: string, W = 660, H = 520
   return svg(W, H, s, title);
 }
 
-/** Members near the plane across the middle of the roof, seen along Y */
-export function roofSectionElems(model: RoofModel): number[] {
-  const { nodes, elems, inp } = model;
-  const y = distinct(elems.filter((e) => e.group === 'rafter' && Math.abs(nodes[e.n1].y - nodes[e.n2].y) < 0.01).map((e) => nodes[e.n1].y));
-  const mid = y.length ? y.reduce((a, v) => (Math.abs(v - inp.L / 2) < Math.abs(a - inp.L / 2) ? v : a), y[0]) : inp.L / 2;
+/** Positions along Y of the rafters that run across the building */
+export function roofFrameLines({ nodes, elems }: RoofModel): number[] {
+  return distinct(elems.filter((e) => e.group === 'rafter' && Math.abs(nodes[e.n1].y - nodes[e.n2].y) < 0.01).map((e) => nodes[e.n1].y));
+}
+export function middleFrame(model: RoofModel): number {
+  const half = model.inp.L / 2;
+  return roofFrameLines(model).reduce((a, v) => (Math.abs(v - half) < Math.abs(a - half) ? v : a), Infinity);
+}
+
+/** Members in the plane of one frame, the middle one unless told otherwise */
+export function roofSectionElems(model: RoofModel, mid = middleFrame(model)): number[] {
+  const { nodes, elems } = model;
   return elems.flatMap((e, i) => {
     const near = [e.n1, e.n2].every((n) => Math.abs(nodes[n].y - mid) < 0.05);
     return near && e.group !== 'purlin' ? [i] : [];
@@ -229,6 +238,7 @@ export function frameDiagram(bars: FrameBar[], line: ArrayLike<number>, key: For
   const peak = Math.max(1e-9, ...sampled.flat().map(Math.abs));
   let shapes = '';
   const tags: Array<{ x: number; y: number; v: number }> = [];
+  const color = ink.force?.[key] ?? FORCE_COLOR[key];
   bars.forEach((bar, bi) => {
     const [dx, dy] = [bar.b[0] - bar.a[0], bar.b[1] - bar.a[1]];
     const len = Math.hypot(dx, dy);
@@ -241,8 +251,9 @@ export function frameDiagram(bars: FrameBar[], line: ArrayLike<number>, key: For
       const h = (sign * sampled[bi][k] * reach) / peak;
       return [bar.a[0] + (dx * k) / n + nx * h, bar.a[1] + (dy * k) / n + ny * h];
     };
+    if (sampled[bi].every((v) => Math.abs(v) < 0.01 * peak)) return;
     const pts = sampled[bi].map((_, k) => at(k));
-    shapes += `<path d="M${f1(bar.a[0])} ${f1(bar.a[1])}${pts.map(([x, y]) => `L${f1(x)} ${f1(y)}`).join('')}L${f1(bar.b[0])} ${f1(bar.b[1])}Z" fill="${FORCE_COLOR[key]}" fill-opacity="0.18" stroke="${FORCE_COLOR[key]}" stroke-width="1"/>`;
+    shapes += `<path d="M${f1(bar.a[0])} ${f1(bar.a[1])}${pts.map(([x, y]) => `L${f1(x)} ${f1(y)}`).join('')}L${f1(bar.b[0])} ${f1(bar.b[1])}Z" fill="${color}" fill-opacity="0.18" stroke="${color}" stroke-width="1"/>`;
     const k = sampled[bi].reduce((w, v, i2) => (Math.abs(v) > Math.abs(sampled[bi][w]) ? i2 : w), 0);
     tags.push({ x: pts[k][0], y: pts[k][1], v: sampled[bi][k] });
   });
@@ -251,7 +262,7 @@ export function frameDiagram(bars: FrameBar[], line: ArrayLike<number>, key: For
   tags.sort((p, q) => Math.abs(q.v) - Math.abs(p.v)).forEach((t) => {
     if (Math.abs(t.v) < 0.04 * peak || placed.some((p) => Math.abs(p.x - t.x) < size * 4.2 && Math.abs(p.y - t.y) < size * 1.3)) return;
     placed.push(t);
-    shapes += label(t.x, t.y - 2, Math.round(t.v).toLocaleString('en-US'), ink, size, { halo: true, bold: true, color: FORCE_COLOR[key] });
+    shapes += label(t.x, t.y - 2, Math.round(t.v).toLocaleString('en-US'), ink, size, { halo: true, bold: true, color });
   });
   return shapes;
 }
@@ -266,7 +277,7 @@ export function axialMap(bars: FrameBar[], line: ArrayLike<number>, ink: Ink, si
     return Math.abs(p) > Math.abs(q) ? p : q;
   });
   const peak = Math.max(1e-9, ...v.map(Math.abs));
-  const color = (n: number) => (Math.abs(n) < 0.002 * peak ? ink.line : n > 0 ? TENSION : COMPRESSION);
+  const color = (n: number) => (Math.abs(n) < 0.002 * peak ? ink.line : n > 0 ? ink.axial?.tension ?? TENSION : ink.axial?.compression ?? COMPRESSION);
   return bars.map((b, i) => seg(...b.a, ...b.b, color(v[i]), Number((1 + (4 * Math.abs(v[i])) / peak).toFixed(1)))).join('')
     + bars.map((b, i) => (Math.abs(v[i]) < 0.002 * peak ? '' : label((b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2 + 2.5, Math.round(v[i]).toLocaleString('en-US'), ink, size, { halo: true, bold: true, color: color(v[i]) }))).join('');
 }
