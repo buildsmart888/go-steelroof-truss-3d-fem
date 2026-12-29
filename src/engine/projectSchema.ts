@@ -220,7 +220,7 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   const inPlan = (n: number) => Number.isFinite(n) && Math.abs(n) <= 1e5;
   const origin = asObj(raw.planOrigin);
   if (inPlan(toNum(origin.x)) && inPlan(toNum(origin.y))) {
-    out.planOrigin = { x: toNum(origin.x), y: toNum(origin.y) };
+    out.planOrigin = { x: toNum(origin.x), y: toNum(origin.y), ...(typeof origin.z === 'number' && inPlan(origin.z) && { z: origin.z }) };
   }
   if (Array.isArray(raw.customSupports)) {
     const cols = raw.customSupports.slice(0, 500).map(asObj);
@@ -270,6 +270,10 @@ export function estimateRoofMembers(inp: RoofInputs): number {
   return Math.round((2.5 * area) / cell);
 }
 
+/** Random identity for a new project */
+export const newProjectId = (): string =>
+  globalThis.crypto?.randomUUID?.() ?? `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+
 export interface ParsedProject {
   state: SuiteProjectState;
   /** Fields that were invalid or out of range and have been replaced */
@@ -288,6 +292,7 @@ export function parseProjectState(rawIn: unknown): ParsedProject {
   return {
     state: {
       version: APP_VERSION,
+      projectId: typeof raw.projectId === 'string' && /^[\w-]{8,64}$/.test(raw.projectId) ? raw.projectId : newProjectId(),
       engineRev: ENGINE_REV,
       module: raw.module === 'truss' ? 'truss' : 'roof',
       roofInp,

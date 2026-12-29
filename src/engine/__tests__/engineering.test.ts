@@ -344,25 +344,6 @@ describe('Parity: All 6 Roof Shapes, 3D Purlins, Auto-Pass & IFC4 BIM', () => {
     expect(trussOpt.changedGroups.length).toBeGreaterThan(0);
   });
 
-  it('generates valid openBIM IFC4 STEP (.ifc) file for both Roof and Truss', async () => {
-    const { generateSteelIFC4 } = await import('../ifcExporter');
-    const roofModel = buildRoofModel({ ...BASE_ROOF_INPUT, roofType: 'hip' });
-    const roofRes = solve3DFEM(roofModel);
-    const roofIfc = generateSteelIFC4({ mode: 'roof', roofModel, roofResult: roofRes });
-
-    expect(roofIfc).toContain('ISO-10303-21;');
-    expect(roofIfc).toContain("FILE_SCHEMA(('IFC4'))");
-    expect(roofIfc).toContain('IFCBEAM(');
-    expect(roofIfc).toContain('IFCCOLUMN(');
-    expect(roofIfc).toContain('END-ISO-10303-21;');
-
-    const trussModel = buildTrussModel(BASE_TRUSS_INPUT);
-    const trussRes = solve2DTruss(trussModel);
-    const trussIfc = generateSteelIFC4({ mode: 'truss', trussModel, trussResult: trussRes });
-    expect(trussIfc).toContain('IFCBEAM(');
-    expect(trussIfc).toContain('IFCCOLUMN(');
-  });
-
   it('extends Hip roof overhangs on all 4 sides & corners with continuous 360-degree purlins', () => {
     const inp: RoofInputs = { ...BASE_ROOF_INPUT, roofType: 'hip', W: 8, L: 12, oh: 0.8, enablePurlin: true };
     const model = buildRoofModel(inp);

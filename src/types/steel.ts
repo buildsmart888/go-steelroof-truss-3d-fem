@@ -202,8 +202,8 @@ export interface RoofInputs {
   supportOverrides?: Record<string, SupportType>;
   /** Optional per-member section overrides keyed by position (see memberKey) */
   memberOverrides?: Record<string, string>;
-  /** Optional world origin (m) from RC-FloorFEM rc-columns.v1.json for zero-offset round-trip export */
-  planOrigin?: { x: number; y: number };
+  /** Optional world origin (m) from RC-FloorFEM rc-columns.v1.json for zero-offset round-trip export; z is the column-head level */
+  planOrigin?: { x: number; y: number; z?: number };
   /** Optional exact RC column coordinates relative to planOrigin */
   customSupports?: Array<{ id: string; label: string; x: number; y: number }>;
   /** Metadata label of imported RC storey */
@@ -445,6 +445,8 @@ export interface TrussGroupRecommendation {
 
 export interface SuiteProjectState {
   version: string;
+  /** Identity of the project, kept through every save; IFC GlobalIds are made from it */
+  projectId?: string;
   /** Calculation engine revision (see ENGINE_REV); absent in projects saved before it existed */
   engineRev?: number;
   module: 'roof' | 'truss';

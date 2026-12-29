@@ -384,7 +384,7 @@ describe('untrusted project files', () => {
   });
 
   it('keeps a valid project unchanged', () => {
-    const state = { version: APP_VERSION, engineRev: ENGINE_REV, module: 'truss' as const, roofInp: { ...INITIAL_ROOF, ll: 30 }, trussInp: { ...INITIAL_TRUSS } };
+    const state = { version: APP_VERSION, engineRev: ENGINE_REV, projectId: 'project-1', module: 'truss' as const, roofInp: { ...INITIAL_ROOF, ll: 30 }, trussInp: { ...INITIAL_TRUSS } };
     const p = parseProjectState(JSON.parse(JSON.stringify(state)));
     expect(p).toEqual({ state, issues: [], needsRecheck: false });
   });

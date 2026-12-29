@@ -773,7 +773,7 @@ export function exportRoofReactionsV1(
       label: s.label || s.id,
       x: Number(((s.srcX ?? s.x) + ox).toFixed(4)),
       y: Number(((s.srcY ?? s.y) + oy).toFixed(4)),
-      z: Number(s.z.toFixed(4)),
+      z: Number((s.z + (inp.planOrigin?.z ?? 0)).toFixed(4)),
       restraint: s.type ?? 'pin',
       unfactored: { DL: dl, Lr: lr, Wp: wp, Wm: wm, ...(directional.length && { windCases: Object.fromEntries(directional.map((c) => [c, toAction(result.reactionsByCase[c]?.[s.id])])) }) },
       envelope: {

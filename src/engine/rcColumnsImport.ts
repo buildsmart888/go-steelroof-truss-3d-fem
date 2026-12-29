@@ -1,3 +1,5 @@
+import type { RoofInputs } from '../types/steel';
+
 export interface RcColumnImportItem {
   id: string;
   label: string;
@@ -63,7 +65,31 @@ export function parseRcTopColumnsJSON(raw: string): RcTopColumnsV1 {
     ...(obj as RcTopColumnsV1),
     projectName: String(obj.projectName ?? 'RC-FloorFEM').slice(0, 120),
     storeyName: String(obj.storeyName ?? '-').slice(0, 40),
+    elevationM: isCoord(obj.elevationM) ? obj.elevationM : 0,
     columns,
     planBounds,
+  };
+}
+
+/** Roof inputs that stand on the imported columns: their plan, their level and their coordinates */
+export function roofOnColumns(inp: RoofInputs, rc: RcTopColumnsV1): RoofInputs {
+  const { minX, minY, maxX, maxY } = rc.planBounds;
+  // The columns of an L or T roof include those under the wing
+  const wing = inp.roofType === 'L' || inp.roofType === 'T' ? (inp.wingL ?? 5) : 0;
+  return {
+    ...inp,
+    projectName: `${rc.projectName} (${rc.storeyName})`,
+    W: Math.max(3, Number((maxX - minX - wing).toFixed(3))),
+    L: Math.max(4, Number((maxY - minY).toFixed(3))),
+    planOrigin: { x: minX, y: minY, z: rc.elevationM },
+    customSupports: rc.columns.map((c) => ({
+      id: c.id,
+      label: c.label,
+      x: Number((c.x - minX).toFixed(4)),
+      y: Number((c.y - minY).toFixed(4)),
+    })),
+    importedFromLabel: `${rc.storeyName} · ${rc.columns.length} ต้น`,
+    supportOverrides: {},
+    memberOverrides: {},
   };
 }

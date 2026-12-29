@@ -1266,3 +1266,10 @@ th {
   font-size: 12px;
   font-weight: 700;
 }
+
+/* Destructive action inside a dialog */
+.btn-danger,
+.btn-danger:hover:not(:disabled) {
+  color: var(--fail-fg);
+  border-color: currentColor;
+}
