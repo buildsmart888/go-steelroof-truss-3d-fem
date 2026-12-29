@@ -2,6 +2,7 @@ import type { RoofModel } from './fem3dSolver';
 import { getLoadWarnings } from './loadLimits';
 import { KATEX_PRINT_CSS_LINK, tex } from './mathTex';
 import type { RoofReactionsV1 } from '../types/roofReactions';
+import { DEFAULT_SUPPORT_K, SUPPORT_TYPE_LABEL } from './roofSupports';
 import type {
   AiscCheckResult,
   DesignMethod,
@@ -10,6 +11,7 @@ import type {
   RoofElementResult,
   RoofMemberGroup,
   SteelSection,
+  SupportType,
   TrussAnalysisResult,
   TrussMemberGroup,
   TrussMemberResult,
@@ -374,16 +376,39 @@ export function buildSteelFullCalcReportHTML(params: {
         <td><strong>${esc(s.label)}</strong> (${esc(s.id)})</td>
         <td class="num">${s.x.toFixed(2)}</td>
         <td class="num">${s.y.toFixed(2)}</td>
+        <td>${esc(SUPPORT_TYPE_LABEL[s.restraint ?? 'pin'].en.replace(', column stiffness', ''))}</td>
         <td class="num">${s.unfactored.DL.fzDownKgf.toFixed(0)}</td>
         <td class="num">${s.unfactored.Lr.fzDownKgf.toFixed(0)}</td>
         <td class="num">${s.unfactored.Wp.fxKgf.toFixed(0)}</td>
         <td class="num"><strong>${s.envelope.serviceDownKgf.toFixed(0)}</strong></td>
         <td class="num"><strong>${s.envelope.maxFactoredDownKgf.toFixed(0)}</strong></td>
         <td class="num">${s.envelope.maxFactoredUpliftKgf.toFixed(0)}</td>
+        <td class="num"><strong>${s.envelope.maxHorizontalKgf.toFixed(0)}</strong></td>
       </tr>
     `
     )
     .join('');
+
+  const maxThrust = Math.max(0, ...exchange.supports.map((s) => s.envelope.maxHorizontalKgf)).toFixed(0);
+  const supportBasis = isRoof
+    ? (() => {
+        const types = roofModel!.supports.map((s) => s.type ?? 'pin');
+        const mix = (Object.keys(SUPPORT_TYPE_LABEL) as SupportType[])
+          .map((t) => [t, types.filter((x) => x === t).length] as const)
+          .filter(([, n]) => n > 0)
+          .map(([t, n]) => `${esc(SUPPORT_TYPE_LABEL[t].th)} ${n} ต้น`)
+          .join(' · ');
+        const k = types.includes('spring') ? ` · k = ${num(roofModel!.inp.supportK ?? DEFAULT_SUPPORT_K)} kgf/ซม. ต่อต้น` : '';
+        const note = types.includes('pin')
+          ? ' เสาที่ยึดแบบ Pin ต้องออกแบบรับแรงถีบนี้'
+          : ' รายละเอียดหัวเสาต้องเลื่อนหรือยืดหยุ่นได้ตามที่กำหนด';
+        return `${mix}${k} · แรงถีบราบออกแบบสูงสุด <strong>${maxThrust} kgf ต่อต้น</strong>${note}`;
+      })()
+    : `${trussModel!.inp.support === 'pin-pin' ? 'Pin - Pin' : 'Pin - Roller'} · คอร์ดล่าง${
+        (trussModel!.inp.bcBraceM ?? 0) > 0
+          ? `ต้องมีค้ำข้างไม่ห่างกว่า <strong>${num(trussModel!.inp.bcBraceM)} ม.</strong> (ใช้เป็นความยาวโก่งเดาะนอกระนาบเมื่อลมยก)`
+          : 'ไม่มีค้ำข้าง ใช้ความยาวโก่งเดาะนอกระนาบเท่าช่วงพาด'
+      }`;
 
   const loadWarnings = getLoadWarnings(inp)
     .map((w) => `<div style="color:#be123c;font-weight:700;">คำเตือน: ${esc(w.th)}</div>`)
@@ -462,6 +487,10 @@ export function buildSteelFullCalcReportHTML(params: {
                   : ''
               }
             </td>
+          </tr>
+          <tr>
+            <th>สมมติฐานจุดรองรับ</th>
+            <td>${supportBasis}</td>
           </tr>
           <tr>
             <th>เสถียรภาพ 3D FEM &amp; สรุปผล</th>
@@ -556,12 +585,14 @@ export function buildSteelFullCalcReportHTML(params: {
               <th>จุดรองรับ</th>
               <th class="num">X (ม.)</th>
               <th class="num">Y (ม.)</th>
+              <th>การยึดแนวราบ</th>
               <th class="num">DL ลง (kgf)</th>
               <th class="num">Lr ลง (kgf)</th>
               <th class="num">Wp ราบ Fx (kgf)</th>
               <th class="num">SLS ลง (kgf)</th>
               <th class="num">Max Factored ลง (kgf)</th>
               <th class="num">Max Uplift (kgf)</th>
+              <th class="num">แรงถีบราบ H สูงสุด (kgf)</th>
             </tr>
           </thead>
           <tbody>${supportRows}</tbody>

@@ -11,6 +11,9 @@ Standard JSON contract for transferring column-head / eave support reactions fro
   - `fxKgf`, `fyKgf` = **Horizontal thrust** acting ON the RC column/beam along global `+X` / `+Y`.
   - *(Note: Reaction of support on roof is `R`; action of roof on RC structure is `-R`. This contract explicitly stores `actionOnSupport` so RC-FloorFEM can apply `fzDownKgf` directly as a downward point load without sign confusion.)*
 
+- **`restraint`** (optional): horizontal restraint assumed at the column head: `pin`, `rollerX` (free in X), `rollerY`, `rollerXY` or `spring`. Missing means `pin`. The vertical direction is always held.
+- `x`, `y` are the real column positions, also when the roof model moved the head by a few centimetres onto a beam line.
+
 ## Schema (`v1`)
 ```json
 {
@@ -42,6 +45,7 @@ Standard JSON contract for transferring column-head / eave support reactions fro
       "x": 0.0,
       "y": 0.0,
       "z": 0.0,
+      "restraint": "pin",
       "unfactored": {
         "DL": { "fxKgf": 12.5, "fyKgf": -8.2, "fzDownKgf": 640.0 },
         "Lr": { "fxKgf": 4.1, "fyKgf": -2.7, "fzDownKgf": 280.0 },

@@ -48,6 +48,7 @@ import {
   SaveProjectDialog,
   StatusIssuesModal,
 } from './components/SuiteModals';
+import SupportPanel from './components/SupportPanel';
 import { ToastStack } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import Viewport3D from './components/Viewport3D';
@@ -342,10 +343,11 @@ export default function App() {
     const res = module === 'roof' ? roofRun.result : trussRun.result;
     const members: Array<{ pass: boolean }> =
       module === 'roof' ? roofRun.result.elemResults : trussRun.result.memberResults;
+    const modelErrors = module === 'roof' ? (roofRun.model.issues ?? []).filter((i) => i.level === 'error').length : 0;
     const trussDeflFail = module === 'truss' && !trussRun.result.deflPass ? 1 : 0;
     return {
       allOk: res.allPass,
-      failCount: members.filter((m) => !m.pass).length + trussDeflFail,
+      failCount: members.filter((m) => !m.pass).length + trussDeflFail + modelErrors,
       maxDC: res.maxDC,
       isStable: res.stability.isStable,
     };
@@ -378,7 +380,17 @@ export default function App() {
   const handleAutoOptimize = useCallback(() => {
     if (module === 'roof') {
       const opt = autoOptimizeRoofSections(roofInp);
-      updateRoof((prev) => ({ ...prev, sections: opt.nextSections, memberOverrides: {} }));
+      updateRoof((prev) => ({ ...prev, sections: opt.nextSections }));
+      if (opt.overriddenFails > 0) {
+        pushToast(
+          tr(
+            `ชิ้นส่วนที่ตั้งหน้าตัดเอง ${opt.overriddenFails} ชิ้นยังไม่ผ่าน Auto-Pass ไม่แก้ค่าที่ตั้งเอง กรุณาปรับหรือล้างรายชิ้น`,
+            `${opt.overriddenFails} members with their own section still fail. Auto-Pass keeps those sections; change or clear them.`
+          ),
+          'warn'
+        );
+        return;
+      }
       pushToast(
         opt.changedGroups.length > 0
           ? tr(
@@ -482,7 +494,10 @@ export default function App() {
         const raw = await file.text();
         const parsed = parseRcTopColumnsJSON(raw);
         const { minX, minY, maxX, maxY } = parsed.planBounds;
-        const W = Math.max(3, Number((maxX - minX).toFixed(3)));
+        // The columns of an L or T roof include those under the wing
+        const { roofType, wingL = 5 } = presentRef.current.roofInp;
+        const wing = roofType === 'L' || roofType === 'T' ? wingL : 0;
+        const W = Math.max(3, Number((maxX - minX - wing).toFixed(3)));
         const L = Math.max(4, Number((maxY - minY).toFixed(3)));
         if (
           W > ROOF_LIMITS.W.max ||
@@ -496,25 +511,29 @@ export default function App() {
             )
           );
         }
-        commitState((s) => ({
-          ...s,
-          module: 'roof',
-          roofInp: {
-            ...s.roofInp,
-            projectName: `${parsed.projectName} (${parsed.storeyName})`,
-            W,
-            L,
-            planOrigin: { x: minX, y: minY },
-            customSupports: parsed.columns.map((c) => ({
-              id: c.id,
-              label: c.label,
-              x: Number((c.x - minX).toFixed(4)),
-              y: Number((c.y - minY).toFixed(4)),
-            })),
-            importedFromLabel: `${parsed.storeyName} · ${parsed.columns.length} ต้น`,
-          },
-        }));
+        const nextRoof: RoofInputs = {
+          ...presentRef.current.roofInp,
+          projectName: `${parsed.projectName} (${parsed.storeyName})`,
+          W,
+          L,
+          planOrigin: { x: minX, y: minY },
+          customSupports: parsed.columns.map((c) => ({
+            id: c.id,
+            label: c.label,
+            x: Number((c.x - minX).toFixed(4)),
+            y: Number((c.y - minY).toFixed(4)),
+          })),
+          importedFromLabel: `${parsed.storeyName} · ${parsed.columns.length} ต้น`,
+          supportOverrides: {},
+          memberOverrides: {},
+        };
+        commitState((s) => ({ ...s, module: 'roof', roofInp: nextRoof }));
         setSelectedId(null);
+        const problem = buildRoofModel(nextRoof).issues?.find((i) => i.level === 'error');
+        if (problem) {
+          pushToast(tr(problem.th, problem.en), 'error');
+          return;
+        }
         pushToast(
           tr(
             `นำเข้าผังเสา RC-FloorFEM ${parsed.columns.length} ต้น ล็อกพิกัดเรียบร้อย`,
@@ -530,10 +549,15 @@ export default function App() {
   );
 
   const handleExportReactions = useCallback(() => {
+    const problem = module === 'roof' ? roofRun.model.issues?.find((i) => i.level === 'error') : undefined;
+    if (problem) {
+      pushToast(tr(`ยังส่งออกแรงปฏิกิริยาไม่ได้: ${problem.th}`, `Reactions not exported: ${problem.en}`), 'error');
+      return;
+    }
     const name = module === 'roof' ? 'roof-reactions.v1.json' : 'truss-reactions.v1.json';
     downloadFile(name, JSON.stringify(activeExchange, null, 2), 'application/json;charset=utf-8');
     pushToast(tr(`ส่งออก ${name} พร้อมนำเข้าใน RC-FloorFEM`, `Exported ${name}`), 'success');
-  }, [module, activeExchange, pushToast, tr]);
+  }, [module, roofRun, activeExchange, pushToast, tr]);
 
   const handleExportDXF = useCallback(
     (is3D: boolean) => {
@@ -806,7 +830,16 @@ export default function App() {
           {tr('เพิ่มค้ำยันทแยงเสาดั้ง (Diagonal Struts)', 'Add Diagonal Struts')}
         </label>
 
-        <div className="sec-heading"><IconLoads /> {tr('3. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '3. Loads & Steel Grade')}</div>
+        <div className="sec-heading"><IconSupport /> {tr('3. จุดรองรับหัวเสา', '3. Column Supports')}</div>
+        <SupportPanel
+          inp={roofInp}
+          model={roofRun.model}
+          result={roofRun.result}
+          exchange={roofRun.exchange}
+          onChange={updateRoof}
+        />
+
+        <div className="sec-heading"><IconLoads /> {tr('4. น้ำหนักบรรทุก & ชั้นคุณภาพเหล็ก', '4. Loads & Steel Grade')}</div>
         <div className="field-grid">
           <div>
             <label>{tr('เกรดเหล็ก', 'Steel Grade')}</label>
@@ -862,7 +895,7 @@ export default function App() {
           </div>
         )}
 
-        <div className="sec-heading"><IconSection /> {tr('4. หน้าตัดเหล็กรูปพรรณ', '4. Steel Sections')}</div>
+        <div className="sec-heading"><IconSection /> {tr('5. หน้าตัดเหล็กรูปพรรณ', '5. Steel Sections')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {(
             [
@@ -1026,6 +1059,16 @@ export default function App() {
           <div>
             <label>{tr('Point ล่าง (kg)', 'Bottom Pt (kg)')}</label>
             <NumberInput value={trussInp.ptBot} limits={TRUSS_LIMITS.ptBot} onCommit={(v) => updateTruss({ ptBot: v })} />
+          </div>
+        </div>
+        <div style={{ marginBottom: 6 }}>
+          <label>{tr('ระยะค้ำข้างคอร์ดล่าง (ม., 0 = ไม่มีค้ำ)', 'Bottom chord brace spacing (m, 0 = none)')}</label>
+          <NumberInput step="0.5" value={trussInp.bcBraceM ?? 0} limits={TRUSS_LIMITS.bcBraceM} onCommit={(v) => updateTruss({ bcBraceM: v })} />
+          <div className="support-note">
+            {tr(
+              'ลมยกทำให้คอร์ดล่างรับแรงอัด หน้างานต้องมีค้ำข้างไม่ห่างกว่าค่านี้',
+              'Wind uplift puts the bottom chord in compression. Lateral braces on site must not be further apart than this.'
+            )}
           </div>
         </div>
 
@@ -1595,9 +1638,11 @@ export default function App() {
         roofElem={selectedRoofElem}
         trussMem={selectedTrussMem}
         onOverrideRoofSection={(id, secId) => {
+          const key = roofRun.model.elems.find((e) => e.id === id)?.key;
+          if (!key) return;
           updateRoof((prev) => ({
             ...prev,
-            memberOverrides: { ...(prev.memberOverrides || {}), [id]: secId },
+            memberOverrides: { ...(prev.memberOverrides || {}), [key]: secId },
           }));
           pushToast(tr(`เปลี่ยนหน้าตัด ${id} → ${secId}`, `Overrode ${id} -> ${secId}`), 'info');
         }}

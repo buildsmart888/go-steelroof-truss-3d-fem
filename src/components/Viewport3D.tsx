@@ -500,9 +500,9 @@ export default function Viewport3D({
       group.add(outline);
     };
 
-    const addSupportPedestal = (x: number, y: number, z: number) => {
+    const addSupportPedestal = (x: number, y: number, z: number, slides = false) => {
       const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(0.17, 0.32, 4),
+        slides ? new THREE.SphereGeometry(0.15, 20, 14) : new THREE.ConeGeometry(0.17, 0.32, 4),
         new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.45 })
       );
       cone.position.set(x, y - 0.16, z);
@@ -553,7 +553,7 @@ export default function Viewport3D({
       });
 
       if (showSupports) {
-        supports.forEach((s) => addSupportPedestal(s.x, s.z, s.y));
+        supports.forEach((s) => addSupportPedestal(s.x, s.z, s.y, s.type !== undefined && s.type !== 'pin'));
       }
     } else if (mode === 'truss' && trussModel && trussResult) {
       const { nodes, inp } = trussModel;
