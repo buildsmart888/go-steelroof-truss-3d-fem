@@ -52,14 +52,10 @@ import SupportPanel from './components/SupportPanel';
 import { ToastStack } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import Viewport3D from './components/Viewport3D';
-import { buildBoqCSV, computeRoofBOQ, computeTrussBOQ } from './engine/boqEngine';
+import { runInBackground } from './engine/analysisClient';
+import { buildBoqCSV } from './engine/boqEngine';
 import { buildRoofDXF, buildTrussDXF } from './engine/dxfExporter';
-import {
-  autoOptimizeRoofSections,
-  buildRoofModel,
-  exportRoofReactionsV1,
-  solve3DFEM,
-} from './engine/fem3dSolver';
+import { buildRoofModel } from './engine/fem3dSolver';
 import { generateSteelIFC4 } from './engine/ifcExporter';
 import { parseRcTopColumnsJSON } from './engine/rcColumnsImport';
 import { getLoadWarnings } from './engine/loadLimits';
@@ -74,13 +70,7 @@ import {
   type ParsedProject,
 } from './engine/projectSchema';
 import { SECTIONS } from './engine/sections';
-import {
-  autoOptimizeTrussSections,
-  buildTrussModel,
-  computeTrussRecommendations,
-  exportTrussReactionsV1,
-  solve2DTruss,
-} from './engine/truss2dSolver';
+import { useAnalysis } from './hooks/useAnalysis';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useI18n } from './i18n/I18nContext';
 import {
@@ -315,22 +305,10 @@ export default function App() {
   }, []);
 
   // Run structural FEM engines
-  const roofRun = useMemo(() => {
-    const model = buildRoofModel(roofInp);
-    const result = solve3DFEM(model);
-    const exchange = exportRoofReactionsV1(model, result);
-    const boq = computeRoofBOQ(result);
-    return { model, result, exchange, boq };
-  }, [roofInp]);
-
-  const trussRun = useMemo(() => {
-    const model = buildTrussModel(trussInp);
-    const result = solve2DTruss(model);
-    const exchange = exportTrussReactionsV1(model, result);
-    const boq = computeTrussBOQ(model, result);
-    const recs = computeTrussRecommendations(model, result);
-    return { model, result, exchange, boq, recs };
-  }, [trussInp]);
+  const { run: roofRun, busy: roofBusy, flush: flushRoof } = useAnalysis('roof', roofInp);
+  const { run: trussRun, busy: trussBusy, flush: flushTruss } = useAnalysis('truss', trussInp);
+  const [optimizing, setOptimizing] = useState(false);
+  const busy = module === 'roof' ? roofBusy : trussBusy;
 
   const activeProjectName =
     (module === 'roof' ? roofInp.projectName : trussInp.projectName) ||
@@ -377,47 +355,63 @@ export default function App() {
   );
 
   // Auto-Optimize handler
-  const handleAutoOptimize = useCallback(() => {
-    if (module === 'roof') {
-      const opt = autoOptimizeRoofSections(roofInp);
-      updateRoof((prev) => ({ ...prev, sections: opt.nextSections }));
-      if (opt.overriddenFails > 0) {
+  const handleAutoOptimize = useCallback(async () => {
+    if (optimizing) return;
+    setOptimizing(true);
+    const stale = () => {
+      pushToast(
+        tr('มีการแก้ค่าระหว่างออกแบบอัตโนมัติ จึงยังไม่ปรับหน้าตัด กรุณากดอีกครั้ง', 'Inputs changed during Auto-Pass, so sections were left as they were. Please run it again.'),
+        'warn'
+      );
+    };
+    try {
+      if (module === 'roof') {
+        const opt = await runInBackground('roofAuto', roofInp);
+        if (presentRef.current.roofInp !== roofInp) return stale();
+        updateRoof((prev) => ({ ...prev, sections: opt.nextSections }));
+        if (opt.overriddenFails > 0) {
+          pushToast(
+            tr(
+              `ชิ้นส่วนที่ตั้งหน้าตัดเอง ${opt.overriddenFails} ชิ้นยังไม่ผ่าน Auto-Pass ไม่แก้ค่าที่ตั้งเอง กรุณาปรับหรือล้างรายชิ้น`,
+              `${opt.overriddenFails} members with their own section still fail. Auto-Pass keeps those sections; change or clear them.`
+            ),
+            'warn'
+          );
+          return;
+        }
         pushToast(
-          tr(
-            `ชิ้นส่วนที่ตั้งหน้าตัดเอง ${opt.overriddenFails} ชิ้นยังไม่ผ่าน Auto-Pass ไม่แก้ค่าที่ตั้งเอง กรุณาปรับหรือล้างรายชิ้น`,
-            `${opt.overriddenFails} members with their own section still fail. Auto-Pass keeps those sections; change or clear them.`
-          ),
-          'warn'
+          opt.changedGroups.length > 0
+            ? tr(
+                `Auto-Pass ปรับหน้าตัด ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
+                `Auto-Pass updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
+              )
+            : opt.allPass
+            ? tr('หน้าตัดโครงหลังคาทุกกลุ่มผ่านเกณฑ์อยู่แล้ว', 'All roof groups already pass AISC 360-22')
+            : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับช่วงพาดหรือระยะเสา', 'Auto-Pass found no passing sections. Adjust spans or columns.'),
+          opt.allPass ? 'success' : 'warn'
         );
-        return;
+      } else {
+        const opt = await runInBackground('trussAuto', trussInp);
+        if (presentRef.current.trussInp !== trussInp) return stale();
+        updateTruss((prev) => ({ ...prev, sections: opt.nextSections }));
+        pushToast(
+          opt.changedGroups.length > 0
+            ? tr(
+                `Auto-Pass โครงถักปรับ ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
+                `Auto-Pass Truss updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
+              )
+            : opt.allPass
+            ? tr('หน้าตัดโครงถักทุกกลุ่มเหมาะสมและผ่านเกณฑ์อยู่แล้ว', 'All truss sections are already optimal')
+            : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับความสูงโครงหรือช่วงพาด', 'Auto-Pass found no passing sections. Adjust rise or span.'),
+          opt.allPass ? 'success' : 'warn'
+        );
       }
-      pushToast(
-        opt.changedGroups.length > 0
-          ? tr(
-              `Auto-Pass ปรับหน้าตัด ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
-              `Auto-Pass updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
-            )
-          : opt.allPass
-          ? tr('หน้าตัดโครงหลังคาทุกกลุ่มผ่านเกณฑ์อยู่แล้ว', 'All roof groups already pass AISC 360-22')
-          : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับช่วงพาดหรือระยะเสา', 'Auto-Pass found no passing sections. Adjust spans or columns.'),
-        opt.allPass ? 'success' : 'warn'
-      );
-    } else {
-      const opt = autoOptimizeTrussSections(trussInp);
-      updateTruss((prev) => ({ ...prev, sections: opt.nextSections }));
-      pushToast(
-        opt.changedGroups.length > 0
-          ? tr(
-              `Auto-Pass โครงถักปรับ ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
-              `Auto-Pass Truss updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
-            )
-          : opt.allPass
-          ? tr('หน้าตัดโครงถักทุกกลุ่มเหมาะสมและผ่านเกณฑ์อยู่แล้ว', 'All truss sections are already optimal')
-          : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับความสูงโครงหรือช่วงพาด', 'Auto-Pass found no passing sections. Adjust rise or span.'),
-        opt.allPass ? 'success' : 'warn'
-      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Auto-Pass ไม่สำเร็จ', 'error');
+    } finally {
+      setOptimizing(false);
     }
-  }, [module, roofInp, trussInp, updateRoof, updateTruss, pushToast, tr]);
+  }, [optimizing, module, roofInp, trussInp, updateRoof, updateTruss, pushToast, tr]);
 
   // Cloud Save & Save As
   const performCloudSave = useCallback(
@@ -439,7 +433,7 @@ export default function App() {
         name: targetName,
         appType: module === 'roof' ? 'steel_roof' : 'steel_truss',
         state: nextState,
-        exchangePayload: activeExchange,
+        exchangePayload: (module === 'roof' ? flushRoof() : flushTruss()).exchange,
       });
       if (res.error) {
         setSaveState('dirty');
@@ -453,7 +447,7 @@ export default function App() {
         pushToast(tr(`บันทึกโครงการ "${targetName}" เรียบร้อย`, `Saved "${targetName}"`), 'success');
       }
     },
-    [member, history.present, module, roofInp, trussInp, cloudProjectId, activeExchange, pushToast, tr]
+    [member, history.present, module, roofInp, trussInp, cloudProjectId, flushRoof, flushTruss, pushToast, tr]
   );
 
   const handleSave = useCallback(() => {
@@ -549,52 +543,57 @@ export default function App() {
   );
 
   const handleExportReactions = useCallback(() => {
-    const problem = module === 'roof' ? roofRun.model.issues?.find((i) => i.level === 'error') : undefined;
+    const run = module === 'roof' ? flushRoof() : flushTruss();
+    const problem = module === 'roof' ? flushRoof().model.issues?.find((i) => i.level === 'error') : undefined;
     if (problem) {
       pushToast(tr(`ยังส่งออกแรงปฏิกิริยาไม่ได้: ${problem.th}`, `Reactions not exported: ${problem.en}`), 'error');
       return;
     }
     const name = module === 'roof' ? 'roof-reactions.v1.json' : 'truss-reactions.v1.json';
-    downloadFile(name, JSON.stringify(activeExchange, null, 2), 'application/json;charset=utf-8');
+    downloadFile(name, JSON.stringify(run.exchange, null, 2), 'application/json;charset=utf-8');
     pushToast(tr(`ส่งออก ${name} พร้อมนำเข้าใน RC-FloorFEM`, `Exported ${name}`), 'success');
-  }, [module, roofRun, activeExchange, pushToast, tr]);
+  }, [module, flushRoof, flushTruss, pushToast, tr]);
 
   const handleExportDXF = useCallback(
     (is3D: boolean) => {
       if (module === 'roof') {
-        const dxf = buildRoofDXF(roofRun.model, roofRun.result, is3D);
+        const run = flushRoof();
+        const dxf = buildRoofDXF(run.model, run.result, is3D);
         downloadFile(is3D ? 'GO_SteelRoof_3D.dxf' : 'GO_SteelRoof_2D.dxf', dxf, 'application/dxf');
       } else {
-        const dxf = buildTrussDXF(trussRun.model, trussRun.result, is3D);
+        const run = flushTruss();
+        const dxf = buildTrussDXF(run.model, run.result, is3D);
         downloadFile(is3D ? 'GO_SteelTruss_3D.dxf' : 'GO_SteelTruss_2D.dxf', dxf, 'application/dxf');
       }
       pushToast(tr(`ส่งออกไฟล์ AutoCAD ${is3D ? '3D' : '2D'} (.DXF) แล้ว`, `Exported ${is3D ? '3D' : '2D'} DXF`), 'success');
     },
-    [module, roofRun, trussRun, pushToast, tr]
+    [module, flushRoof, flushTruss, pushToast, tr]
   );
 
   const handleExportIFC = useCallback(() => {
+    const roof = flushRoof();
+    const truss = flushTruss();
     const ifc = generateSteelIFC4({
       mode: module,
-      roofModel: roofRun.model,
-      roofResult: roofRun.result,
-      trussModel: trussRun.model,
-      trussResult: trussRun.result,
+      roofModel: roof.model,
+      roofResult: roof.result,
+      trussModel: truss.model,
+      trussResult: truss.result,
     });
     const filename = module === 'roof' ? 'GO_SteelRoof_IFC4.ifc' : 'GO_SteelTruss_IFC4.ifc';
     downloadFile(filename, ifc, 'application/x-step;charset=utf-8');
     pushToast(tr(`ส่งออกโมเดล openBIM ${filename} แล้ว`, `Exported ${filename}`), 'success');
-  }, [module, roofRun, trussRun, pushToast, tr]);
+  }, [module, flushRoof, flushTruss, pushToast, tr]);
 
   const handleExportCSV = useCallback(() => {
-    const csv = buildBoqCSV(activeBoq);
+    const csv = buildBoqCSV((module === 'roof' ? flushRoof() : flushTruss()).boq);
     downloadFile(
       module === 'roof' ? 'GO_SteelRoof_BOQ.csv' : 'GO_SteelTruss_BOQ.csv',
       csv,
       'text/csv;charset=utf-8'
     );
     pushToast(tr('ส่งออกตาราง BOQ (.CSV) เรียบร้อย', 'Exported BOQ CSV'), 'success');
-  }, [activeBoq, module, pushToast, tr]);
+  }, [module, flushRoof, flushTruss, pushToast, tr]);
 
   const handleExportProjectJSON = useCallback(() => {
     downloadFile(
@@ -627,10 +626,12 @@ export default function App() {
   );
 
   const handlePrintA4 = useCallback(() => {
+    if (module === 'roof') flushRoof();
+    else flushTruss();
     setActiveTab('report');
     setMobileDrawerOpen(false);
     window.setTimeout(() => window.print(), 180);
-  }, []);
+  }, [module, flushRoof, flushTruss]);
 
   // Keyboard shortcuts (Ctrl+S, Ctrl+Z, Ctrl+Y, Esc)
   useEffect(() => {
@@ -816,9 +817,42 @@ export default function App() {
           {tr('แสดงและคำนวณแป 3D (Purlins)', 'Include 3D Purlins')}
         </label>
         {roofInp.enablePurlin && (
-          <div style={{ marginBottom: 6 }}>
-            <label>{tr('ระยะแอดแป (ม.)', 'Purlin Spacing (m)')}</label>
-            <NumberInput step="0.1" value={roofInp.purSp} limits={ROOF_LIMITS.purSp} onCommit={(v) => updateRoof({ purSp: v })} />
+          <div className="field-grid">
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label>{tr('ระยะแอดแป (ม.)', 'Purlin Spacing (m)')}</label>
+              <NumberInput step="0.1" value={roofInp.purSp} limits={ROOF_LIMITS.purSp} onCommit={(v) => updateRoof({ purSp: v })} />
+            </div>
+            <div>
+              <label>{tr('Sag rod แปต่อช่วง', 'Purlin sag rods per span')}</label>
+              <select value={roofInp.sagRods ?? 0} onChange={(e) => updateRoof({ sagRods: Number(e.target.value) })}>
+                <option value={0}>{tr('ไม่มี', 'None')}</option>
+                <option value={1}>{tr('1 แถว (กลางช่วง)', '1 row (midspan)')}</option>
+                <option value={2}>{tr('2 แถว (ทุก 1/3 ช่วง)', '2 rows (third points)')}</option>
+              </select>
+            </div>
+            <div>
+              <label>{tr('ตรวจแปรับลมยก', 'Purlin uplift check')}</label>
+              <select
+                value={roofInp.purlinUplift ?? 'lb'}
+                onChange={(e) => updateRoof({ purlinUplift: e.target.value as 'lb' | 'R' })}
+              >
+                <option value="lb">{tr('LTB ปีกล่าง (ปลอดภัยกว่า)', 'Bottom flange LTB (safer)')}</option>
+                <option value="R">{tr('R-factor (แผ่นยึดสกรู)', 'R-factor (screwed sheeting)')}</option>
+              </select>
+            </div>
+            {((roofInp.sagRods ?? 0) > 0 || roofInp.purlinUplift === 'R') && (
+              <div className="support-note" style={{ gridColumn: '1 / -1' }}>
+                {roofInp.purlinUplift === 'R'
+                  ? tr(
+                      'R-factor ใช้ได้เมื่อแผ่นหลังคายิงสกรูทะลุยึดปีกบนของแปตามเงื่อนไข AISI S100 I6.2.1 ห้ามใช้กับแผ่นคลิปล็อกหรือกระเบื้อง',
+                      'The R-factor needs through-fastened sheeting that meets AISI S100 I6.2.1. Do not use it for standing-seam sheets or tiles.'
+                    )
+                  : tr(
+                      'หน้างานต้องยึด sag rod ให้ปีกล่างของแปไม่เคลื่อนด้านข้าง ไม่ใช่ยึดเฉพาะปีกบน',
+                      'On site the sag rods must hold the bottom flange of the purlin sideways, not only the top flange.'
+                    )}
+              </div>
+            )}
           </div>
         )}
         <label className="check-row">
@@ -880,11 +914,35 @@ export default function App() {
             <label>WL ลม (kg/m²)</label>
             <NumberInput value={roofInp.wl} limits={ROOF_LIMITS.wl} onCommit={(v) => updateRoof({ wl: v })} />
           </div>
+          <div>
+            <label>{tr('ความสูงชายคาจากพื้น (ม.)', 'Eave height above ground (m)')}</label>
+            <NumberInput step="0.5" value={roofInp.eaveH ?? 4} limits={ROOF_LIMITS.eaveH} onCommit={(v) => updateRoof({ eaveH: v })} />
+          </div>
+          <div>
+            <label>{tr('สภาพพื้นที่รับลม', 'Wind terrain')}</label>
+            <select value={roofInp.terrain ?? 'urban'} onChange={(e) => updateRoof({ terrain: e.target.value as 'urban' | 'open' })}>
+              <option value="urban">{tr('ในเมือง', 'Urban')}</option>
+              <option value="open">{tr('ที่โล่ง / ชายทะเล', 'Open terrain / coast')}</option>
+            </select>
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label>{tr('การกระจายแรงลม', 'Wind distribution')}</label>
+            <select
+              value={roofInp.windByFace === false ? 'uniform' : 'face'}
+              onChange={(e) => updateRoof({ windByFace: e.target.value === 'face' })}
+            >
+              <option value="face">{tr('แยกผืนตามทิศลม + ลมเท่ากันทุกผืน', 'By slope and direction + uniform')}</option>
+              <option value="uniform">{tr('ลมเท่ากันทุกผืนอย่างเดียว', 'Uniform only')}</option>
+            </select>
+          </div>
         </div>
 
         {getLoadWarnings(roofInp).map((w) => (
           <div key={w.field} className="warn-box" role="alert" style={{ marginBottom: 6, fontSize: 11 }}>
-            {tr(w.th, w.en)}
+            {tr(w.th, w.en)}{' '}
+            <button type="button" className="btn btn-sm" onClick={() => updateRoof({ [w.field]: w.min })}>
+              {tr(`ใช้ ${w.min}`, `Use ${w.min}`)}
+            </button>
           </div>
         ))}
         {roofInp.loadCode !== 'thai2566' && (
@@ -1057,6 +1115,27 @@ export default function App() {
             <NumberInput value={trussInp.wl} limits={TRUSS_LIMITS.wl} onCommit={(v) => updateTruss({ wl: v })} />
           </div>
           <div>
+            <label>{tr('ความสูงชายคาจากพื้น (ม.)', 'Eave height above ground (m)')}</label>
+            <NumberInput step="0.5" value={trussInp.eaveH ?? 4} limits={TRUSS_LIMITS.eaveH} onCommit={(v) => updateTruss({ eaveH: v })} />
+          </div>
+          <div>
+            <label>{tr('สภาพพื้นที่รับลม', 'Wind terrain')}</label>
+            <select value={trussInp.terrain ?? 'urban'} onChange={(e) => updateTruss({ terrain: e.target.value as 'urban' | 'open' })}>
+              <option value="urban">{tr('ในเมือง', 'Urban')}</option>
+              <option value="open">{tr('ที่โล่ง / ชายทะเล', 'Open terrain / coast')}</option>
+            </select>
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label>{tr('การกระจายแรงลม', 'Wind distribution')}</label>
+            <select
+              value={trussInp.windByFace === false ? 'uniform' : 'face'}
+              onChange={(e) => updateTruss({ windByFace: e.target.value === 'face' })}
+            >
+              <option value="face">{tr('แยกผืนตามทิศลม + ลมเท่ากันทุกผืน', 'By slope and direction + uniform')}</option>
+              <option value="uniform">{tr('ลมเท่ากันทุกผืนอย่างเดียว', 'Uniform only')}</option>
+            </select>
+          </div>
+          <div>
             <label>{tr('Point ล่าง (kg)', 'Bottom Pt (kg)')}</label>
             <NumberInput value={trussInp.ptBot} limits={TRUSS_LIMITS.ptBot} onCommit={(v) => updateTruss({ ptBot: v })} />
           </div>
@@ -1074,7 +1153,10 @@ export default function App() {
 
         {getLoadWarnings(trussInp).map((w) => (
           <div key={w.field} className="warn-box" role="alert" style={{ marginBottom: 6, fontSize: 11 }}>
-            {tr(w.th, w.en)}
+            {tr(w.th, w.en)}{' '}
+            <button type="button" className="btn btn-sm" onClick={() => updateTruss({ [w.field]: w.min })}>
+              {tr(`ใช้ ${w.min}`, `Use ${w.min}`)}
+            </button>
           </div>
         ))}
 
@@ -1122,6 +1204,7 @@ export default function App() {
         canRedo={canRedo}
         saveState={saveState}
         status={statusSummary}
+        busy={busy || optimizing}
         onChangeModule={handleChangeModule}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onUndo={handleUndo}
@@ -1131,7 +1214,7 @@ export default function App() {
         onNewProject={() => setNewProjectOpen(true)}
         onOpenCloud={() => setCloudOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
-        onAutoOptimize={handleAutoOptimize}
+        onAutoOptimize={() => void handleAutoOptimize()}
         onOpenStatusIssues={() => setStatusIssuesOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
         onExportReactions={handleExportReactions}
@@ -1185,7 +1268,12 @@ export default function App() {
         )}
 
         {/* Center Viewport / Report / BOQ */}
-        <main className={`card card-center ${activeTab === 'boq' ? 'padded' : ''}`}>
+        <main className={`card card-center ${activeTab === 'boq' ? 'padded' : ''}`} aria-busy={busy || optimizing}>
+          {(busy || optimizing) && (
+            <div className="busy-chip" role="status">
+              {optimizing ? tr('กำลังหาหน้าตัดที่เหมาะสม…', 'Finding sections…') : tr('กำลังคำนวณ…', 'Calculating…')}
+            </div>
+          )}
           {!activeStability.isStable && (
             <div className="warn-box" style={{ margin: 8 }}>
               <IconWarning style={{ verticalAlign: 'middle', marginRight: 6 }} />
@@ -1310,7 +1398,8 @@ export default function App() {
                     <strong style={{ fontSize: 13 }}>
                       {tr('คำแนะนำปรับหน้าตัดประหยัดและผ่านเกณฑ์ (Truss Auto-Optimize)', 'Truss Section Optimization Recommendations')}
                     </strong>
-                    <button type="button" className="btn btn-sm btn-primary" onClick={handleAutoOptimize}>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleAutoOptimize()}
+                  disabled={optimizing}>
                       <IconAuto /> {tr('ใช้หน้าตัดแนะนำทั้งหมด', 'Apply All Recommended')}
                     </button>
                   </div>
@@ -1424,7 +1513,8 @@ export default function App() {
                 type="button"
                 className="btn btn-sm btn-primary"
                 style={{ width: '100%', marginBottom: 10 }}
-                onClick={handleAutoOptimize}
+                onClick={() => void handleAutoOptimize()}
+                  disabled={optimizing}
               >
                 <IconAuto /> {tr('Auto-Pass ปรับหน้าตัดให้ผ่าน', 'Auto-Pass Optimize')}
               </button>
@@ -1440,7 +1530,7 @@ export default function App() {
                 </div>
                 <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedRoofElem.secId}</strong></div>
-                  <div>Compact: <strong>{selectedRoofElem.chk.compact}</strong> (LTB {selectedRoofElem.chk.MnLTBReduction.toFixed(2)})</div>
+                  <div>Compact: <strong>{selectedRoofElem.chk.compact}</strong> (Mn/Mp {selectedRoofElem.chk.MnLTBReduction.toFixed(2)})</div>
                   <div>Pu = <strong>{selectedRoofElem.forces.Pu.toFixed(0)} kgf</strong> · Mux = <strong>{selectedRoofElem.forces.Mux.toFixed(1)} kg-m</strong></div>
                   <div>{tr('แอ่นตัว', 'Defl')}: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} ซม.</strong></div>
                   <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedRoofElem.chk.reason}</div>
@@ -1630,7 +1720,7 @@ export default function App() {
           setActiveTab('3d');
           setInspectorModalOpen(true);
         }}
-        onAutoOptimize={handleAutoOptimize}
+        onAutoOptimize={() => void handleAutoOptimize()}
       />
 
       <MemberInspectorModal

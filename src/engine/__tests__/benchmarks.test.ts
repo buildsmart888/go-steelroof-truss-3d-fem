@@ -1,3 +1,4 @@
+import { checkAISC360 } from '../aisc360';
 import { describe, expect, it } from 'vitest';
 import type { RoofInputs, RoofType, TrussInputs, TrussType } from '../../types/steel';
 import {
@@ -115,6 +116,16 @@ describe('B1-B3: beam theory', () => {
 describe('B4-B5: global equilibrium of all six roofs', () => {
   const cases = SHAPES.flatMap((s) => [true, false].map((p) => [s, p] as const));
 
+  it.each([true, false])('B4 wind on a lean-to equals pressure × slope area along the slope normal (purlins %s)', (enablePurlin) => {
+    const inp = { ...ROOF, roofType: 'leanto' as const, enablePurlin };
+    const r = solve3DFEM(buildRoofModel(inp));
+    const a = (inp.slopeDeg * Math.PI) / 180;
+    const F = 0.6 * inp.wl * ((inp.W + 2 * inp.oh) / Math.cos(a)) * (inp.L + 2 * inp.oh);
+    const R = Object.values(r.reactionsByCase.Wp).reduce((t, q) => [t[0] + q.Rx, t[1] + q.Rz], [0, 0]);
+    expect(Math.abs(R[0] / (-F * Math.sin(a)) - 1)).toBeLessThan(0.01);
+    expect(Math.abs(R[1] / (F * Math.cos(a)) - 1)).toBeLessThan(0.01);
+  });
+
   it.each(cases)('B4 %s (purlins %s): reactions balance the applied load in X, Y and Z', (roofType, enablePurlin) => {
     const inp = { ...ROOF, roofType, enablePurlin };
     const model = buildRoofModel(inp);
@@ -129,11 +140,14 @@ describe('B4-B5: global equilibrium of all six roofs', () => {
       const proj = level ? cos : Math.hypot(fr.ex[0], fr.ex[1]);
       applied.DL[2] -= (SEC_MAP[e.secId].w + (inp.dlRoof + inp.dlCeil) * e.tribW) * e.L;
       applied.Lr[2] -= inp.ll * e.tribW * e.L * proj;
-      const n = e.roofNormal ?? fr.ez;
-      for (let k = 0; k < 3; k++) {
-        applied.Wp[k] -= 0.6 * inp.wl * e.tribW * e.L * n[k];
-        applied.Wm[k] += 0.85 * inp.wl * e.tribW * e.L * n[k];
-      }
+      // Eaves carry the edge of one slope, ridges the edges of two: wind stays normal to each slope
+      const normals = e.roofNormal ? [e.roofNormal] : e.windNormals ?? [fr.ez];
+      normals.forEach((n) => {
+        for (let k = 0; k < 3; k++) {
+          applied.Wp[k] -= (0.6 * inp.wl * e.tribW * e.L * n[k]) / normals.length;
+          applied.Wm[k] += (0.85 * inp.wl * e.tribW * e.L * n[k]) / normals.length;
+        }
+      });
     });
     for (const [lc, load] of Object.entries(applied)) {
       const sum = [0, 0, 0];
@@ -197,8 +211,8 @@ describe('B6: load combinations', () => {
   it('warns when loads are below the legal minimum, and the defaults are not', () => {
     expect(getLoadWarnings(INITIAL_ROOF)).toEqual([]);
     expect(getLoadWarnings(INITIAL_TRUSS)).toEqual([]);
-    expect(getLoadWarnings({ ll: 30, wl: 50, loadCode: 'thai2566' }).map((w) => w.field)).toEqual(['ll', 'wl']);
-    expect(getLoadWarnings({ ll: 30, wl: 50, loadCode: 'aisc' })).toEqual([]);
+    expect(getLoadWarnings({ ...INITIAL_ROOF, ll: 30, wl: 50, loadCode: 'thai2566' }).map((w) => w.field)).toEqual(['ll', 'wl']);
+    expect(getLoadWarnings({ ...INITIAL_ROOF, ll: 30, wl: 50, loadCode: 'aisc' })).toEqual([]);
   });
 });
 
@@ -314,11 +328,14 @@ describe('one pass/fail rule everywhere', () => {
     const r = solve3DFEM(
       buildRoofModel({ ...ROOF, roofType: 'leanto', sections: { ...ROOF.sections, eave: 'C-100x50x20x2.3' } })
     );
-    r.elemResults.forEach((e) => {
-      const combos = r.combos.filter((c) => c.isStrength).map((c) => e.byCase[c.id].chk!);
-      expect(e.pass).toBe(combos.every((c) => c.pass) && e.chk.deflPass);
+    const strength = r.combos.filter((c) => c.isStrength);
+    const checks = r.elemResults.map((e) =>
+      strength.map((c) => checkAISC360(e, e.sec, e.byCase[c.id], r.grade, 'LRFD', 0))
+    );
+    r.elemResults.forEach((e, i) => {
+      expect(e.pass).toBe(checks[i].every((c) => c.pass) && e.chk.deflPass);
     });
-    expect(r.maxDC).toBe(Math.max(...r.elemResults.flatMap((e) => r.combos.filter((c) => c.isStrength).map((c) => e.byCase[c.id].chk!.dc))));
+    expect(r.maxDC).toBeCloseTo(Math.max(...checks.flat().map((c) => c.dc)), 10);
   });
 
   it.each(SHAPES)('Auto-Pass on %s ends with every check passing', (roofType) => {

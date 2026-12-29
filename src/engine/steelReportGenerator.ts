@@ -1,11 +1,16 @@
 import type { RoofModel } from './fem3dSolver';
+import { PURLIN_BEARING } from './aisc360';
 import { getLoadWarnings } from './loadLimits';
+import { sectionProps } from './sectionProps';
+import { ROOF_WIND_CASES, TRUSS_WIND_CASES } from './wind';
 import { KATEX_PRINT_CSS_LINK, tex } from './mathTex';
 import type { RoofReactionsV1 } from '../types/roofReactions';
 import { DEFAULT_SUPPORT_K, SUPPORT_TYPE_LABEL } from './roofSupports';
 import type {
   AiscCheckResult,
+  CompressionMode,
   DesignMethod,
+  FlexureLimit,
   LoadCombination,
   RoofAnalysisResult,
   RoofElementResult,
@@ -60,6 +65,24 @@ function pickWorst<T extends { pass: boolean; dc: number }>(items: T[]): T {
   return items.reduce((w, e) => ((!e.pass && w.pass) || (e.pass === w.pass && e.dc > w.dc) ? e : w), items[0]);
 }
 
+const FLEX_LABEL: Record<FlexureLimit, string> = {
+  yield: 'การคราก (Yielding)',
+  plastic: 'โมเมนต์พลาสติก (Plastic moment)',
+  flb: 'ปีกโก่งเฉพาะที่ (Flange local buckling)',
+  wlb: 'เอวโก่งเฉพาะที่ (Web local buckling)',
+  'ltb-inelastic': 'LTB ช่วงไม่ยืดหยุ่น (Inelastic LTB)',
+  'ltb-elastic': 'LTB ช่วงยืดหยุ่น (Elastic LTB)',
+  ltb: 'การโก่งด้านข้าง (LTB)',
+  distortional: 'การโก่งแบบบิดเบี้ยว (Distortional buckling)',
+  rfactor: 'ตัวคูณ R ของแปรับลมยก (R-factor)',
+};
+const COMP_LABEL: Record<CompressionMode, string> = {
+  flexural: 'Flexural buckling',
+  torsional: 'Torsional / flexural-torsional buckling',
+  'angle-e5': 'Single angle, AISC E5',
+  distortional: 'Distortional buckling',
+};
+
 interface GoverningMemberCardInput {
   groupTitle: string;
   memberId: string;
@@ -83,80 +106,79 @@ interface GoverningMemberCardInput {
 function buildGoverningMemberCalcHTML(m: GoverningMemberCardInput): string {
   const { sec, chk, method, govCombo } = m;
   const isLRFD = method === 'LRFD';
-  const phiT = isLRFD ? 0.9 : 1 / 1.67;
-  const phiC = isLRFD ? 0.9 : 1 / 1.67;
-  const phiB = isLRFD ? 0.9 : 1 / 1.67;
-  const phiV = isLRFD ? 0.9 : 1 / 1.67;
+  const { phiP, phiB, phiV } = chk;
+  const cold = chk.code === 'AISI';
   const facSym = isLRFD ? '\\phi' : '1/\\Omega';
-  const capPrefix = isLRFD ? '\\phi' : '1/\\Omega\\,';
+  const capPrefix = isLRFD ? '\\phi ' : '1/\\Omega\\,';
 
   const Fy = chk.Fy;
   const E = chk.E;
   const absP = Math.abs(m.Pu);
-  const absMx = Math.abs(m.Mux);
   const absMy = Math.abs(m.Muy);
   const absV = Math.abs(m.Vu);
 
   const L_cm = m.L_m * 100;
-  const rMin = Math.min(sec.rx, sec.ry);
+  const rMin = sectionProps(sec).rMin;
   const Mp_kgm = (Fy * sec.Zx) / 100;
-  const Mn_kgm = Mp_kgm * chk.MnLTBReduction;
-
-  // Determine shear area Aw matching aisc360.ts
-  let Aw_cm2 = 0;
-  let awFormula = '';
-  if (sec.type === 'H') {
-    const tw = sec.tw || sec.t;
-    Aw_cm2 = (sec.d * tw) / 100;
-    awFormula = `d \\cdot t_w = ${(sec.d / 10).toFixed(2)} \\times ${(tw / 10).toFixed(2)} = ${Aw_cm2.toFixed(2)}\\text{ cm}^2`;
-  } else if (sec.type === 'BOX' || sec.type === '2C') {
-    Aw_cm2 = (2 * sec.d * sec.t) / 100;
-    awFormula = `2 d t = 2 \\times ${(sec.d / 10).toFixed(2)} \\times ${(sec.t / 10).toFixed(2)} = ${Aw_cm2.toFixed(2)}\\text{ cm}^2`;
-  } else if (sec.type === 'PIPE') {
-    Aw_cm2 = 0.5 * sec.A;
-    awFormula = `0.5 A_g = 0.5 \\times ${sec.A.toFixed(2)} = ${Aw_cm2.toFixed(2)}\\text{ cm}^2\\;\\text{(AISC G6)}`;
-  } else {
-    Aw_cm2 = (sec.d * sec.t) / 100;
-    awFormula = `d \\cdot t = ${(sec.d / 10).toFixed(2)} \\times ${(sec.t / 10).toFixed(2)} = ${Aw_cm2.toFixed(2)}\\text{ cm}^2`;
-  }
-
-  const limKLr = 4.71 * Math.sqrt(E / Fy);
-  const isInelastic = chk.KLr <= limKLr;
 
   // Axial step equations
+  const demand = `\\frac{P_r}{P_c} = \\frac{${absP.toFixed(0)}}{${chk.Pc.toFixed(0)}} = ${chk.rP.toFixed(3)}`;
   const axialEqHTML = chk.isComp
     ? `
-      <div class="calc-eq-line">${tex(`\\frac{KL}{r} = \\max\\!\\left(\\frac{${chk.Kx.toFixed(2)} \\times ${chk.Lbx.toFixed(0)}}{${sec.rx.toFixed(2)}},\\;\\frac{${chk.Kx.toFixed(2)} \\times ${chk.Lby.toFixed(0)}}{${sec.ry.toFixed(2)}}\\right) = ${chk.KLr.toFixed(1)} \\quad (\\text{Limit } 4.71\\sqrt{E/F_y} = ${limKLr.toFixed(1)})`)}</div>
-      <div class="calc-eq-line">${tex(`F_e = \\frac{\\pi^2 E}{(KL/r)^2} = \\frac{\\pi^2 \\times ${E.toLocaleString()}}{${Math.max(1, chk.KLr).toFixed(1)}^2} = ${chk.Fe.toFixed(0)}\\text{ ksc}`)}</div>
       <div class="calc-eq-line">${
-        isInelastic
-          ? tex(`F_{cr} = \\left(0.658^{F_y / F_e}\\right) F_y = \\left(0.658^{${Fy}/${chk.Fe.toFixed(0)}}\\right)(${Fy}) = ${chk.Fcr.toFixed(1)}\\text{ ksc} \\quad \\text{(AISC Eq. E3-2)}`)
-          : tex(`F_{cr} = 0.877 F_e = 0.877 \\times ${chk.Fe.toFixed(0)} = ${chk.Fcr.toFixed(1)}\\text{ ksc} \\quad \\text{(AISC Eq. E3-3)}`)
+        chk.compMode === 'angle-e5'
+          ? tex(`\\left(\\frac{L_c}{r}\\right)_{\\text{eff}} = ${chk.KLr.toFixed(1)} \\quad \\text{(AISC E5, } L/r_x = ${chk.KLrx.toFixed(1)}\\text{)}`)
+          : tex(`\\frac{L_c}{r} = \\max\\!\\left(\\frac{${chk.Kx.toFixed(2)} \\times ${chk.Lbx.toFixed(0)}}{${sec.rx.toFixed(2)}},\\;\\frac{${chk.Lby.toFixed(0)}}{${rMin.toFixed(2)}}\\right) = ${chk.KLr.toFixed(1)}`)
       }</div>
-      <div class="calc-eq-line">${tex(`${capPrefix}P_n = ${phiC.toFixed(2)} \\times F_{cr} A_g = ${phiC.toFixed(2)} \\times ${chk.Fcr.toFixed(1)} \\times ${sec.A.toFixed(2)} = \\mathbf{${chk.Pc.toFixed(0)}\\text{ kgf}} \\implies \\frac{P_r}{P_c} = \\frac{${absP.toFixed(0)}}{${chk.Pc.toFixed(0)}} = ${chk.rP.toFixed(3)}`)}</div>
+      <div class="calc-eq-line">${
+        chk.compMode === 'flexural' || chk.compMode === 'angle-e5'
+          ? tex(`F_e = \\frac{\\pi^2 E}{(L_c/r)^2} = \\frac{\\pi^2 \\times ${E.toLocaleString()}}{${Math.max(1, chk.KLr).toFixed(1)}^2} = ${chk.Fe.toFixed(0)}\\text{ ksc}`)
+          : tex(`F_e = ${chk.Fe.toFixed(0)}\\text{ ksc} \\quad \\text{(${COMP_LABEL[chk.compMode]})}`)
+      }</div>
+      <div class="calc-eq-line">${
+        chk.compMode === 'distortional'
+          ? tex(`F_n = \\frac{P_n}{A_e} = ${chk.Fcr.toFixed(1)}\\text{ ksc} \\quad \\text{(AISI S100 E4)}`)
+          : Fy / chk.Fe <= 2.25
+          ? tex(`F_n = \\left(0.658^{F_y / F_e}\\right) F_y = \\left(0.658^{${Fy}/${chk.Fe.toFixed(0)}}\\right)(${Fy}) = ${chk.Fcr.toFixed(1)}\\text{ ksc} \\quad \\text{(${cold ? 'AISI S100 E2' : 'AISC Eq. E3-2'})}`)
+          : tex(`F_n = 0.877 F_e = 0.877 \\times ${chk.Fe.toFixed(0)} = ${chk.Fcr.toFixed(1)}\\text{ ksc} \\quad \\text{(${cold ? 'AISI S100 E2' : 'AISC Eq. E3-3'})}`)
+      }</div>
+      <div class="calc-eq-line">${tex(`A_e = ${chk.Ae.toFixed(2)}\\text{ cm}^2 \\;(A_g = ${sec.A.toFixed(2)}),\\quad ${capPrefix}P_n = ${phiP.toFixed(3)} \\times ${chk.Fcr.toFixed(1)} \\times ${chk.Ae.toFixed(2)} = \\mathbf{${chk.Pc.toFixed(0)}\\text{ kgf}} \\implies ${demand}`)}</div>
     `
     : `
-      <div class="calc-eq-line">${tex(`${capPrefix}P_n = ${phiT.toFixed(2)} F_y A_g = ${phiT.toFixed(2)} \\times ${Fy} \\times ${sec.A.toFixed(2)} = \\mathbf{${chk.Pc.toFixed(0)}\\text{ kgf}} \\quad \\text{(AISC Eq. D2-1)}`)}</div>
-      <div class="calc-eq-line">${tex(`\\frac{P_r}{P_c} = \\frac{${absP.toFixed(0)}}{${chk.Pc.toFixed(0)}} = ${chk.rP.toFixed(3)} \\quad (\\text{Tension member})`)}</div>
+      <div class="calc-eq-line">${tex(`${capPrefix}P_n = ${phiP.toFixed(3)} F_y A_g = ${phiP.toFixed(3)} \\times ${Fy} \\times ${sec.A.toFixed(2)} = \\mathbf{${chk.Pc.toFixed(0)}\\text{ kgf}} \\quad \\text{(${cold ? 'AISI S100 D2' : 'AISC Eq. D2-1'})}`)}</div>
+      <div class="calc-eq-line">${tex(`${demand} \\quad (\\text{Tension member})`)}</div>
     `;
 
   // Flexural step equations
   const flexEqHTML = `
-    <div class="calc-eq-line">${tex(`M_{px} = \\frac{F_y Z_x}{100} = \\frac{${Fy} \\times ${sec.Zx.toFixed(2)}}{100} = ${Mp_kgm.toFixed(1)}\\text{ kg-m},\\quad L_b = ${(chk.Lby / 100).toFixed(2)}\\text{ m}`)}</div>
-    <div class="calc-eq-line">${tex(`\\frac{M_{nx}}{M_{px}} = ${chk.MnLTBReduction.toFixed(3)} \\;\\text{(${sec.isColdFormed ? 'AISI S100 Cold-Formed Effective Section' : chk.MnLTBReduction < 0.999 ? 'AISC Ch. F LTB / Local Buckling Reduction' : 'Full Plastic Moment / Braced'})} \\implies M_{nx} = ${Mn_kgm.toFixed(1)}\\text{ kg-m}`)}</div>
-    <div class="calc-eq-line">${tex(`${capPrefix}M_{nx} = ${phiB.toFixed(2)} \\times ${Mn_kgm.toFixed(1)} = \\mathbf{${chk.Mcx.toFixed(1)}\\text{ kg-m}},\\quad ${capPrefix}M_{ny} = \\mathbf{${chk.Mcy.toFixed(1)}\\text{ kg-m}}`)}</div>
-    <div class="calc-eq-line">${tex(`\\frac{M_{rx}}{M_{cx}} = \\frac{${absMx.toFixed(1)}}{${chk.Mcx.toFixed(1)}} = ${chk.rMx.toFixed(3)},\\quad \\frac{M_{ry}}{M_{cy}} = \\frac{${absMy.toFixed(1)}}{${chk.Mcy.toFixed(1)}} = ${chk.rMy.toFixed(3)}`)}</div>
+    <div class="calc-eq-line">${tex(
+      cold
+        ? `M_y = \\frac{F_y S_x}{100} = \\frac{${Fy} \\times ${sec.Sx.toFixed(2)}}{100} = ${((Fy * sec.Sx) / 100).toFixed(1)}\\text{ kg-m}`
+        : `M_{px} = \\frac{F_y Z_x}{100} = \\frac{${Fy} \\times ${sec.Zx.toFixed(2)}}{100} = ${Mp_kgm.toFixed(1)}\\text{ kg-m}`
+    )}, ${tex(`L_b = ${(chk.Lb / 100).toFixed(2)}\\text{ m},\\; C_b = ${chk.Cb.toFixed(2)}`)} (${chk.bottomFlange ? 'ปีกล่างรับแรงอัด' : 'ปีกบนรับแรงอัด'})</div>
+    <div class="calc-eq-line">${tex(`M_{nx} = ${chk.Mnx.toFixed(1)}\\text{ kg-m}`)} กำหนดโดย ${FLEX_LABEL[chk.flexLimit]} (${cold ? 'AISI S100 Ch. F' : 'AISC Ch. F'})</div>
+    <div class="calc-eq-line">${tex(`${capPrefix}M_{nx} = ${phiB.toFixed(3)} \\times ${chk.Mnx.toFixed(1)} = \\mathbf{${chk.Mcx.toFixed(1)}\\text{ kg-m}},\\quad ${capPrefix}M_{ny} = \\mathbf{${chk.Mcy.toFixed(1)}\\text{ kg-m}}`)}</div>
+    <div class="calc-eq-line">${tex(`\\frac{M_{rx}}{M_{cx}} = \\frac{${(chk.rMx * chk.Mcx).toFixed(1)}}{${chk.Mcx.toFixed(1)}} = ${chk.rMx.toFixed(3)},\\quad \\frac{M_{ry}}{M_{cy}} = \\frac{${absMy.toFixed(1)}}{${chk.Mcy.toFixed(1)}} = ${chk.rMy.toFixed(3)}`)}</div>
   `;
 
   // Shear step equations
   const shearEqHTML = `
-    <div class="calc-eq-line">${tex(`A_w = ${awFormula},\\quad ${capPrefix}V_n = ${phiV.toFixed(2)} \\times 0.6 F_y A_w = ${phiV.toFixed(2)} \\times 0.6 \\times ${Fy} \\times ${Aw_cm2.toFixed(2)} = \\mathbf{${chk.Vc.toFixed(0)}\\text{ kgf}}`)}</div>
-    <div class="calc-eq-line">${tex(`\\frac{V_r}{V_c} = \\frac{${absV.toFixed(0)}}{${chk.Vc.toFixed(0)}} = ${chk.rV.toFixed(3)} \\le 1.00`)} ${badge(chk.rV <= 1.0, 'OK', 'NG')}</div>
+    <div class="calc-eq-line">${tex(`A_w = ${chk.Aw.toFixed(2)}\\text{ cm}^2,\\; C_v = ${chk.Cv.toFixed(3)},\\quad ${capPrefix}V_n = ${phiV.toFixed(3)} \\times 0.6 F_y A_w C_v = ${phiV.toFixed(3)} \\times 0.6 \\times ${Fy} \\times ${chk.Aw.toFixed(2)} \\times ${chk.Cv.toFixed(3)} = \\mathbf{${chk.Vc.toFixed(0)}\\text{ kgf}}`)}</div>
+    <div class="calc-eq-line">${tex(`\\frac{V_r}{V_c} = \\frac{${absV.toFixed(0)}}{${chk.Vc.toFixed(0)}} = ${chk.rV.toFixed(3)} ${chk.rV <= 1 ? '\\le' : '>'} 1.00`)} ${badge(chk.rV <= 1.0, 'OK', 'NG')}</div>
+    ${
+      chk.rW > 0
+        ? `<div class="calc-eq-line">เอวแปยุบที่จุดรองรับ (Web crippling, AISI S100 G5, ระยะรองรับ ${PURLIN_BEARING} ซม.): ${tex(`\\frac{P}{P_c} = ${chk.rW.toFixed(3)}`)} ${badge(chk.rW <= 1.0, 'OK', 'NG')}</div>`
+        : ''
+    }
   `;
 
   // Interaction H1-1a / H1-1b
   const useH1a = chk.rP >= 0.2;
-  const interEqHTML = useH1a
+  const interEqHTML = cold
+    ? `
+      <div class="calc-eq-line">${tex(`\\text{D/C} = \\frac{P_r}{P_c} + \\frac{M_{rx}}{M_{cx}} + \\frac{M_{ry}}{M_{cy}} = ${chk.rP.toFixed(3)} + ${chk.rMx.toFixed(3)} + ${chk.rMy.toFixed(3)} = \\mathbf{${chk.dcInt.toFixed(3)}} ${chk.dcInt <= 1.0 ? '\\le' : '>'} 1.00 \\quad \\text{(AISI S100 H1)}`)} ${badge(chk.dcInt <= 1.0)}</div>
+    `
+    : useH1a
     ? `
       <div class="calc-eq-line">${tex(`\\text{Since } \\frac{P_r}{P_c} = ${chk.rP.toFixed(3)} \\ge 0.20 \\implies \\text{Use AISC Eq. H1-1a:}`)}</div>
       <div class="calc-eq-line">${tex(`\\text{D/C} = \\frac{P_r}{P_c} + \\frac{8}{9}\\left(\\frac{M_{rx}}{M_{cx}} + \\frac{M_{ry}}{M_{cy}}\\right) = ${chk.rP.toFixed(3)} + \\frac{8}{9}\\left(${chk.rMx.toFixed(3)} + ${chk.rMy.toFixed(3)}\\right) = \\mathbf{${chk.dcInt.toFixed(3)}} ${chk.dcInt <= 1.0 ? '\\le' : '>'} 1.00`)} ${badge(chk.dcInt <= 1.0)}</div>
@@ -196,27 +218,27 @@ function buildGoverningMemberCalcHTML(m: GoverningMemberCardInput): string {
       </div>
 
       <div class="calc-step">
-        <div class="calc-step-label">1) ความชะลูดหน้าตัด (Section Compactness — AISC Table B4.1${sec.isColdFormed ? ' / AISI S100' : ''})</div>
+        <div class="calc-step-label">1) ความชะลูดหน้าตัด (${cold ? 'Local Slenderness — AISI S100 Appendix 1' : 'Section Compactness — AISC Table B4.1'})</div>
         <div class="calc-eq-line">${tex(`\\lambda = \\frac{b}{t} = ${chk.bt.toFixed(1)},\\quad \\lambda_p = ${chk.lp.toFixed(1)},\\quad \\lambda_r = ${chk.lr.toFixed(1)} \\implies \\textbf{${chk.compact}}`)}</div>
       </div>
 
       <div class="calc-step">
-        <div class="calc-step-label">2) กำลังรับแรงตามแนวแกน (Axial Capacity — AISC ${chk.isComp ? 'Ch. E Compression' : 'Ch. D Tension'}, ${tex(`${facSym} = ${phiC.toFixed(2)}`)})</div>
+        <div class="calc-step-label">2) กำลังรับแรงตามแนวแกน (Axial Capacity — ${chk.code} ${chk.isComp ? 'Ch. E Compression' : 'Ch. D Tension'}, ${tex(`${facSym} = ${phiP.toFixed(3)}`)})</div>
         ${axialEqHTML}
       </div>
 
       <div class="calc-step">
-        <div class="calc-step-label">3) กำลังรับโมเมนต์ดัดรวม LTB &amp; Local Buckling (Flexural Strength — AISC Ch. F)</div>
+        <div class="calc-step-label">3) กำลังรับโมเมนต์ดัดรวม LTB &amp; Local Buckling (Flexural Strength — ${chk.code} Ch. F)</div>
         ${flexEqHTML}
       </div>
 
       <div class="calc-step">
-        <div class="calc-step-label">4) กำลังรับแรงเฉือน (Shear Strength — AISC Ch. G)</div>
+        <div class="calc-step-label">4) กำลังรับแรงเฉือน (Shear Strength — ${chk.code} Ch. G)</div>
         ${shearEqHTML}
       </div>
 
       <div class="calc-step">
-        <div class="calc-step-label">5) ตรวจสอบแรงร่วม (Combined Force Interaction — AISC Ch. H) &amp; การแอ่นตัวใช้งาน (SLS)</div>
+        <div class="calc-step-label">5) ตรวจสอบแรงร่วม (Combined Force Interaction — ${chk.code} Ch. H) &amp; การแอ่นตัวใช้งาน (SLS)</div>
         ${interEqHTML}
         ${deflEqHTML}
       </div>
@@ -345,7 +367,7 @@ export function buildSteelFullCalcReportHTML(params: {
             Pu: worst.P,
             Mux: worst.M,
             Muy: 0,
-            Vu: 0,
+            Vu: worst.V,
             chk: worst.chk,
             passAll: worst.pass,
           })
@@ -354,7 +376,11 @@ export function buildSteelFullCalcReportHTML(params: {
     }
   }
 
+  // Directional wind repeats each wind combination; list the cases once instead of printing every product
+  const directional = combos.filter((c) => c.wind);
+  const windCases = isRoof ? ROOF_WIND_CASES : TRUSS_WIND_CASES;
   const comboRows = combos
+    .filter((c) => !c.wind)
     .map(
       (c) => `
       <tr>
@@ -470,7 +496,7 @@ export function buildSteelFullCalcReportHTML(params: {
         <tbody>
           <tr>
             <th style="width:27%;">มาตรฐานออกแบบเหล็ก</th>
-            <td>AISC 360-22 (${esc(inp.method)}) — ตรวจ Compactness (Table B4.1), Axial Buckling (Ch. E), Flexure &amp; LTB (Ch. F), Shear (Ch. G), Combined H1-1a/H1-1b (Ch. H), และ AISI S100 สำหรับแปกัลวาไนซ์ G450</td>
+            <td>AISC 360-22 (${esc(inp.method)}) — ตรวจ Compactness (Table B4.1), Axial Buckling &amp; E7 (Ch. E), Flexure &amp; LTB (Ch. F), Shear (Ch. G), Combined H1-1a/H1-1b (Ch. H) และ AISI S100-16 สำหรับเหล็กขึ้นรูปเย็น (ตัวซี ตัวแซด และ 2C)</td>
           </tr>
           <tr>
             <th>คุณสมบัติเหล็กรูปพรรณ</th>
@@ -492,6 +518,14 @@ export function buildSteelFullCalcReportHTML(params: {
             <th>สมมติฐานจุดรองรับ</th>
             <td>${supportBasis}</td>
           </tr>
+          ${
+            isRoof
+              ? `<tr>
+            <th>สมมติฐานแป</th>
+            <td>ปีกบนยึดกับแผ่นหลังคาตลอดความยาว · sag rod ${roofModel!.inp.sagRods ?? 0} แถวต่อช่วง${(roofModel!.inp.sagRods ?? 0) > 0 ? ' โดยต้องยึดปีกล่างของแปไม่ให้เคลื่อนด้านข้าง' : ''} · แรงลมยกตรวจด้วย${roofModel!.inp.purlinUplift === 'R' ? ' R-factor (AISI S100 I6.2.1 ใช้ได้เมื่อแผ่นและสกรูตรงตามเงื่อนไขของมาตรฐาน)' : ' LTB ของปีกล่างระหว่างจุดยึด'}</td>
+          </tr>`
+              : ''
+          }
           <tr>
             <th>เสถียรภาพ 3D FEM &amp; สรุปผล</th>
             <td>
@@ -527,6 +561,11 @@ export function buildSteelFullCalcReportHTML(params: {
           <tbody>${comboRows}</tbody>
         </table>
       </div>
+      ${
+        directional.length
+          ? `<div class="calc-eq-box"><div class="calc-eq-line">สมการที่มีลมทุกสมการคำนวณซ้ำกับลมแยกผืนตามทิศ ${windCases.length} กรณี (รวม ${directional.length} สมการ): ${windCases.map((w) => `<strong>${esc(w.id)}</strong> ${esc(w.th)}`).join(' · ')} · สัมประสิทธิ์แรงดันภายนอกตาม ASCE 7 Fig. 27.3-1, G = 0.85, GCpi = ±0.18, ความสูงชายคา ${num(inp.eaveH ?? 4)} ม.</div></div>`
+          : ''
+      }
 
       <div class="a4-sec-title">3. สรุปผลการตรวจสอบกำลังชิ้นส่วนวิกฤตแยกตามกลุ่ม (Summary by Structural Group)</div>
       <div class="table-scroll">

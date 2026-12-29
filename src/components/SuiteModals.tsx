@@ -520,7 +520,7 @@ export const MemberInspectorModal: React.FC<{
           <div>
             <strong>{tr(`รายการตรวจสอบชิ้นส่วน ${id}`, `Member Inspection: ${id}`)}</strong>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {secId} · AISC 360-22 ({chk.compact} · LTB = {chk.MnLTBReduction.toFixed(2)})
+              {secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} ม. · Cb {chk.Cb.toFixed(2)} · Mn/Mp {chk.MnLTBReduction.toFixed(2)})
             </div>
           </div>
           <span className={pass ? 'badge-pass' : 'badge-fail'}>D/C {dc.toFixed(2)} {pass ? 'PASS' : 'FAIL'}</span>

@@ -67,3 +67,8 @@ Standard JSON contract for transferring column-head / eave support reactions fro
   }
 }
 ```
+
+`unfactored.windCases` (optional): the same action for each directional wind case (`X+d`, `X+u`, `X−d`, …), present
+when the project uses wind by roof slope. Values are at the input wind pressure `wl`, unfactored. `d` is the case with the
+largest pressure and `u` the case with the largest suction. The `envelope` already includes these cases.
+

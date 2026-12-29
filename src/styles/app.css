@@ -261,6 +261,34 @@ body {
   border-color: var(--fail-border);
 }
 
+.status-badge.busy {
+  opacity: 0.55;
+}
+
+/* Shown over the result while a new one is calculated; the delay keeps quick updates from flickering */
+.busy-chip {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 5px 14px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+  opacity: 0;
+  animation: busy-in 0.15s 0.2s forwards;
+}
+@keyframes busy-in {
+  to { opacity: 1; }
+}
+@media print {
+  .busy-chip { display: none; }
+}
+
 .save-dot {
   width: 6px;
   height: 6px;
@@ -1202,6 +1230,12 @@ th {
   border: 1px solid #cbd5e1;
   padding: 3.5px 5px;
   color: #0f172a;
+}
+
+/* The page has a fixed width: wrap text instead of pushing the last columns (Max D/C, result) off the paper */
+.a4-table th,
+.a4-table td:not(.num) {
+  white-space: normal;
 }
 
 .a4-table-prose th,

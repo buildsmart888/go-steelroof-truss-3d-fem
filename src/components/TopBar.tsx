@@ -53,6 +53,8 @@ interface TopBarProps {
   canRedo: boolean;
   saveState: SaveState;
   status: TopBarStatus;
+  /** A new result is being calculated, so `status` is the previous one */
+  busy: boolean;
   onChangeModule: (mod: 'roof' | 'truss') => void;
   onToggleTheme: () => void;
   onUndo: () => void;
@@ -84,6 +86,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   canRedo,
   saveState,
   status,
+  busy,
   onChangeModule,
   onToggleTheme,
   onUndo,
@@ -116,7 +119,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     <button
       id="btnStatusIssues"
       type="button"
-      className={`status-badge ${status.allOk && status.isStable ? 'pass' : 'fail'}`}
+      aria-busy={busy}
+      className={`status-badge ${busy ? 'busy' : ''} ${status.allOk && status.isStable ? 'pass' : 'fail'}`}
       onClick={onOpenStatusIssues}
       title={tr('คลิกเพื่อดูรายการชิ้นส่วนที่ไม่ผ่านทั้งหมด', 'Click to view all status issues', 'ຄລິກເພື່ອເບິ່ງລາຍການທີ່ບໍ່ຜ່ານ')}
     >
@@ -384,6 +388,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             className={`btn btn-sm ${!status.allOk ? 'btn-primary' : ''}`}
             onClick={onAutoOptimize}
+            disabled={busy}
             title={tr('ปรับขนาดหน้าตัดเหล็กอัตโนมัติให้ผ่านเกณฑ์ AISC 360-22', 'Auto-optimize steel sections to pass AISC 360-22', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}
           >
             <IconAuto /> {tr('ออกแบบอัตโนมัติ', 'Auto-Pass', 'ອອກແບບອັດຕະໂນມັດ')}

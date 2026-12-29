@@ -30,6 +30,8 @@ export const ROOF_LIMITS = {
   ll: LOAD,
   wl: LOAD,
   supportK: { min: 10, max: 100000 },
+  sagRods: { min: 0, max: 2, int: true },
+  eaveH: { min: 2, max: 40 },
 } satisfies Partial<Record<keyof RoofInputs, NumLimit>>;
 
 export const TRUSS_LIMITS = {
@@ -49,6 +51,7 @@ export const TRUSS_LIMITS = {
   ptTop: { min: 0, max: 20000 },
   ptBot: { min: 0, max: 20000 },
   bcBraceM: { min: 0, max: 60 },
+  eaveH: { min: 2, max: 40 },
 } satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
 
 /** Above this many members a solve would freeze the page for several seconds. */
@@ -71,6 +74,11 @@ export const INITIAL_ROOF: RoofInputs = {
   enablePurlin: true,
   purSp: 1.0,
   diagStrut: false,
+  sagRods: 0,
+  purlinUplift: 'lb',
+  windByFace: true,
+  eaveH: 4,
+  terrain: 'urban',
   method: 'LRFD',
   loadCode: 'thai2566',
   steelGrade: 'SS400',
@@ -111,6 +119,9 @@ export const INITIAL_TRUSS: TrussInputs = {
   ptTop: 0,
   ptBot: 0,
   bcBraceM: 3,
+  windByFace: true,
+  eaveH: 4,
+  terrain: 'urban',
   sections: { ...DEFAULT_TRUSS_SECS },
 };
 
@@ -174,6 +185,9 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   out.steelGrade = oneOf(raw.steelGrade, ['SS400', 'A36', 'SS490', 'SM490'] as const, base.steelGrade);
   out.enablePurlin = typeof raw.enablePurlin === 'boolean' ? raw.enablePurlin : base.enablePurlin;
   out.diagStrut = typeof raw.diagStrut === 'boolean' ? raw.diagStrut : base.diagStrut;
+  out.purlinUplift = oneOf(raw.purlinUplift, ['lb', 'R'] as const, 'lb');
+  out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
+  out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_ROOF_SECS, issues);
 
   out.memberOverrides = {};
@@ -227,6 +241,8 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
   out.method = oneOf(raw.method, ['LRFD', 'ASD'] as const, base.method);
   out.loadCode = oneOf(raw.loadCode, ['thai2566', 'aisc', 'both'] as const, base.loadCode);
   out.steelGrade = oneOf(raw.steelGrade, ['SS400', 'A36', 'SS490', 'SM490'] as const, base.steelGrade);
+  out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
+  out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
   return out;
 }

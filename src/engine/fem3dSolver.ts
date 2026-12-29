@@ -1,5 +1,7 @@
 import type {
   Node3D,
+  LoadCombination,
+  MemberForces,
   RoofAnalysisResult,
   RoofElement,
   RoofElementResult,
@@ -8,11 +10,13 @@ import type {
   StabilityReport,
 } from '../types/steel';
 import type { ForceAction3D, RoofReactionsV1, SupportReactionExport } from '../types/roofReactions';
-import { checkAISC360 } from './aisc360';
+import { checkAISC360, momentGradient, type MemberCheckContext } from './aisc360';
 import { getDisplayCases, getLoadCombinations } from './loadCombinations';
 import { buildRoofModel, type RoofModel } from './roofGeometry';
 import { DEFAULT_SUPPORT_K, heldDirections } from './roofSupports';
+import { sectionProps } from './sectionProps';
 import { SEC_MAP, STEEL_GRADES } from './sections';
+import { netCoefficient, ROOF_WIND_CASES, UNIFORM_PRESSURE, UNIFORM_SUCTION } from './wind';
 import { APP_VERSION } from '../version';
 
 export { buildRoofModel, type RoofModel };
@@ -142,6 +146,8 @@ function choleskyLDLT(
     if (!isFixed[i] && sky[skyDiag[i]] > maxDiag) maxDiag = sky[skyDiag[i]];
   }
   const minPiv = maxDiag * 1e-10;
+  // Judged against each DOF's own stiffness: open sections have a real but very small torsional stiffness
+  const own = Float64Array.from({ length: n }, (_, i) => sky[skyDiag[i]]);
   let singularDofCount = 0;
   let minPivotRatio = 1.0;
 
@@ -163,9 +169,9 @@ function choleskyLDLT(
       diag -= ljk * ljk * D[k];
     }
     if (!isFixed[j]) {
-      const ratio = diag / maxDiag;
+      const ratio = diag / own[j];
       if (ratio < minPivotRatio) minPivotRatio = ratio;
-      if (!Number.isFinite(diag) || diag < minPiv) {
+      if (!Number.isFinite(diag) || ratio < 1e-9) {
         singularDofCount++;
         diag = minPiv;
       }
@@ -215,8 +221,9 @@ function solveLDLT(
 export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   const { nodes, elems, inp, supports } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
-  const combos = getLoadCombinations(inp.method, inp.loadCode);
-  const displayCases = getDisplayCases(combos);
+  const windCases = inp.windByFace === false ? [] : ROOF_WIND_CASES;
+  const combos = getLoadCombinations(inp.method, inp.loadCode, windCases);
+  const displayCases = getDisplayCases(combos, windCases);
   const E_kgm2 = grade.E * 1e4;
   const G_kgm2 = 7.8e5 * 1e4;
   const nNodes = nodes.length;
@@ -255,11 +262,17 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     if (s.fixRz) isFixed[base + 5] = 1;
   });
 
-  const loadVectors = {
-    DL: new Float64Array(nDOF),
-    Lr: new Float64Array(nDOF),
-    Wp: new Float64Array(nDOF),
-    Wm: new Float64Array(nDOF),
+  // Mean roof height over the plan dimension along the wind (h/L)
+  const rise = Math.max(...nodes.map((n) => n.z)) - Math.min(...nodes.map((n) => n.z));
+  const meanHeight = (inp.eaveH ?? 4) + rise / 2;
+  const hOverL = (dir: [number, number]) => meanHeight / Math.max(1, dir[0] !== 0 ? spanX : spanY);
+
+  // One solution per unit case; every combination is a sum of them
+  const unitIds = ['DL', 'Lr', 'Wp', 'Wm', ...windCases.map((c) => c.id)];
+  const unitLoads = unitIds.map(() => new Float64Array(nDOF));
+  const unitFactors = (lc: LoadCombination): Array<[number, number]> => {
+    const wind = lc.wind ? unitIds.indexOf(lc.wind) : lc.W >= 0 ? 2 : 3;
+    return ([[0, lc.D], [1, lc.Lr], [wind, Math.abs(lc.W)]] as Array<[number, number]>).filter(([, f]) => f !== 0);
   };
 
   const elemMeta = elems.map((e) => {
@@ -270,7 +283,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     const A = sec.A * 1e-4;
     const Iy = sec.Ix * 1e-8;
     const Iz = sec.Iy * 1e-8;
-    const J = Math.max((Iy + Iz) * 0.25, 1e-9);
+    const J = sectionProps(sec).J * 1e-8;
     const isPurlin = e.group === 'purlin';
     const kLoc = isPurlin
       ? (() => {
@@ -293,8 +306,8 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     const qDL = -(sec.w + (inp.dlRoof + inp.dlCeil) * trib); // global vertical kg/m
     const qLr = -(inp.ll * trib * cosSlope);                  // global vertical kg/m (horizontal projection)
     // Normal wind pressure acting perpendicular to roof surface
-    const qWpNormal = -(inp.wl * 0.6 * trib);  // downward normal pressure
-    const qWmNormal = +(inp.wl * 0.85 * trib); // upward normal suction (uplift)
+    const qWpNormal = -(inp.wl * UNIFORM_PRESSURE * trib);  // downward normal pressure
+    const qWmNormal = +(inp.wl * UNIFORM_SUCTION * trib); // upward normal suction (uplift)
 
     const buildFEFromLocal = (qx: number, qy: number, qz: number) => {
       const L = fr.L;
@@ -317,30 +330,33 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       return { qx, qy, qz, feLoc, feG };
     };
 
-    const feDL = buildFEFromLocal(qDL * fr.ex[2], qDL * fr.ey[2], qDL * fr.ez[2]);
-    const feLr = buildFEFromLocal(qLr * fr.ex[2], qLr * fr.ey[2], qLr * fr.ez[2]);
-    // Wind acts along true roofNormal (if provided on horizontal purlins) or member local ez
-    const wn = e.roofNormal;
+    const vertical = (q: number) => buildFEFromLocal(q * fr.ex[2], q * fr.ey[2], q * fr.ez[2]);
+    // Wind acts along the roof normal (known for purlins, eaves and ridges) or the member's own depth axis
+    const normals = e.roofNormal ? [e.roofNormal] : e.windNormals ?? [fr.ez];
     const dot = (a: [number, number, number], b: [number, number, number]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const feWp = wn
-      ? buildFEFromLocal(qWpNormal * dot(wn, fr.ex), qWpNormal * dot(wn, fr.ey), qWpNormal * dot(wn, fr.ez))
-      : buildFEFromLocal(0, 0, qWpNormal);
-    const feWm = wn
-      ? buildFEFromLocal(qWmNormal * dot(wn, fr.ex), qWmNormal * dot(wn, fr.ey), qWmNormal * dot(wn, fr.ez))
-      : buildFEFromLocal(0, 0, qWmNormal);
+    /** Load along each normal, where `q` gives the load per metre of the whole strip (positive outwards) */
+    const normal = (q: (n: [number, number, number]) => number) => {
+      const f: [number, number, number] = [0, 0, 0];
+      normals.forEach((n) => n.forEach((c, k) => (f[k] += (q(n) * c) / normals.length)));
+      return buildFEFromLocal(dot(f, fr.ex), dot(f, fr.ey), dot(f, fr.ez));
+    };
+    const units = [
+      vertical(qDL),
+      vertical(qLr),
+      normal(() => qWpNormal),
+      normal(() => qWmNormal),
+      ...windCases.map((c) => normal((n) => (trib > 0 ? -inp.wl * trib * netCoefficient(n, c, hOverL(c.dir)) : 0))),
+    ];
 
     const map = [
       ...[0, 1, 2, 3, 4, 5].map((k) => pos[e.n1] * 6 + k),
       ...[0, 1, 2, 3, 4, 5].map((k) => pos[e.n2] * 6 + k),
     ];
-    for (let i = 0; i < 12; i++) {
-      loadVectors.DL[map[i]] += feDL.feG[i];
-      loadVectors.Lr[map[i]] += feLr.feG[i];
-      loadVectors.Wp[map[i]] += feWp.feG[i];
-      loadVectors.Wm[map[i]] += feWm.feG[i];
-    }
+    units.forEach((u, c) => {
+      for (let i = 0; i < 12; i++) unitLoads[c][map[i]] += u.feG[i];
+    });
 
-    return { e, sec, fr, Iy, kLoc, kG, T, map, feDL, feLr, feWp, feWm };
+    return { e, sec, fr, Iy, kLoc, kG, T, map, units };
   });
 
   // Compute Skyline profile
@@ -407,116 +423,167 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     warnings,
   };
 
+  // ── Unit solutions ────────────────────────────────────────────────────────────────────────────
+  const unitDisp = unitLoads.map((F) => {
+    for (let i = 0; i < nDOF; i++) if (isFixed[i]) F[i] = 0;
+    return solveLDLT(nDOF, colHt, skyDiag, sky, fact.D, F);
+  });
+  /** Local end forces of element i in unit case c, at offset (i·cases + c)·12 */
+  const nUnits = unitIds.length;
+  const endForces = new Float64Array(elems.length * nUnits * 12);
+  const unitReactions = unitIds.map(() => new Float64Array(nDOF));
+  const dG = new Float64Array(12);
+  const dL = new Float64Array(12);
+  elemMeta.forEach(({ kLoc, T, map, units }, idx) => {
+    units.forEach((unit, c) => {
+      const u = unitDisp[c];
+      for (let i = 0; i < 12; i++) dG[i] = u[map[i]];
+      // T is block diagonal, three by three
+      for (let i = 0; i < 12; i++) {
+        const o = i - (i % 3);
+        dL[i] = T[i][o] * dG[o] + T[i][o + 1] * dG[o + 1] + T[i][o + 2] * dG[o + 2];
+      }
+      const at = (idx * nUnits + c) * 12;
+      for (let i = 0; i < 12; i++) {
+        let s = unit.feLoc[i];
+        for (let k = 0; k < 12; k++) if (kLoc[i][k] !== 0) s += kLoc[i][k] * dL[k];
+        endForces[at + i] = Number.isFinite(s) ? s : 0;
+      }
+      const r = unitReactions[c];
+      for (let i = 0; i < 12; i++) {
+        const o = i - (i % 3);
+        r[map[i]] += T[o][i] * endForces[at + o] + T[o + 1][i] * endForces[at + o + 1] + T[o + 2][i] * endForces[at + o + 2];
+      }
+    });
+  });
+
+  // ── Combinations ──────────────────────────────────────────────────────────────────────────────
   const dispByCase: Record<string, Float64Array> = {};
   const reactionsByCase: Record<string, Record<string, { Rx: number; Ry: number; Rz: number }>> = {};
-  const elemForcesByCase: Array<Record<string, { Pu: number; Mux: number; Muy: number; Vu: number; M1: number; M2: number; chk?: ReturnType<typeof checkAISC360> }>> = elemMeta.map(() => ({}));
+  const elemForcesByCase: Array<Record<string, MemberForces>> = elems.map(() => ({}));
   const bmdByCase: Record<string, number[][]> = {};
+  const chains = memberChains(model);
+  const sagRods = Math.min(2, Math.max(0, Math.round(inp.sagRods ?? 0)));
 
   displayCases.forEach((lc) => {
-    const F = new Float64Array(nDOF);
-    for (let i = 0; i < nDOF; i++) {
-      if (isFixed[i]) {
-        F[i] = 0;
-        continue;
-      }
-      const fw = lc.W >= 0 ? loadVectors.Wp[i] * lc.W : loadVectors.Wm[i] * Math.abs(lc.W);
-      F[i] = loadVectors.DL[i] * lc.D + loadVectors.Lr[i] * lc.Lr + fw;
-    }
-    const u = solveLDLT(nDOF, colHt, skyDiag, sky, fact.D, F);
+    const parts = unitFactors(lc);
     const uByNode = new Float64Array(nDOF);
-    for (let nd = 0; nd < nNodes; nd++) {
-      for (let k = 0; k < 6; k++) uByNode[nd * 6 + k] = u[pos[nd] * 6 + k];
-    }
-    dispByCase[lc.id] = uByNode;
-
     const rGlobal = new Float64Array(nDOF);
-    const bmdArr: number[][] = [];
-
-    elemMeta.forEach((em, idx) => {
-      const { e, fr, kLoc, T, map, feDL, feLr, feWp, feWm } = em;
-      const dG = new Float64Array(12);
-      for (let i = 0; i < 12; i++) dG[i] = u[map[i]];
-      const dL = new Float64Array(12);
-      for (let i = 0; i < 12; i++) {
-        let s = 0;
-        for (let k = 0; k < 12; k++) if (T[i][k] !== 0) s += T[i][k] * dG[k];
-        dL[i] = s;
-      }
-
-      const fwMult = lc.W >= 0 ? lc.W : Math.abs(lc.W);
-      const feW = lc.W >= 0 ? feWp : feWm;
-      const qzComb = feDL.qz * lc.D + feLr.qz * lc.Lr + feW.qz * fwMult;
-      const qyComb = feDL.qy * lc.D + feLr.qy * lc.Lr + feW.qy * fwMult;
-
-      const fL = new Float64Array(12);
-      for (let i = 0; i < 12; i++) {
-        let s = feDL.feLoc[i] * lc.D + feLr.feLoc[i] * lc.Lr + feW.feLoc[i] * fwMult;
-        for (let k = 0; k < 12; k++) if (kLoc[i][k] !== 0) s += kLoc[i][k] * dL[k];
-        fL[i] = Number.isFinite(s) ? s : 0;
-      }
-
-      for (let i = 0; i < 12; i++) {
-        let s = 0;
-        for (let k = 0; k < 12; k++) if (T[k][i] !== 0) s += T[k][i] * fL[k];
-        rGlobal[map[i]] += s;
-      }
-
-      const L = fr.L;
-      // Internal sagging moment from end forces on the member: M(x) = M1 + V1·x + ½·qz·x²
-      const M1 = fL[4];
-      const M2 = -fL[10];
-      const V1 = fL[2];
-      let maxAbsM = Math.max(Math.abs(M1), Math.abs(M2));
-      const ptsM: number[] = [];
-      const segs = 6;
-      for (let s = 0; s <= segs; s++) {
-        const x = (L * s) / segs;
-        const mx = M1 + V1 * x + 0.5 * qzComb * x * x;
-        if (Math.abs(mx) > maxAbsM) maxAbsM = Math.abs(mx);
-        ptsM.push(Number.isFinite(mx) ? mx : 0);
-      }
-      const xPeak = Math.abs(qzComb) > 1e-12 ? -V1 / qzComb : -1;
-      if (xPeak > 0 && xPeak < L) {
-        maxAbsM = Math.max(maxAbsM, Math.abs(M1 + V1 * xPeak + 0.5 * qzComb * xPeak * xPeak));
-      }
-      bmdArr.push(ptsM);
-
-      let Muy = Math.max(Math.abs(fL[5]), Math.abs(fL[11]));
-      if (e.group === 'purlin') {
-        // Simple span between rafters, no sag rods: in-plane gravity component bends the weak axis
-        Muy = (Math.abs(qyComb) * L * L) / 8;
-      }
-      const Pu = -fL[0];
-      const Vu = Math.max(Math.abs(fL[2]), Math.abs(fL[8]), Math.abs(fL[1]), Math.abs(fL[7]));
-      elemForcesByCase[idx][lc.id] = {
-        Pu: Number.isFinite(Pu) ? Pu : 0,
-        Mux: Number.isFinite(maxAbsM) ? maxAbsM : 0,
-        Muy: Number.isFinite(Muy) ? Muy : 0,
-        Vu: Number.isFinite(Vu) ? Vu : 0,
-        M1,
-        M2,
-      };
+    parts.forEach(([c, f]) => {
+      const u = unitDisp[c];
+      const r = unitReactions[c];
+      for (let nd = 0; nd < nNodes; nd++) for (let k = 0; k < 6; k++) uByNode[nd * 6 + k] += f * u[pos[nd] * 6 + k];
+      for (let i = 0; i < nDOF; i++) rGlobal[i] += f * r[i];
     });
-    bmdByCase[lc.id] = bmdArr;
-
+    dispByCase[lc.id] = uByNode;
     const supR: Record<string, { Rx: number; Ry: number; Rz: number }> = {};
     supports.forEach((s) => {
       const b = pos[s.nodeId] * 6;
       supR[s.id] = { Rx: rGlobal[b], Ry: rGlobal[b + 1], Rz: rGlobal[b + 2] };
     });
     reactionsByCase[lc.id] = supR;
+
+    const bmdArr: number[][] = [];
+    // Bending of every element as M(x) = M1 + V1·x + ½·qz·x², sagging positive
+    const M1s = new Float64Array(elems.length);
+    const V1s = new Float64Array(elems.length);
+    const qzs = new Float64Array(elems.length);
+    const fL = new Float64Array(12);
+    const mAt = (i: number, x: number) => M1s[i] + V1s[i] * x + 0.5 * qzs[i] * x * x;
+
+    elemMeta.forEach(({ e, fr, units }, idx) => {
+      fL.fill(0);
+      let qz = 0;
+      let qy = 0;
+      parts.forEach(([c, f]) => {
+        const at = (idx * nUnits + c) * 12;
+        for (let i = 0; i < 12; i++) fL[i] += f * endForces[at + i];
+        qz += f * units[c].qz;
+        qy += f * units[c].qy;
+      });
+      const L = fr.L;
+      const M1 = fL[4];
+      const M2 = -fL[10];
+      M1s[idx] = M1;
+      V1s[idx] = fL[2];
+      qzs[idx] = qz;
+      let hi = Math.max(0, M1, M2);
+      let lo = Math.min(0, M1, M2);
+      const ptsM: number[] = [];
+      for (let s = 0; s <= 6; s++) {
+        const m = mAt(idx, (L * s) / 6);
+        hi = Math.max(hi, m);
+        lo = Math.min(lo, m);
+        ptsM.push(m);
+      }
+      const xPeak = Math.abs(qz) > 1e-12 ? -fL[2] / qz : -1;
+      if (xPeak > 0 && xPeak < L) {
+        const m = mAt(idx, xPeak);
+        hi = Math.max(hi, m);
+        lo = Math.min(lo, m);
+      }
+      bmdArr.push(ptsM);
+
+      const isPurlin = e.group === 'purlin';
+      // In-plane load bends a purlin about its weak axis between rafters, or between the sag rods:
+      // simple span wL²/8, two spans wL²/32, three spans wL²/90
+      const Muy = isPurlin
+        ? Math.abs(qy) * L * L * [1 / 8, 1 / 32, 1 / 90][sagRods]
+        : Math.max(Math.abs(fL[5]), Math.abs(fL[11]));
+      elemForcesByCase[idx][lc.id] = {
+        Pu: -fL[0],
+        Mux: Math.max(hi, -lo),
+        Muy,
+        Vu: Math.max(Math.abs(fL[2]), Math.abs(fL[8]), Math.abs(fL[1]), Math.abs(fL[7])),
+        M1,
+        M2,
+        Mpos: hi,
+        Mneg: -lo,
+        CbPos: 1,
+        CbNeg: isPurlin ? [1.14, 1.3, 1.01][sagRods] : 1,
+        uplift: isPurlin && qz > 0,
+      };
+    });
+    bmdByCase[lc.id] = bmdArr;
+
+    if (!lc.isStrength) return;
+    // Moment gradient factor where the unbraced length is one element (purlin to purlin) or a whole member
+    const same = (a: number, b: number) => Math.abs(a - b) < 0.02 * b;
+    chains.forEach((ch) => {
+      if (elems[ch.elems[0]].group === 'purlin' || elems[ch.elems[0]].isOverhang) return;
+      const along = (x: number) => {
+        let k = 0;
+        while (k < ch.elems.length - 1 && x > ch.stations[k + 1]) k++;
+        const i = ch.elems[k];
+        const s = x - ch.stations[k];
+        return mAt(i, elems[i].n1 === ch.nodes[k] ? s : elems[i].L - s);
+      };
+      const span = ch.stations[ch.stations.length - 1];
+      const peak = Math.max(...ch.elems.map((i) => elemForcesByCase[i][lc.id].Mux));
+      const whole = momentGradient(peak, along(span / 4), along(span / 2), along((3 * span) / 4));
+      ch.elems.forEach((i) => {
+        const e = elems[i];
+        const f = elemForcesByCase[i][lc.id];
+        const Cb = (lb: number) =>
+          same(lb, e.L) ? momentGradient(f.Mux, mAt(i, e.L / 4), mAt(i, e.L / 2), mAt(i, (3 * e.L) / 4)) : same(lb, span) ? whole : 1;
+        const top = e.unbracedLbM ?? e.designSpan ?? e.L;
+        f.CbPos = Cb(top);
+        f.CbNeg = Cb(e.lbBottomM ?? top);
+      });
+    });
   });
 
   // Service deflection per physical member, then envelope of strength checks
   const slsDisp = dispByCase['SLS'] || dispByCase[combos[0].id];
   const deflections = computeMemberDeflections(
     model,
+    chains,
     slsDisp,
     elemMeta.map((em) => ({
       ez: em.fr.ez,
       T: em.T,
       EI: E_kgm2 * em.Iy,
-      qz: em.feDL.qz + em.feLr.qz,
+      qz: em.units[0].qz + em.units[1].qz,
     }))
   );
   let maxDC = 0;
@@ -525,7 +592,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   const elemResults: RoofElementResult[] = elemMeta.map((em, idx) => {
     const { sec } = em;
     const { deflM, spanM } = deflections[idx];
-    const e: RoofElement = { ...em.e, deflSpanM: spanM };
+    const e: RoofElement & MemberCheckContext = { ...em.e, deflSpanM: spanM, upliftByR: inp.purlinUplift === 'R' };
     totalWeightKg += sec.w * e.L;
 
     let bestDC = -1;
@@ -547,11 +614,6 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
           bestChk = chk;
         }
       });
-
-    displayCases.forEach((dcObj) => {
-      const f = elemForcesByCase[idx][dcObj.id];
-      elemForcesByCase[idx][dcObj.id].chk = checkAISC360(e, sec, f, grade, inp.method, deflM);
-    });
 
     return {
       ...e,
@@ -580,26 +642,15 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   };
 }
 
-interface DeflectionElementData {
-  ez: [number, number, number];
-  T: Float64Array[];
-  EI: number;
-  qz: number;
+/** Collinear elements of one group between real points of support, in order along the member */
+interface MemberChain {
+  elems: number[];
+  nodes: number[];
+  /** Distance of each node from the first one (m) */
+  stations: number[];
 }
 
-/**
- * Service deflection of each physical member.
- * Collinear FEM segments of the same group are chained between real points of support (column heads, and king posts
- * for the ridge), and the largest displacement from the straight chord of that span is reported for all its segments.
- * Overhangs report tip displacement relative to the root; purlins are simple spans between rafters.
- */
-function computeMemberDeflections(
-  model: RoofModel,
-  u: Float64Array,
-  data: DeflectionElementData[]
-): Array<{ deflM: number; spanM: number }> {
-  const { nodes, elems, supports } = model;
-  const out: Array<{ deflM: number; spanM: number }> = elems.map((e) => ({ deflM: 0, spanM: e.L }));
+function memberChains({ nodes, elems, supports }: RoofModel): MemberChain[] {
   const byNode: number[][] = nodes.map(() => []);
   elems.forEach((e, i) => {
     byNode[e.n1].push(i);
@@ -636,23 +687,51 @@ function computeMemberDeflections(
     return steps;
   };
 
+  const chains: MemberChain[] = [];
   elems.forEach((e, i) => {
     if (visited[i]) return;
     visited[i] = 1;
-    const dat = data[i];
+    const isPurlin = e.group === 'purlin';
+    const fwd = isPurlin ? [] : walk(i, e.n1, e.n2);
+    const back = isPurlin ? [] : walk(i, e.n2, e.n1);
+    const list = [...back.map(([j]) => j).reverse(), i, ...fwd.map(([j]) => j)];
+    const stations = [0];
+    list.forEach((j) => stations.push(stations[stations.length - 1] + elems[j].L));
+    chains.push({ elems: list, nodes: [...back.map(([, n]) => n).reverse(), e.n1, e.n2, ...fwd.map(([, n]) => n)], stations });
+  });
+  return chains;
+}
+
+interface DeflectionElementData {
+  ez: [number, number, number];
+  T: Float64Array[];
+  EI: number;
+  qz: number;
+}
+
+/**
+ * Service deflection of each physical member.
+ * Collinear FEM segments of the same group are chained between real points of support (column heads, and king posts
+ * for the ridge), and the largest displacement from the straight chord of that span is reported for all its segments.
+ * Overhangs report tip displacement relative to the root; purlins are simple spans between rafters.
+ */
+function computeMemberDeflections(
+  model: RoofModel,
+  chains: MemberChain[],
+  u: Float64Array,
+  data: DeflectionElementData[]
+): Array<{ deflM: number; spanM: number }> {
+  const { elems } = model;
+  const out: Array<{ deflM: number; spanM: number }> = elems.map((e) => ({ deflM: 0, spanM: e.L }));
+  chains.forEach(({ elems: chainElems, nodes: chainNodes, stations }) => {
+    const i = chainElems[0];
+    const e = elems[i];
     if (e.group === 'purlin') {
-      out[i] = { deflM: Math.abs((5 * dat.qz * Math.pow(e.L, 4)) / (384 * dat.EI)), spanM: e.L };
+      out[i] = { deflM: Math.abs((5 * data[i].qz * Math.pow(e.L, 4)) / (384 * data[i].EI)), spanM: e.L };
       return;
     }
-    const fwd = walk(i, e.n1, e.n2);
-    const back = walk(i, e.n2, e.n1);
-    const chainNodes = [...back.map(([, n]) => n).reverse(), e.n1, e.n2, ...fwd.map(([, n]) => n)];
-    const chainElems = [...back.map(([j]) => j).reverse(), i, ...fwd.map(([j]) => j)];
-
-    const ez = dat.ez;
+    const ez = data[i].ez;
     const disp = (n: number) => u[n * 6] * ez[0] + u[n * 6 + 1] * ez[1] + u[n * 6 + 2] * ez[2];
-    const stations = [0];
-    chainElems.forEach((j) => stations.push(stations[stations.length - 1] + elems[j].L));
     const span = stations[stations.length - 1];
     const first = chainNodes[0];
     const last = chainNodes[chainNodes.length - 1];
@@ -706,6 +785,7 @@ export function exportRoofReactionsV1(
   });
 
   const strengthCombos = result.combos.filter((c) => c.isStrength);
+  const directional = result.displayCases.filter((c) => c.wind === c.id).map((c) => c.id);
   let totalServiceDownKgf = 0;
 
   const ox = inp.planOrigin?.x ?? 0;
@@ -738,7 +818,7 @@ export function exportRoofReactionsV1(
       y: Number(((s.srcY ?? s.y) + oy).toFixed(4)),
       z: Number(s.z.toFixed(4)),
       restraint: s.type ?? 'pin',
-      unfactored: { DL: dl, Lr: lr, Wp: wp, Wm: wm },
+      unfactored: { DL: dl, Lr: lr, Wp: wp, Wm: wm, ...(directional.length && { windCases: Object.fromEntries(directional.map((c) => [c, toAction(result.reactionsByCase[c]?.[s.id])])) }) },
       envelope: {
         serviceDownKgf: sls.fzDownKgf,
         maxFactoredDownKgf: Number((maxDown === -Infinity ? 0 : maxDown).toFixed(2)),
