@@ -1,5 +1,6 @@
-import type { RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
+import type { BaseInputs, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
+import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
 import { DEFAULT_SUPPORT_K } from './roofSupports';
 import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SEC_MAP } from './sections';
@@ -172,6 +173,17 @@ function readSections<T extends Record<string, string>>(raw: unknown, base: T, i
   return out as T;
 }
 
+function readBase(rawIn: unknown, issues: string[]): BaseInputs | undefined {
+  if (rawIn === undefined || rawIn === null) return undefined;
+  const raw = asObj(rawIn);
+  const out = readNumbers(raw, DEFAULT_BASE, BASE_LIMITS, issues);
+  out.boltD = ([12, 16, 20, 24, 30] as const).find((d) => d === toNum(raw.boltD)) ?? DEFAULT_BASE.boltD;
+  out.nBolts = toNum(raw.nBolts) === 2 ? 2 : 4;
+  out.boltGrade = oneOf(raw.boltGrade, ['SS400', '8.8'] as const, 'SS400');
+  out.anchorReinf = raw.anchorReinf === true;
+  return out;
+}
+
 export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofInputs {
   const raw = asObj(rawIn);
   const base = INITIAL_ROOF;
@@ -189,6 +201,7 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_ROOF_SECS, issues);
+  out.base = readBase(raw.base, issues);
 
   out.memberOverrides = {};
   for (const [id, sec] of Object.entries(asObj(raw.memberOverrides))) {
@@ -244,6 +257,7 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
+  out.base = readBase(raw.base, issues);
   return out;
 }
 

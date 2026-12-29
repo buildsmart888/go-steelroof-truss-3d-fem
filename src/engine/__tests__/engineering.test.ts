@@ -194,19 +194,38 @@ describe('DXF & BOQ Exporters Verification', () => {
     expect(trussDxf).toContain('RL=');
   });
 
-  it('computes BOQ with 7% cutting waste, 6m bar count, and valid CSV output', async () => {
+  it('cuts every piece from 6 m bars and writes valid CSV', async () => {
     const { computeRoofBOQ, buildBoqCSV } = await import('../boqEngine');
     const roofModel = buildRoofModel(BASE_ROOF_INPUT);
     const roofRes = solve3DFEM(roofModel);
-    const boq = computeRoofBOQ(roofRes);
+    const boq = computeRoofBOQ(roofModel, roofRes);
 
     expect(boq.rows.length).toBeGreaterThan(0);
-    expect(boq.totalWithWasteM).toBeCloseTo(boq.totalNetLengthM * 1.07, 2);
+    // Nothing is lost or added: pieces add up to the model, and to the cutting plan
+    expect(boq.totalNetLengthM).toBeCloseTo(roofRes.elemResults.reduce((s, e) => s + e.L, 0), 6);
+    boq.rows.forEach((r) => {
+      expect(r.plan.reduce((s, p) => s + p.count * p.cuts.reduce((a, c) => a + c, 0), 0)).toBeCloseTo(r.netLengthM, 6);
+      r.plan.forEach((p) => expect(p.cuts.reduce((a, c) => a + c, 0)).toBeLessThanOrEqual(6 + 1e-5));
+      expect(r.estCostThb).toBeCloseTo(r.bars6m * 6 * r.sec.w * r.sec.priceKg, 6);
+    });
     expect(boq.totalBars6m).toBeGreaterThan(0);
 
     const csv = buildBoqCSV(boq);
-    expect(csv).toContain('Section,Groups,NetLength_m');
+    expect(csv).toContain('Section,Groups,Pieces,NetLength_m,Bars6m');
     expect(csv).toContain('"TOTAL"');
+  });
+
+  it('counts bars by piece: four 3.5 m rafters need four bars, not three', async () => {
+    const { cutBars, splitRun, computeTrussBOQ } = await import('../boqEngine');
+    expect(cutBars([3.5, 3.5, 3.5, 3.5])).toEqual([{ count: 4, cuts: [3.5] }]);
+    expect(cutBars([2, 4, 2, 4])).toEqual([{ count: 2, cuts: [4, 2] }]);
+    // A 12 m eave on columns every 4 m is joined over the columns, a 14 m rafter wherever the bar ends
+    expect(splitRun({ stations: [0, 4, 8, 12], joints: [true, true, true, true] })).toEqual({ pieces: [4, 4, 4], splices: 0 });
+    expect(splitRun({ stations: [0, 14], joints: [false, false] })).toEqual({ pieces: [6, 6, 2], splices: 2 });
+    const tm = buildTrussModel(BASE_TRUSS_INPUT);
+    const tr = solve2DTruss(tm);
+    const boq = computeTrussBOQ(tm, tr);
+    expect(boq.totalNetLengthM).toBeCloseTo(tr.memberResults.reduce((s, m) => s + m.L, 0) * tm.inp.nBays, 6);
   });
 
   it('imports buildsmart.rc-columns.v1 and exports reactions back at exact RC world coordinates', async () => {

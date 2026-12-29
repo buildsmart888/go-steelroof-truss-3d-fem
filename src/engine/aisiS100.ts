@@ -19,7 +19,7 @@ export const AISI_FACTORS = {
   W: { phi: 0.85, omega: 1.75 },
 } as const;
 
-const flats = (sec: SteelSection) => {
+export const flats = (sec: SteelSection) => {
   const t = sec.t / 10;
   const half = sec.type === '2C' ? sec.b / 20 : sec.b / 10;
   return { t, h: sec.d / 10 - 4 * t, w: half - 4 * t, D: (sec.c ?? 0) / 10, lip: Math.max(0, (sec.c ?? 0) / 10 - 2 * t) };
@@ -32,20 +32,20 @@ export function effWidth(w: number, t: number, k: number, f: number, E: number):
   return lam <= 0.673 ? w : (w * (1 - 0.22 / lam)) / lam;
 }
 
-/** Flange with a simple lip in uniform compression (S100 App. 1.3). Returns effective flange and lip widths. */
-function lippedFlange(sec: SteelSection, f: number, E: number): { b: number; ds: number } {
+/** Flange with a simple lip in uniform compression (S100 App. 1.3): effective flange and lip widths, and the flange plate coefficient. */
+export function lippedFlange(sec: SteelSection, f: number, E: number): { b: number; ds: number; k: number; RI: number } {
   const { t, w, D, lip } = flats(sec);
   const dsFull = effWidth(lip, t, 0.43, f, E);
-  if (sec.type === '2C') return { b: effWidth(w, t, 4, f, E), ds: dsFull };
+  if (sec.type === '2C') return { b: effWidth(w, t, 4, f, E), ds: dsFull, k: 4, RI: 1 };
   const S = 1.28 * Math.sqrt(E / f);
   const wt = w / t;
-  if (wt <= 0.328 * S) return { b: w, ds: dsFull };
+  if (wt <= 0.328 * S) return { b: w, ds: dsFull, k: 4, RI: 1 };
   const Ia = Math.min(399 * t ** 4 * (wt / S - 0.328) ** 3, t ** 4 * ((115 * wt) / S + 5));
   const RI = Math.min(1, (lip ** 3 * t) / 12 / Ia);
   const n = Math.max(1 / 3, 0.582 - wt / (4 * S));
   const Dw = D / w;
   const k = Math.min(4, (Dw <= 0.25 ? 3.57 : 4.82 - 5 * Math.min(Dw, 0.8)) * RI ** n + 0.43);
-  return { b: effWidth(w, t, k, f, E), ds: dsFull * RI };
+  return { b: effWidth(w, t, k, f, E), ds: dsFull * RI, k, RI };
 }
 
 /** Effective area at uniform stress f */
@@ -57,14 +57,30 @@ export function effectiveArea(sec: SteelSection, f: number, E: number): number {
   return Math.max(0.2 * sec.A, sec.A - parts * lost * t);
 }
 
-/** Effective section modulus about the strong axis with the extreme compression fibre at stress f */
-export function effectiveSx(sec: SteelSection, f: number, E: number): number {
+/** Effective section about the strong axis with the extreme compression fibre at stress f */
+export interface EffectiveBending {
+  Se: number;
+  /** Shift of the neutral axis from mid-depth towards the tension flange (cm) */
+  yBar: number;
+  /** Effective widths of the flange, lip, and the two parts of the compressed web (cm) */
+  b: number;
+  ds: number;
+  b1: number;
+  b2: number;
+  /** Area and second moment about mid-depth of the parts left out */
+  goneA: number;
+  goneI: number;
+}
+
+export const effectiveSx = (sec: SteelSection, f: number, E: number): number => effectiveBending(sec, f, E).Se;
+
+export function effectiveBending(sec: SteelSection, f: number, E: number): EffectiveBending {
   const { t, h, w, lip } = flats(sec);
   const parts = sec.type === '2C' ? 2 : 1;
   const c = sec.d / 20;
   const fl = lippedFlange(sec, f, E);
   let yBar = 0; // shift of the neutral axis from mid-depth, positive towards the tension flange
-  let Se = sec.Sx;
+  let out: EffectiveBending = { Se: sec.Sx, yBar: 0, b: fl.b, ds: fl.ds, b1: 0, b2: 0, goneA: 0, goneI: 0 };
   for (let i = 0; i < 12; i++) {
     const yc = c + yBar; // compression fibre to neutral axis
     const top = yc - 2 * t; // compressed part of the flat web
@@ -81,14 +97,16 @@ export function effectiveSx(sec: SteelSection, f: number, E: number): number {
     ];
     const hole = Math.max(0, top - b1 - b2);
     gone.push([parts * hole * t, c - 2 * t - b1 - hole / 2, (parts * t * hole ** 3) / 12]);
-    const Ae = sec.A - gone.reduce((s, g) => s + g[0], 0);
+    const goneA = gone.reduce((s, g) => s + g[0], 0);
+    const goneI = gone.reduce((s, g) => s + g[2] + g[0] * g[1] ** 2, 0);
+    const Ae = sec.A - goneA;
     const next = gone.reduce((s, g) => s + g[0] * g[1], 0) / Ae;
-    const Ie = sec.Ix - gone.reduce((s, g) => s + g[2] + g[0] * g[1] ** 2, 0) - Ae * next ** 2;
-    Se = Math.min(sec.Sx, Ie / (c + next));
+    const Ie = sec.Ix - goneI - Ae * next ** 2;
+    out = { Se: goneA < 1e-9 ? sec.Sx : Math.min(sec.Sx, Ie / (c + next)), yBar: next, b: fl.b, ds: fl.ds, b1, b2, goneA, goneI };
     if (Math.abs(next - yBar) < 1e-5) break;
     yBar = next;
   }
-  return Se;
+  return out;
 }
 
 /** Effective section modulus about the weak axis: the worse of lips or web in compression */
@@ -114,12 +132,16 @@ export function effectiveSy(sec: SteelSection, Fy: number, E: number): number {
 }
 
 /** Elastic distortional buckling stress of the flange–web junction (S100 App. 2.3.1.3 and 2.3.3.3), no sheeting restraint */
-export function distortionalStress(sec: SteelSection, E: number, bending: boolean, Lm = Infinity): number {
+export const distortionalStress = (sec: SteelSection, E: number, bending: boolean, Lm = Infinity): number =>
+  distortionalBuckling(sec, E, bending, Lm)?.Fcrd ?? Infinity;
+
+/** Stiffness terms behind the distortional buckling stress; undefined for a closed section or one without lips */
+export function distortionalBuckling(sec: SteelSection, E: number, bending: boolean, Lm = Infinity) {
   const t = sec.t / 10;
   const ho = sec.d / 10;
   const b = sec.b / 10 - t;
   const d = (sec.c ?? 0) / 10 - t / 2;
-  if (sec.type === '2C' || d <= 0) return Infinity;
+  if (sec.type === '2C' || d <= 0) return undefined;
   const s = b + d;
   const Af = s * t;
   const Jf = (s * t ** 3) / 3;
@@ -153,7 +175,7 @@ export function distortionalStress(sec: SteelSection, E: number, bending: boolea
     kwe = (E * t ** 3) / (6 * ho * plate);
     kwg = (q * q * t * ho ** 3) / 60;
   }
-  return (kfe + kwe) / (kfg + kwg);
+  return { Fcrd: (kfe + kwe) / (kfg + kwg), L, kfe, kwe, kfg, kwg };
 }
 
 export interface CfCompression {

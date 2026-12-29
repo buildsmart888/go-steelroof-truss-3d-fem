@@ -15,6 +15,7 @@ import { getDisplayCases, getLoadCombinations } from './loadCombinations';
 import { buildRoofModel, type RoofModel } from './roofGeometry';
 import { DEFAULT_SUPPORT_K, heldDirections } from './roofSupports';
 import { sectionProps } from './sectionProps';
+import { LINE, memberChains, type MemberChain } from './memberLines';
 import { SEC_MAP, STEEL_GRADES } from './sections';
 import { netCoefficient, ROOF_WIND_CASES, UNIFORM_PRESSURE, UNIFORM_SUCTION } from './wind';
 import { APP_VERSION } from '../version';
@@ -218,6 +219,13 @@ function solveLDLT(
  *    not over each short FEM segment.
  * 3. Explicit StabilityReport detects singular/mechanism DOFs instead of silently hiding them.
  */
+/** Mean roof height above ground over the plan dimension along the wind, for the coefficients of Fig. 27.3-1 */
+export function roofHOverL({ nodes, inp }: RoofModel): (dir: readonly number[]) => number {
+  const span = (f: (n: Node3D) => number) => Math.max(...nodes.map(f)) - Math.min(...nodes.map(f));
+  const [x, y, z] = [span((n) => n.x), span((n) => n.y), span((n) => n.z)];
+  return (dir) => ((inp.eaveH ?? 4) + z / 2) / Math.max(1, dir[0] !== 0 ? x : y);
+}
+
 export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   const { nodes, elems, inp, supports } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
@@ -262,10 +270,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     if (s.fixRz) isFixed[base + 5] = 1;
   });
 
-  // Mean roof height over the plan dimension along the wind (h/L)
-  const rise = Math.max(...nodes.map((n) => n.z)) - Math.min(...nodes.map((n) => n.z));
-  const meanHeight = (inp.eaveH ?? 4) + rise / 2;
-  const hOverL = (dir: [number, number]) => meanHeight / Math.max(1, dir[0] !== 0 ? spanX : spanY);
+  const hOverL = roofHOverL(model);
 
   // One solution per unit case; every combination is a sum of them
   const unitIds = ['DL', 'Lr', 'Wp', 'Wm', ...windCases.map((c) => c.id)];
@@ -423,6 +428,13 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     warnings,
   };
 
+  /** Resultant of the applied load of each unit case, before any of it goes straight into a support */
+  const unitApplied = unitLoads.map((F) => {
+    const sum = [0, 0, 0];
+    for (let nd = 0; nd < nNodes; nd++) for (let k = 0; k < 3; k++) sum[k] += F[nd * 6 + k];
+    return sum;
+  });
+
   // ── Unit solutions ────────────────────────────────────────────────────────────────────────────
   const unitDisp = unitLoads.map((F) => {
     for (let i = 0; i < nDOF; i++) if (isFixed[i]) F[i] = 0;
@@ -461,7 +473,8 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   const dispByCase: Record<string, Float64Array> = {};
   const reactionsByCase: Record<string, Record<string, { Rx: number; Ry: number; Rz: number }>> = {};
   const elemForcesByCase: Array<Record<string, MemberForces>> = elems.map(() => ({}));
-  const bmdByCase: Record<string, number[][]> = {};
+  const lineByCase: RoofAnalysisResult['lineByCase'] = {};
+  const appliedByCase: RoofAnalysisResult['appliedByCase'] = {};
   const chains = memberChains(model);
   const sagRods = Math.min(2, Math.max(0, Math.round(inp.sagRods ?? 0)));
 
@@ -482,8 +495,10 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       supR[s.id] = { Rx: rGlobal[b], Ry: rGlobal[b + 1], Rz: rGlobal[b + 2] };
     });
     reactionsByCase[lc.id] = supR;
+    const [Fx, Fy, Fz] = [0, 1, 2].map((k) => parts.reduce((t, [c, f]) => t + f * unitApplied[c][k], 0));
+    appliedByCase[lc.id] = { Fx, Fy, Fz };
 
-    const bmdArr: number[][] = [];
+    const line = new Float64Array(elems.length * LINE);
     // Bending of every element as M(x) = M1 + V1·x + ½·qz·x², sagging positive
     const M1s = new Float64Array(elems.length);
     const V1s = new Float64Array(elems.length);
@@ -493,11 +508,13 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
 
     elemMeta.forEach(({ e, fr, units }, idx) => {
       fL.fill(0);
+      let qx = 0;
       let qz = 0;
       let qy = 0;
       parts.forEach(([c, f]) => {
         const at = (idx * nUnits + c) * 12;
         for (let i = 0; i < 12; i++) fL[i] += f * endForces[at + i];
+        qx += f * units[c].qx;
         qz += f * units[c].qz;
         qy += f * units[c].qy;
       });
@@ -509,12 +526,10 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
       qzs[idx] = qz;
       let hi = Math.max(0, M1, M2);
       let lo = Math.min(0, M1, M2);
-      const ptsM: number[] = [];
       for (let s = 0; s <= 6; s++) {
         const m = mAt(idx, (L * s) / 6);
         hi = Math.max(hi, m);
         lo = Math.min(lo, m);
-        ptsM.push(m);
       }
       const xPeak = Math.abs(qz) > 1e-12 ? -fL[2] / qz : -1;
       if (xPeak > 0 && xPeak < L) {
@@ -522,7 +537,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
         hi = Math.max(hi, m);
         lo = Math.min(lo, m);
       }
-      bmdArr.push(ptsM);
+      line.set([-fL[0], qx, fL[2], qz, M1], idx * LINE);
 
       const isPurlin = e.group === 'purlin';
       // In-plane load bends a purlin about its weak axis between rafters, or between the sag rods:
@@ -531,7 +546,8 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
         ? Math.abs(qy) * L * L * [1 / 8, 1 / 32, 1 / 90][sagRods]
         : Math.max(Math.abs(fL[5]), Math.abs(fL[11]));
       elemForcesByCase[idx][lc.id] = {
-        Pu: -fL[0],
+        // The load along a sloping member changes its axial force, so the larger end governs
+        Pu: Math.abs(fL[6]) > Math.abs(fL[0]) ? fL[6] : -fL[0],
         Mux: Math.max(hi, -lo),
         Muy,
         Vu: Math.max(Math.abs(fL[2]), Math.abs(fL[8]), Math.abs(fL[1]), Math.abs(fL[7])),
@@ -544,7 +560,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
         uplift: isPurlin && qz > 0,
       };
     });
-    bmdByCase[lc.id] = bmdArr;
+    lineByCase[lc.id] = line;
 
     if (!lc.isStrength) return;
     // Moment gradient factor where the unbraced length is one element (purlin to purlin) or a whole member
@@ -635,71 +651,12 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     elemResults,
     dispByCase,
     reactionsByCase,
-    bmdByCase,
+    lineByCase,
+    appliedByCase,
     maxDC,
     allPass: stability.isStable && !modelIssues.some((i) => i.level === 'error') && elemResults.every((e) => e.pass),
     totalWeightKg,
   };
-}
-
-/** Collinear elements of one group between real points of support, in order along the member */
-interface MemberChain {
-  elems: number[];
-  nodes: number[];
-  /** Distance of each node from the first one (m) */
-  stations: number[];
-}
-
-function memberChains({ nodes, elems, supports }: RoofModel): MemberChain[] {
-  const byNode: number[][] = nodes.map(() => []);
-  elems.forEach((e, i) => {
-    byNode[e.n1].push(i);
-    byNode[e.n2].push(i);
-  });
-  const isSupport = new Set(supports.map((s) => s.nodeId));
-  const isBreak = (n: number, group: RoofMemberGroup) =>
-    isSupport.has(n) || (group === 'ridge' && byNode[n].some((i) => elems[i].group === 'king'));
-  const dir = (a: number, b: number): [number, number, number] => {
-    const p = nodes[a];
-    const q = nodes[b];
-    const l = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
-    return [(q.x - p.x) / l, (q.y - p.y) / l, (q.z - p.z) / l];
-  };
-  const visited = new Uint8Array(elems.length);
-
-  // Walk from element i through node `end`; returns ordered [element, next node] steps
-  const walk = (i: number, start: number, end: number): Array<[number, number]> => {
-    const steps: Array<[number, number]> = [];
-    const d0 = dir(start, end);
-    let node = end;
-    while (!isBreak(node, elems[i].group)) {
-      const next = byNode[node].find((j) => {
-        const c = elems[j];
-        if (visited[j] || c.group !== elems[i].group || Boolean(c.isOverhang) !== Boolean(elems[i].isOverhang)) return false;
-        const d = dir(node, c.n1 === node ? c.n2 : c.n1);
-        return d[0] * d0[0] + d[1] * d0[1] + d[2] * d0[2] > 0.995;
-      });
-      if (next === undefined) break;
-      visited[next] = 1;
-      node = elems[next].n1 === node ? elems[next].n2 : elems[next].n1;
-      steps.push([next, node]);
-    }
-    return steps;
-  };
-
-  const chains: MemberChain[] = [];
-  elems.forEach((e, i) => {
-    if (visited[i]) return;
-    visited[i] = 1;
-    const isPurlin = e.group === 'purlin';
-    const fwd = isPurlin ? [] : walk(i, e.n1, e.n2);
-    const back = isPurlin ? [] : walk(i, e.n2, e.n1);
-    const list = [...back.map(([j]) => j).reverse(), i, ...fwd.map(([j]) => j)];
-    const stations = [0];
-    list.forEach((j) => stations.push(stations[stations.length - 1] + elems[j].L));
-    chains.push({ elems: list, nodes: [...back.map(([, n]) => n).reverse(), e.n1, e.n2, ...fwd.map(([, n]) => n)], stations });
-  });
-  return chains;
 }
 
 interface DeflectionElementData {

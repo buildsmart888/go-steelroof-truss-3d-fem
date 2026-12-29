@@ -137,6 +137,28 @@ export interface RoofElement {
   isOverridden?: boolean;
 }
 
+/** Plate and anchor rods on top of the concrete columns; all supports share one detail */
+export interface BaseInputs {
+  /** Cylinder strength of the column concrete (ksc) */
+  fc: number;
+  /** Column head (cm): B along the width of the steel section, N along its depth */
+  colB: number;
+  colN: number;
+  plateB: number;
+  plateN: number;
+  plateT: number; // mm
+  boltD: 12 | 16 | 20 | 24 | 30; // mm
+  nBolts: 2 | 4;
+  boltGrade: 'SS400' | '8.8';
+  /** Effective embedment (cm) */
+  hef: number;
+  /** Rod centre to plate edge (cm) */
+  boltEdge: number;
+  weldLeg: number; // mm
+  /** Column bars and ties carry the breakout cone instead of plain concrete */
+  anchorReinf: boolean;
+}
+
 export interface RoofInputs {
   projectName?: string;
   engineer?: string;
@@ -171,6 +193,8 @@ export interface RoofInputs {
   ll: number;      // kg/m^2
   wl: number;      // kg/m^2 (basic design wind pressure)
   sections: Record<Exclude<RoofMemberGroup, 'strut'>, string>;
+  /** Column-head plate; absent until the user confirms it */
+  base?: BaseInputs;
   supportMode?: SupportMode;
   /** Horizontal stiffness of one column head (kgf/cm) for spring supports */
   supportK?: number;
@@ -225,6 +249,13 @@ export interface AiscCheckResult {
   compMode: CompressionMode;
   Aw: number; // cm²
   Cv: number;
+  Mny: number; // nominal weak-axis strength, kgf-m
+  /** Unbraced length for twisting (cm) */
+  Lz: number;
+  /** Bending with shear in a cold-formed web (S100 H2); 0 where it does not apply */
+  rMV: number;
+  /** The free leg of an angle is on the compression side */
+  stemComp: boolean;
   /** Web crippling ratio at the end bearing, purlins only */
   rW: number;
   inter: 'H1-1a' | 'H1-1b' | 'AISI H1';
@@ -262,6 +293,7 @@ export interface AiscCheckResult {
   deflPass: boolean;
   pass: boolean;
   reason: string;
+  reasonEn: string;
 }
 
 export interface StabilityReport {
@@ -290,7 +322,10 @@ export interface RoofAnalysisResult {
   elemResults: RoofElementResult[];
   dispByCase: Record<string, Float64Array>;
   reactionsByCase: Record<string, Record<string, { Rx: number; Ry: number; Rz: number }>>;
-  bmdByCase: Record<string, number[][]>;
+  /** Internal forces along every element, see memberLines.ts */
+  lineByCase: Record<string, Float64Array>;
+  /** Resultant of the applied loads (kgf) */
+  appliedByCase: Record<string, { Fx: number; Fy: number; Fz: number }>;
   maxDC: number;
   /** Stable, and every member passes strength, slenderness and deflection */
   allPass: boolean;
@@ -330,6 +365,8 @@ export interface TrussInputs {
   eaveH?: number;
   terrain?: 'urban' | 'open';
   sections: Record<TrussMemberGroup, string>;
+  /** Column-head plate; absent until the user confirms it */
+  base?: BaseInputs;
 }
 
 export interface TrussNode {
@@ -382,6 +419,10 @@ export interface TrussAnalysisResult {
   memberResults: TrussMemberResult[];
   dispByCase: Record<string, Float64Array>;
   reactByCase: Record<string, { left: { Rx: number; Rz: number }; right: { Rx: number; Rz: number } }>;
+  /** Internal forces along every member, see memberLines.ts */
+  lineByCase: Record<string, Float64Array>;
+  /** Resultant of the applied loads on one truss (kgf) */
+  appliedByCase: Record<string, { Fx: number; Fz: number }>;
   maxDC: number;
   /** Stable, every member passes, and truss deflection is within limit */
   allPass: boolean;

@@ -213,6 +213,7 @@ export const IconSupport = drawn(
     <circle cx="256" cy="112" r="48" />
   </>
 );
+export const IconBolts = drawn(<path d="M56 200h400v56H56zM136 256v200M376 256v200M104 144h64v56h-64zM344 144h64v56h-64zM136 96v48M376 96v48" />);
 export const IconReaction = drawn(<path d="M80 64h352M256 464V136M144 248l112-112 112 112" />);
 export const IconDeflection = drawn(
   <>

@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { RoofModel } from '../engine/fem3dSolver';
+import { barAxes, sectionOutline, type V3 } from '../engine/sectionOutline';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useI18n } from '../i18n/I18nContext';
 import type {
   ColorMode3D,
   RoofAnalysisResult,
   RoofMemberGroup,
+  SteelSection,
   TrussAnalysisResult,
   TrussMemberGroup,
   TrussModel,
@@ -423,81 +425,105 @@ export default function Viewport3D({
     const hiddenFill = isDark ? 0x1e293b : 0xf8fafc;
     const secIndexMap = new Map<string, number>();
 
-    const addBar = (
-      p1: THREE.Vector3,
-      p2: THREE.Vector3,
-      wM: number,
-      hM: number,
-      colorHex: number,
-      memberId?: string,
-      isSelected = false,
-      isPurlin = false
-    ) => {
-      const dir = new THREE.Vector3().subVectors(p2, p1);
-      const len = dir.length();
-      if (len < 1e-4) return;
-      const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
-
-      if (viewMode === 'wireframe') {
-        const lineGeom = new THREE.BufferGeometry().setFromPoints([p1, p2]);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: isSelected ? 0xfacc15 : colorHex,
-        });
-        const line = new THREE.Line(lineGeom, lineMat);
-        if (memberId) line.userData.memberId = memberId;
-        group.add(line);
-
-        // Invisible thicker pick proxy so clicking wireframe members works effortlessly
-        const hitGeom = new THREE.BoxGeometry(Math.max(0.08, wM), Math.max(0.08, hM), len);
-        const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-        const hitMesh = new THREE.Mesh(hitGeom, hitMat);
-        hitMesh.position.copy(mid);
-        hitMesh.lookAt(p2);
-        if (memberId) hitMesh.userData.memberId = memberId;
-        group.add(hitMesh);
-        return;
-      }
-
-      const geom = new THREE.BoxGeometry(
-        Math.max(isPurlin ? 0.032 : 0.045, wM),
-        Math.max(isPurlin ? 0.042 : 0.055, hM),
-        len
-      );
-
-      const mat =
+    // Bars of one section share a 1 m long shape, bars of one look share a material
+    const shapes = new Map<string, { solid: THREE.ExtrudeGeometry; edges: THREE.EdgesGeometry }>();
+    const shapeOf = (sec: SteelSection) => {
+      const found = shapes.get(sec.id);
+      if (found) return found;
+      const parts = sectionOutline(sec).map(({ outer, hole }) => {
+        const shape = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, y)));
+        if (hole) shape.holes.push(new THREE.Path(hole.map(([x, y]) => new THREE.Vector2(x, y))));
+        return shape;
+      });
+      const solid = new THREE.ExtrudeGeometry(parts, { depth: 1, bevelEnabled: false, steps: 1 });
+      const made = { solid, edges: new THREE.EdgesGeometry(solid, 35) };
+      shapes.set(sec.id, made);
+      return made;
+    };
+    const fills = new Map<string, THREE.Material>();
+    const fillOf = (color: number, isSelected: boolean, isPurlin: boolean) => {
+      const key = `${color}|${isSelected}|${isPurlin}`;
+      const found = fills.get(key);
+      if (found) return found;
+      const offset = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
+      const made =
         viewMode === 'hidden'
-          ? new THREE.MeshBasicMaterial({
-              color: isSelected ? 0xfef08a : hiddenFill,
-              polygonOffset: true,
-              polygonOffsetFactor: 1,
-              polygonOffsetUnits: 1,
-            })
+          ? new THREE.MeshBasicMaterial({ color: isSelected ? 0xfef08a : hiddenFill, ...offset })
           : new THREE.MeshStandardMaterial({
-              color: isSelected ? 0xfacc15 : colorHex,
+              color: isSelected ? 0xfacc15 : color,
               roughness: isPurlin ? 0.6 : 0.42,
               metalness: isPurlin ? 0.15 : 0.25,
-              polygonOffset: true,
-              polygonOffsetFactor: 1,
-              polygonOffsetUnits: 1,
+              ...offset,
             });
-
-      const mesh = new THREE.Mesh(geom, mat);
-      mesh.position.copy(mid);
-      mesh.lookAt(p2);
-      if (memberId) mesh.userData.memberId = memberId;
-      group.add(mesh);
-
-      // Crisp Revit-style edge outlines on Shaded & Hidden Line views
-      const edges = new THREE.EdgesGeometry(geom, 35);
-      const edgeMat = new THREE.LineBasicMaterial({
+      fills.set(key, made);
+      return made;
+    };
+    const inks = new Map<string, THREE.LineBasicMaterial>();
+    const inkOf = (isSelected: boolean, isPurlin: boolean) => {
+      const key = `${isSelected}|${isPurlin}`;
+      const found = inks.get(key);
+      if (found) return found;
+      const made = new THREE.LineBasicMaterial({
         color: isSelected ? 0xca8a04 : viewMode === 'hidden' ? edgeInk : isDark ? 0x020617 : 0x1e293b,
         transparent: viewMode === 'shaded',
         opacity: viewMode === 'shaded' ? (isPurlin ? 0.22 : 0.36) : 0.9,
       });
-      const outline = new THREE.LineSegments(edges, edgeMat);
-      outline.position.copy(mid);
-      outline.lookAt(p2);
-      group.add(outline);
+      inks.set(key, made);
+      return made;
+    };
+
+    interface BarLook {
+      sec: SteelSection;
+      color: number;
+      id: string;
+      isPurlin?: boolean;
+      /** Roof normal the depth stands on, in scene axes */
+      up?: V3;
+      /** Side an open section faces, in scene axes */
+      open?: V3;
+      /** Shift along the depth (m): purlins lie on the rafters, not inside them */
+      lift?: number;
+    }
+    const addBar = (p1: THREE.Vector3, p2: THREE.Vector3, { sec, color, id, isPurlin = false, up, open, lift = 0 }: BarLook) => {
+      const len = p1.distanceTo(p2);
+      if (len < 1e-4) return;
+      const isSelected = id === selectedId;
+      const { x, y, z, flip } = barAxes(p1.toArray(), p2.toArray(), up, open);
+      const shift = new THREE.Vector3(...y).multiplyScalar(lift);
+      const from = (flip ? p2 : p1).clone().add(shift);
+      const place = (o: THREE.Object3D) => {
+        o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...x), new THREE.Vector3(...y), new THREE.Vector3(...z)));
+        o.position.copy(from);
+        group.add(o);
+      };
+
+      if (viewMode === 'wireframe') {
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([p1, p2]),
+          new THREE.LineBasicMaterial({ color: isSelected ? 0xfacc15 : color })
+        );
+        line.userData.memberId = id;
+        group.add(line);
+
+        // Invisible thicker pick proxy so clicking wireframe members works effortlessly
+        const hitGeom = new THREE.BoxGeometry(Math.max(0.08, sec.b / 1000), Math.max(0.08, sec.d / 1000), len);
+        hitGeom.translate(0, 0, len / 2);
+        const hitMesh = new THREE.Mesh(hitGeom, new THREE.MeshBasicMaterial({ visible: false }));
+        hitMesh.userData.memberId = id;
+        place(hitMesh);
+        return;
+      }
+
+      const { solid, edges } = shapeOf(sec);
+      const mesh = new THREE.Mesh(solid, fillOf(color, isSelected, isPurlin));
+      mesh.scale.z = len;
+      mesh.userData.memberId = id;
+      place(mesh);
+
+      // Crisp Revit-style edge outlines on Shaded & Hidden Line views
+      const outline = new THREE.LineSegments(edges, inkOf(isSelected, isPurlin));
+      outline.scale.z = len;
+      place(outline);
     };
 
     const addSupportPedestal = (x: number, y: number, z: number, slides = false) => {
@@ -531,6 +557,8 @@ export default function Viewport3D({
         );
       };
 
+      const rafterDepth = (roofResult.elemResults.find((e) => e.group === 'rafter')?.sec.d ?? 0) / 1000;
+
       roofResult.elemResults.forEach((e) => {
         const col =
           colorMode === 'dc'
@@ -538,18 +566,16 @@ export default function Viewport3D({
             : colorMode === 'section'
             ? sectionColor(e.secId, secIndexMap)
             : ROOF_COLORS[e.group];
-        const bM = Math.max(0.036, e.sec.b / 1000);
-        const dM = Math.max(0.045, e.sec.d / 1000);
-        addBar(
-          toV3(e.n1, showDeformed),
-          toV3(e.n2, showDeformed),
-          bM,
-          dM,
-          col,
-          e.id,
-          e.id === selectedId,
-          e.group === 'purlin'
-        );
+        const n = e.group === 'purlin' ? e.roofNormal : undefined;
+        addBar(toV3(e.n1, showDeformed), toV3(e.n2, showDeformed), {
+          sec: e.sec, color: col, id: e.id, isPurlin: e.group === 'purlin',
+          ...(n && {
+            up: [n[0], n[2], n[1]] as V3,
+            // Purlins open up the slope, so rain and dust do not collect in them
+            open: [-n[0], 0, -n[1]] as V3,
+            lift: (rafterDepth + e.sec.d / 1000) / 2,
+          }),
+        });
       });
 
       if (showSupports) {
@@ -582,15 +608,7 @@ export default function Viewport3D({
               : colorMode === 'section'
               ? sectionColor(m.secId, secIndexMap)
               : TRUSS_COLORS[m.group];
-          addBar(
-            p1,
-            p2,
-            Math.max(0.045, m.sec.b / 1000),
-            Math.max(0.055, m.sec.d / 1000),
-            col,
-            m.id,
-            m.id === selectedId
-          );
+          addBar(p1, p2, { sec: m.sec, color: col, id: m.id });
         });
 
         if (showSupports) {
