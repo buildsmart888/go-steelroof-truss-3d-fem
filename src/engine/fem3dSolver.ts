@@ -226,7 +226,8 @@ export function roofHOverL({ nodes, inp }: RoofModel): (dir: readonly number[]) 
   return (dir) => ((inp.eaveH ?? 4) + z / 2) / Math.max(1, dir[0] !== 0 ? x : y);
 }
 
-export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
+/** `onChecks` is called when the forces are known and the member checks begin */
+export function solve3DFEM(model: RoofModel, onChecks?: () => void): RoofAnalysisResult {
   const { nodes, elems, inp, supports } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
   const windCases = inp.windByFace === false ? [] : ROOF_WIND_CASES;
@@ -411,21 +412,28 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
 
   const fact = choleskyLDLT(nDOF, colHt, skyDiag, sky, isFixed);
   const warnings: string[] = [];
+  const warningsEn: string[] = [];
   if (disconnectedFreeDofs > 0) {
     warnings.push(`พบ ${disconnectedFreeDofs} DOF ที่ไม่มีชิ้นส่วนยึดโยง (Disconnected node)`);
+    warningsEn.push(`${disconnectedFreeDofs} DOF have no member attached (disconnected node)`);
   }
   if (fact.singularDofCount > 0) {
     warnings.push(
       `พบภาวะไม่เสถียร/กลไก (Singular/Mechanism) จำนวน ${fact.singularDofCount} DOF — กรุณาตรวจสอบจุดรองรับหรือเพิ่มค้ำยัน`
     );
+    warningsEn.push(`The model is unstable (${fact.singularDofCount} singular DOF): check the supports or add bracing`);
   }
   const modelIssues = model.issues ?? [];
-  modelIssues.filter((i) => i.level === 'error').forEach((i) => warnings.push(i.th));
+  modelIssues.filter((i) => i.level === 'error').forEach((i) => {
+    warnings.push(i.th);
+    warningsEn.push(i.en);
+  });
   const stability: StabilityReport = {
     isStable: disconnectedFreeDofs === 0 && fact.singularDofCount === 0,
     singularDofCount: disconnectedFreeDofs + fact.singularDofCount,
     minPivotRatio: fact.minPivotRatio,
     warnings,
+    warningsEn,
   };
 
   /** Resultant of the applied load of each unit case, before any of it goes straight into a support */
@@ -605,6 +613,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   let maxDC = 0;
   let totalWeightKg = 0;
 
+  onChecks?.();
   const elemResults: RoofElementResult[] = elemMeta.map((em, idx) => {
     const { sec } = em;
     const { deflM, spanM } = deflections[idx];

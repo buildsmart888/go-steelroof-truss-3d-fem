@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { BookSetup } from '../engine/bookSetup';
 import type { RoofModel } from '../engine/fem3dSolver';
 import { BOOK_CSS, measureBlocks } from '../engine/bookLayout';
 import { buildBook, buildStandaloneReportDocument, renderBook, type BookLang } from '../engine/steelReportGenerator';
 import { useI18n } from '../i18n/I18nContext';
 import type { RoofReactionsV1 } from '../types/roofReactions';
 import type { RoofAnalysisResult, TrussAnalysisResult, TrussModel } from '../types/steel';
-import { IconCode, IconGuide, IconPrint, IconReport, IconSummary } from './icons';
+import BookSetupPanel from './BookSetupPanel';
+import { downloadFile } from './download';
+import { IconCode, IconGuide, IconPrint, IconReport, IconSettings, IconSummary, IconWord } from './icons';
 
 interface ReportA4Props {
   mode: 'roof' | 'truss';
@@ -14,25 +17,31 @@ interface ReportA4Props {
   trussModel?: TrussModel;
   trussResult?: TrussAnalysisResult;
   exchange: RoofReactionsV1;
+  setup?: BookSetup;
+  onSetup: (next: BookSetup) => void;
+  onNotify: (text: string, type?: 'info' | 'success' | 'error') => void;
 }
 
 /** Width of an A4 page with its border, in CSS pixels */
 const PAGE_PX = 796;
+const NO_SETUP: BookSetup = {};
 
-export default function ReportA4({ mode, roofModel, roofResult, trussModel, trussResult, exchange }: ReportA4Props) {
+export default function ReportA4({ mode, roofModel, roofResult, trussModel, trussResult, exchange, setup = NO_SETUP, onSetup, onNotify }: ReportA4Props) {
   const { tr, locale } = useI18n();
   const [detailed, setDetailed] = useState(true);
   const [lang, setLang] = useState<BookLang>(locale === 'en' ? 'en' : 'th');
   useEffect(() => setLang(locale === 'en' ? 'en' : 'th'), [locale]);
 
+  const [arrange, setArrange] = useState(false);
+  const [writing, setWriting] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const [fonts, setFonts] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pages, setPages] = useState({ html: '', pages: 0 });
 
   const book = useMemo(
-    () => buildBook({ mode, roofModel, roofResult, trussModel, trussResult, exchange, detailed, lang }),
-    [mode, roofModel, roofResult, trussModel, trussResult, exchange, detailed, lang]
+    () => buildBook({ mode, roofModel, roofResult, trussModel, trussResult, exchange, detailed, lang, setup }),
+    [mode, roofModel, roofResult, trussModel, trussResult, exchange, detailed, lang, setup]
   );
 
   // Page breaks come from the real height of every line, so they are measured again once the fonts are in
@@ -64,16 +73,23 @@ export default function ReportA4({ mode, roofModel, roofResult, trussModel, trus
     return () => ro.disconnect();
   }, []);
 
-  const handleExportHtml = () => {
-    const doc = buildStandaloneReportDocument(pages.html, exchange.projectName, lang);
-    const url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${exchange.projectName.replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_')}_CalcBook.html`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const fileName = (ext: string) => `${exchange.projectName.replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_')}_CalcBook.${ext}`;
+  const handleExportHtml = () =>
+    downloadFile(fileName('html'), buildStandaloneReportDocument(pages.html, exchange.projectName, lang), 'text/html;charset=utf-8');
+  const handleExportWord = async () => {
+    setWriting(true);
+    try {
+      const [{ bookPictures, buildBookDocx }, { svgToPng }] = await Promise.all([import('../engine/docx'), import('./svgPng')]);
+      const images = [];
+      for (const svg of bookPictures(book)) images.push({ png: await svgToPng(svg) });
+      downloadFile(fileName('docx'), (await buildBookDocx(book, images)) as BlobPart, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      onNotify(tr('สร้างไฟล์ Word แล้ว เมื่อ Word ถามให้อัปเดตฟิลด์ ตอบ ใช่ เพื่อใส่เลขหน้าในสารบัญ', 'Word file ready. When Word offers to update fields, answer Yes to number the contents.', 'ສ້າງໄຟລ໌ Word ແລ້ວ ເມື່ອ Word ຖາມໃຫ້ອັບເດດຟິວ ຕອບ ແມ່ນ ເພື່ອໃສ່ເລກໜ້າໃນສາລະບານ'), 'success');
+    } catch (e) {
+      console.error(e);
+      onNotify(tr('สร้างไฟล์ Word ไม่สำเร็จ กรุณาลองอีกครั้ง', 'The Word file could not be made. Please try again.', 'ສ້າງໄຟລ໌ Word ບໍ່ສຳເລັດ ກະລຸນາລອງອີກຄັ້ງ'), 'error');
+    } finally {
+      setWriting(false);
+    }
   };
 
   return (
@@ -95,6 +111,12 @@ export default function ReportA4({ mode, roofModel, roofResult, trussModel, trus
             <option value="th">ไทย</option>
             <option value="en">English</option>
           </select>
+          <button type="button" className={`btn btn-sm ${arrange ? 'active' : ''}`} aria-expanded={arrange} onClick={() => setArrange((v) => !v)}>
+            <IconSettings /> {tr('จัดเล่ม', 'Arrange', 'ຈັດເຫຼັ້ມ')}
+          </button>
+          <button type="button" className="btn btn-sm" disabled={writing} onClick={handleExportWord}>
+            <IconWord /> {writing ? tr('กำลังสร้าง…', 'Writing…', 'ກຳລັງສ້າງ…') : 'Word'}
+          </button>
           <button type="button" className="btn btn-sm" onClick={handleExportHtml}>
             <IconCode /> HTML
           </button>
@@ -103,6 +125,8 @@ export default function ReportA4({ mode, roofModel, roofResult, trussModel, trus
           </button>
         </div>
       </div>
+
+      {arrange && <BookSetupPanel chapters={book.chapters} setup={setup} onChange={onSetup} />}
 
       <div className="a4-pages" style={{ zoom }} dangerouslySetInnerHTML={{ __html: pages.html }} />
     </div>

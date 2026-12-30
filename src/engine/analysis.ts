@@ -1,6 +1,7 @@
 import type { RoofInputs, TrussInputs } from '../types/steel';
 import { computeRoofBOQ, computeTrussBOQ } from './boqEngine';
 import { autoOptimizeRoofSections, buildRoofModel, exportRoofReactionsV1, solve3DFEM } from './fem3dSolver';
+import type { RunStage } from './runFlow';
 import {
   autoOptimizeTrussSections,
   buildTrussModel,
@@ -9,16 +10,24 @@ import {
   solve2DTruss,
 } from './truss2dSolver';
 
+type OnStage = (stage: RunStage) => void;
+
 /** Everything the screens show for one set of roof inputs. `inp` tells whether it is still current. */
-export function runRoof(inp: RoofInputs) {
+export function runRoof(inp: RoofInputs, onStage?: OnStage) {
+  onStage?.('model');
   const model = buildRoofModel(inp);
-  const result = solve3DFEM(model);
+  onStage?.('analyse');
+  const result = solve3DFEM(model, () => onStage?.('design'));
+  onStage?.('base');
   return { inp, model, result, exchange: exportRoofReactionsV1(model, result), boq: computeRoofBOQ(model, result) };
 }
 
-export function runTruss(inp: TrussInputs) {
+export function runTruss(inp: TrussInputs, onStage?: OnStage) {
+  onStage?.('model');
   const model = buildTrussModel(inp);
-  const result = solve2DTruss(model);
+  onStage?.('analyse');
+  const result = solve2DTruss(model, undefined, () => onStage?.('design'));
+  onStage?.('base');
   return {
     inp,
     model,
@@ -46,10 +55,10 @@ export function slimRoofRun(run: RoofRun): RoofRun {
 }
 
 export const ANALYSIS_JOBS = {
-  roof: (inp: RoofInputs) => slimRoofRun(runRoof(inp)),
+  roof: (inp: RoofInputs, onStage?: OnStage) => slimRoofRun(runRoof(inp, onStage)),
   truss: runTruss,
-  roofAuto: autoOptimizeRoofSections,
-  trussAuto: autoOptimizeTrussSections,
+  roofAuto: (inp: RoofInputs) => autoOptimizeRoofSections(inp),
+  trussAuto: (inp: TrussInputs) => autoOptimizeTrussSections(inp),
 };
 export type AnalysisJobs = typeof ANALYSIS_JOBS;
 export type JobKind = keyof AnalysisJobs;
@@ -59,8 +68,9 @@ export interface JobRequest {
   kind: JobKind;
   inp: RoofInputs | TrussInputs;
 }
-export type JobReply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
+/** A job reports the stages it passes through, then its result */
+export type JobReply = { id: number; stage: RunStage } | { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 
-export function runJob<K extends JobKind>(kind: K, inp: Parameters<AnalysisJobs[K]>[0]): ReturnType<AnalysisJobs[K]> {
-  return (ANALYSIS_JOBS[kind] as (i: typeof inp) => ReturnType<AnalysisJobs[K]>)(inp);
+export function runJob<K extends JobKind>(kind: K, inp: Parameters<AnalysisJobs[K]>[0], onStage?: OnStage): ReturnType<AnalysisJobs[K]> {
+  return (ANALYSIS_JOBS[kind] as (i: typeof inp, s?: OnStage) => ReturnType<AnalysisJobs[K]>)(inp, onStage);
 }

@@ -7,7 +7,7 @@ const scope = self as unknown as {
 
 scope.onmessage = ({ data }) => {
   try {
-    scope.postMessage({ id: data.id, ok: true, value: runJob(data.kind, data.inp as never) });
+    scope.postMessage({ id: data.id, ok: true, value: runJob(data.kind, data.inp as never, (stage) => scope.postMessage({ id: data.id, stage })) });
   } catch (err) {
     scope.postMessage({ id: data.id, ok: false, error: err instanceof Error ? err.message : String(err) });
   }

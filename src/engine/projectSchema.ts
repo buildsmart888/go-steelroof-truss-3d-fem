@@ -1,4 +1,6 @@
-import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussInputs, TrussPurlins } from '../types/steel';
+import { say } from '../i18n/text';
+import { readBookSetup } from './bookSetup';
+import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussCantilever, TrussInputs, TrussPurlins } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
@@ -57,6 +59,14 @@ export const TRUSS_LIMITS = {
   bcBraceM: { min: 0, max: 60 },
   eaveH: { min: 2, max: 40 },
 } satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
+
+export const CANTILEVER_LIMITS = {
+  left: { min: 0, max: 4, int: true },
+  right: { min: 0, max: 4, int: true },
+  width: { min: 0.4, max: 3 },
+} satisfies Record<keyof TrussCantilever, NumLimit>;
+
+export const DEFAULT_CANTILEVER: TrussCantilever = { left: 1, right: 1, width: 1 };
 
 export const SECONDARY_LIMITS = {
   depth: { min: 0.2, max: 3 },
@@ -350,6 +360,12 @@ function readBracing(v: unknown, issues: string[]): TrussBracing | undefined {
   };
 }
 
+function readCantilever(v: unknown, issues: string[]): TrussCantilever | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const c = readNumbers(asObj(v), DEFAULT_CANTILEVER, CANTILEVER_LIMITS, issues);
+  return c.left || c.right ? c : undefined;
+}
+
 function readSecondary(v: unknown, issues: string[]): SecondaryTruss | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const raw = asObj(v);
@@ -380,6 +396,7 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
+  out.cantilever = readCantilever(raw.cantilever, issues);
   out.secondary = readSecondary(raw.secondary, issues);
   out.purlins = readPurlins(raw.purlins, issues);
   out.bracing = readBracing(raw.bracing, issues);
@@ -417,9 +434,10 @@ export interface ParsedProject {
 export function parseProjectState(rawIn: unknown): ParsedProject {
   const raw = asObj(rawIn);
   const issues: string[] = [];
+  const book = readBookSetup(raw.book);
   const roofInp = sanitizeRoofInputs(raw.roofInp, issues);
   if (estimateRoofMembers(roofInp) > MAX_ROOF_MEMBERS) {
-    throw new Error('แบบจำลองหลังคาใหญ่เกินไป กรุณาเพิ่มระยะจันทันหรือระยะแปในไฟล์ก่อนเปิด');
+    throw new Error(say('แบบจำลองหลังคาใหญ่เกินไป กรุณาเพิ่มระยะจันทันหรือระยะแปในไฟล์ก่อนเปิด', 'The roof model is too large. Widen the rafter or purlin spacing in the file first'));
   }
   return {
     state: {
@@ -429,6 +447,7 @@ export function parseProjectState(rawIn: unknown): ParsedProject {
       module: raw.module === 'truss' ? 'truss' : 'roof',
       roofInp,
       trussInp: sanitizeTrussInputs(raw.trussInp, issues),
+      ...(book && { book }),
     },
     issues: [...new Set(issues)],
     needsRecheck: raw.engineRev !== ENGINE_REV,

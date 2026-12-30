@@ -1,3 +1,4 @@
+import { say } from '../i18n/text';
 import type { RoofInputs } from '../types/steel';
 
 export interface RcColumnImportItem {
@@ -32,24 +33,24 @@ export function parseRcTopColumnsJSON(raw: string): RcTopColumnsV1 {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error('ไฟล์ไม่ใช่ JSON ที่ถูกต้อง กรุณาตรวจสอบไฟล์ที่ส่งออกจาก RC-FloorFEM');
+    throw new Error(say('ไฟล์ไม่ใช่ JSON ที่ถูกต้อง กรุณาตรวจสอบไฟล์ที่ส่งออกจาก RC-FloorFEM', 'This is not a valid JSON file. Check the file exported from RC-FloorFEM'));
   }
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('โครงสร้างไฟล์ JSON ไม่ถูกต้อง');
+    throw new Error(say('โครงสร้างไฟล์ JSON ไม่ถูกต้อง', 'The JSON file does not have the expected structure'));
   }
   const obj = parsed as Partial<RcTopColumnsV1>;
   if (obj.schema !== 'buildsmart.rc-columns.v1') {
     throw new Error(
-      `รูปแบบ schema ไม่รองรับ (พบ "${String(obj.schema || '-')}" ต้องเป็น "buildsmart.rc-columns.v1")`
+      say(`รูปแบบ schema ไม่รองรับ (พบ "${String(obj.schema || '-')}" ต้องเป็น "buildsmart.rc-columns.v1")`, `Unsupported schema: found "${String(obj.schema || '-')}", expected "buildsmart.rc-columns.v1"`)
     );
   }
   if (!Array.isArray(obj.columns) || obj.columns.length < 2) {
-    throw new Error('ต้องมีพิกัดเสาอย่างน้อย 2 ต้นในไฟล์ rc-columns.v1.json');
+    throw new Error(say('ต้องมีพิกัดเสาอย่างน้อย 2 ต้นในไฟล์ rc-columns.v1.json', 'The rc-columns.v1.json file needs at least 2 columns'));
   }
   const isCoord = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e5;
   const columns = obj.columns.map((c, i): RcColumnImportItem => {
     if (!c || !isCoord(c.x) || !isCoord(c.y)) {
-      throw new Error(`พิกัดเสาลำดับที่ ${i + 1} ไม่ใช่ตัวเลขที่ถูกต้อง`);
+      throw new Error(say(`พิกัดเสาลำดับที่ ${i + 1} ไม่ใช่ตัวเลขที่ถูกต้อง`, `Column ${i + 1} has invalid coordinates`));
     }
     const id = String(c.id ?? `C${i + 1}`).slice(0, 40);
     return { ...c, id, label: String(c.label ?? id).slice(0, 40), x: c.x, y: c.y };

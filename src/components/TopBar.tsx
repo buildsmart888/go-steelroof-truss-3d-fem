@@ -3,6 +3,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { LOCALE_META, useI18n, type Locale } from '../i18n/I18nContext';
 import type { SuiteMemberUser } from '../services/authService';
 import type { SaveState } from '../types/steel';
+import type { InstallState } from '../pwa';
 import { APP_VERSION, APP_VERSION_FULL } from '../version';
 import { Menu, MenuItem, MenuSection } from './Menu';
 import {
@@ -17,11 +18,16 @@ import {
   IconExport,
   IconFolder,
   IconGuide,
+  IconInstall,
+  IconNews,
+  IconStart,
+  IconLock,
   IconMoon,
   IconMore,
   IconNewFile,
   IconPass,
   IconPrint,
+  IconRatio,
   IconReaction,
   IconRedo,
   IconRoof,
@@ -53,7 +59,9 @@ interface TopBarProps {
   canUndo: boolean;
   canRedo: boolean;
   saveState: SaveState;
-  status: TopBarStatus;
+  /** Null while the present model waits for its analysis */
+  status: TopBarStatus | null;
+  onAnalyse: () => void;
   /** A new result is being calculated, so `status` is the previous one */
   busy: boolean;
   onChangeModule: (mod: 'roof' | 'truss') => void;
@@ -65,9 +73,14 @@ interface TopBarProps {
   onNewProject: () => void;
   onOpenCloud: () => void;
   onOpenAuth: () => void;
+  onOpenPassword: () => void;
   onAutoOptimize: () => void;
   onOpenStatusIssues: () => void;
   onOpenGuide: () => void;
+  onOpenStart: () => void;
+  onOpenNews: () => void;
+  installState: InstallState;
+  onInstall: () => void;
   onExportReactions: () => void;
   onImportRcColumns: (file: File) => void;
   onExportDXF: (is3D: boolean) => void;
@@ -90,6 +103,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   canRedo,
   saveState,
   status,
+  onAnalyse,
   busy,
   onChangeModule,
   onToggleTheme,
@@ -100,9 +114,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNewProject,
   onOpenCloud,
   onOpenAuth,
+  onOpenPassword,
   onAutoOptimize,
   onOpenStatusIssues,
   onOpenGuide,
+  onOpenStart,
+  onOpenNews,
+  installState,
+  onInstall,
   onExportReactions,
   onImportRcColumns,
   onExportDXF,
@@ -122,7 +141,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const memberName = member ? member.fullName.split(' ')[0] || member.email : '';
 
-  const statusBadge = (
+  const statusBadge = !status ? (
+    <button id="btnStatusIssues" type="button" className="status-badge wait" aria-busy={busy} disabled={busy} onClick={onAnalyse} title={tr('แบบล่าสุดยังไม่ได้วิเคราะห์ คลิกเพื่อวิเคราะห์', 'The latest model is not analysed yet. Click to analyse', 'ແບບຫຼ້າສຸດຍັງບໍ່ໄດ້ວິເຄາະ ຄລິກເພື່ອວິເຄາະ')}>
+      <IconRatio />
+      <span>{tr('รอวิเคราะห์', 'Not analysed', 'ລໍຖ້າວິເຄາະ')}</span>
+    </button>
+  ) : (
     <button
       id="btnStatusIssues"
       type="button"
@@ -236,6 +260,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             ? tr('จัดการโครงการบนคลาวด์ / บัญชี', 'Cloud Projects & Account', 'ຈັດການໂຄງການ / ບັນຊີ')
             : tr('เข้าสู่ระบบ / สมัครสมาชิก (Open Beta ฟรี)', 'Sign in / Register (Free Beta)', 'ເຂົ້າສູ່ລະບົບ / ສະໝັກ')}
         </MenuItem>
+        {member && <MenuItem icon={<IconLock />} onSelect={onOpenPassword}>{tr('เปลี่ยนรหัสผ่าน', 'Change password', 'ປ່ຽນລະຫັດຜ່ານ')}</MenuItem>}
       </MenuSection>
       <MenuSection title={tr('ภาษา / Language', 'Language', 'ພາສາ')}>
         {(Object.keys(LOCALE_META) as Locale[]).map((code) => (
@@ -250,9 +275,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             ? tr('ใช้ธีมสว่าง (Light CAD)', 'Use Light Theme', 'ໃຊ້ທີມສະຫວ່າງ')
             : tr('ใช้ธีมมืด (Dark CAD)', 'Use Dark Theme', 'ໃຊ້ທີມມືດ')}
         </MenuItem>
-        <MenuItem icon={<IconGuide />} onSelect={onOpenGuide}>
-          {tr('คู่มือ & คีย์ลัด / อัปเดตใหม่', 'Guide, Shortcuts & Updates', 'ຄູ່ມື & ອັບເດດໃໝ່')}
-        </MenuItem>
+      </MenuSection>
+      <MenuSection title={tr('ช่วยเหลือ', 'Help', 'ຊ່ວຍເຫຼືອ')}>
+        <MenuItem icon={<IconStart />} onSelect={onOpenStart}>{tr('เริ่มใช้งานเร็วและตัวอย่าง', 'Quick start and samples', 'ເລີ່ມໃຊ້ງານໄວ ແລະ ຕົວຢ່າງ')}</MenuItem>
+        <MenuItem icon={<IconGuide />} onSelect={onOpenGuide}>{tr('คู่มือและคีย์ลัด', 'Guide and shortcuts', 'ຄູ່ມື ແລະ ຄີລັດ')}</MenuItem>
+        <MenuItem icon={<IconNews />} onSelect={onOpenNews}>{tr('มีอะไรใหม่', "What's new", 'ມີຫຍັງໃໝ່')}</MenuItem>
+        {installState !== 'none' && <MenuItem icon={<IconInstall />} onSelect={onInstall}>{tr('ติดตั้งเป็นแอปในเครื่อง', 'Install as an app', 'ຕິດຕັ້ງເປັນແອັບໃນເຄື່ອງ')}</MenuItem>}
       </MenuSection>
     </>
   );
@@ -398,7 +426,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             id="btnAutoOptimize"
             type="button"
-            className={`btn btn-sm ${!status.allOk ? 'btn-primary' : ''}`}
+            className={`btn btn-sm ${status && !status.allOk ? 'btn-primary' : ''}`}
             onClick={onAutoOptimize}
             disabled={busy}
             title={tr('ปรับขนาดหน้าตัดเหล็กอัตโนมัติให้ผ่านเกณฑ์ AISC 360-22', 'Auto-optimize steel sections to pass AISC 360-22', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}

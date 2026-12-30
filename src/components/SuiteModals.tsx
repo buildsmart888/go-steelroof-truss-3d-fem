@@ -1,16 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import {
   deleteSteelCloudProject,
-  isSupabaseConfigured,
   listSteelCloudProjects,
-  loginMember,
   logoutMember,
-  registerMember,
   type SteelCloudProject,
   type SuiteMemberUser,
 } from '../services/authService';
-import type { TrussPart } from '../engine/steelPieces';
+import type { RoofRun, TrussRun } from '../engine/analysis';
+import { GROUP_INFO, type TrussPart } from '../engine/steelPieces';
 import type { RoofElementResult, RoofType, TrussType } from '../types/steel';
 import { APP_VERSION } from '../version';
 import {
@@ -31,104 +29,12 @@ import {
   IconSketch,
   IconSignOut,
   IconTruss,
-  IconUser,
   IconWarning,
 } from './icons';
 import SectionSelect from './SectionSelect';
 
-/* ==================== 1. AUTH MODAL ==================== */
-export const AuthModal: React.FC<{
-  open: boolean;
-  onClose: () => void;
-  onAuthenticated: (user: SuiteMemberUser) => void;
-}> = ({ open, onClose, onAuthenticated }) => {
-  const { tr } = useI18n();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [licenseNo, setLicenseNo] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  if (!open) return null;
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr(null);
-    setBusy(true);
-    try {
-      const res =
-        mode === 'login'
-          ? await loginMember(email, password)
-          : await registerMember({ email, password, fullName, licenseNo });
-      if (res.error) setErr(res.error);
-      else if (res.user) {
-        onAuthenticated(res.user);
-        onClose();
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form className="modal-card" style={{ width: 'min(430px, 95vw)' }} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <IconUser />
-            <strong>{mode === 'login' ? tr('เข้าสู่ระบบ BuildSmart Suite', 'Sign in to BuildSmart Suite') : tr('สมัครสมาชิก (Open Beta ฟรี)', 'Register (Free Open Beta)')}</strong>
-          </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
-        </div>
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            {isSupabaseConfigured
-              ? tr('ใช้บัญชีเดียวกับ RC-FloorFEM เพื่อซิงก์โครงการบนคลาวด์', 'Uses the same account as RC-FloorFEM for Cloud Projects.')
-              : tr('โหมดทดลองในเครื่อง (Local Demo) — ตั้งค่า VITE_SUPABASE_URL เพื่อต่อคลาวด์เดียวกับ RC-FloorFEM', 'Local Demo mode — configure VITE_SUPABASE_URL to connect shared RC-FloorFEM cloud.')}
-          </div>
-          {err && <div className="warn-box" style={{ margin: 0 }}>{err}</div>}
-          <div>
-            <label>{tr('อีเมล', 'Email')}</label>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="engineer@example.com" />
-          </div>
-          <div>
-            <label>{tr('รหัสผ่าน', 'Password')}</label>
-            <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-          {mode === 'register' && (
-            <>
-              <div>
-                <label>{tr('ชื่อ-นามสกุล (แสดงในรายงาน A4)', 'Full Name (shown in A4 report)')}</label>
-                <input value={fullName} onChange={(e) => setFullName(e.target.value)} />
-              </div>
-              <div>
-                <label>{tr('เลขที่ใบอนุญาต กว. (ภย./สย.)', 'License No.')}</label>
-                <input value={licenseNo} onChange={(e) => setLicenseNo(e.target.value)} placeholder="ภย.12345" />
-              </div>
-            </>
-          )}
-        </div>
-        <div className="modal-footer">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              setMode(mode === 'login' ? 'register' : 'login');
-              setErr(null);
-            }}
-          >
-            {mode === 'login' ? tr('ยังไม่มีบัญชี? สมัครใหม่', 'Register new account') : tr('มีบัญชีแล้ว? เข้าสู่ระบบ', 'Back to sign in')}
-          </button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
-            {busy ? '...' : mode === 'login' ? tr('เข้าสู่ระบบ', 'Sign in') : tr('สมัครสมาชิก', 'Register')}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-};
+/** Brings KaTeX along, so it loads when a member is first opened */
+const MemberCalc = lazy(() => import('./MemberCalc'));
 
 /* ==================== 2. CLOUD PROJECTS MODAL ==================== */
 export const CloudProjectsModal: React.FC<{
@@ -146,7 +52,7 @@ export const CloudProjectsModal: React.FC<{
   const [error, setError] = useState('');
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
@@ -156,12 +62,12 @@ export const CloudProjectsModal: React.FC<{
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     setConfirmId(null);
     if (open && user) void reload();
-  }, [open, user]);
+  }, [open, user, reload]);
 
   if (!open || !user) return null;
 
@@ -347,7 +253,7 @@ export const NewProjectModal: React.FC<{
 }> = ({ open, onClose, onCreate }) => {
   const { tr } = useI18n();
   const [mod, setMod] = useState<'roof' | 'truss'>('roof');
-  const [projectName, setProjectName] = useState('โครงการหลังคาเหล็กใหม่');
+  const [projectName, setProjectName] = useState(() => tr('โครงการหลังคาเหล็กใหม่', 'New steel roof'));
   const [engineer, setEngineer] = useState('');
   const [licenseNo, setLicenseNo] = useState('');
   const [roofType, setRoofType] = useState<RoofType>('hip');
@@ -393,7 +299,7 @@ export const NewProjectModal: React.FC<{
           <div className="field-grid">
             <div>
               <label>{tr('วิศวกรผู้ออกแบบ', 'Structural Engineer')}</label>
-              <input value={engineer} onChange={(e) => setEngineer(e.target.value)} placeholder="นาย..." />
+              <input value={engineer} onChange={(e) => setEngineer(e.target.value)} placeholder={tr('ชื่อ นามสกุล', 'Full name')} />
             </div>
             <div>
               <label>{tr('เลขที่ใบอนุญาต กว.', 'License No.')}</label>
@@ -405,22 +311,22 @@ export const NewProjectModal: React.FC<{
               <div>
                 <label>{tr('รูปทรงหลังคา', 'Roof Shape')}</label>
                 <select value={roofType} onChange={(e) => setRoofType(e.target.value as RoofType)}>
-                  <option value="hip">ปั้นหยา (Hip)</option>
-                  <option value="gable">จั่ว (Gable)</option>
-                  <option value="leanto">เพิงหมาแหงน (Lean-to)</option>
-                  <option value="manila">มะนิลา (Manila)</option>
-                  <option value="L">รูปตัว L (L-Shape)</option>
-                  <option value="T">รูปตัว T (T-Shape)</option>
-                  <option value="free">ผสม / วาดเอง (Mixed outline)</option>
+                  <option value="hip">{tr('ปั้นหยา', 'Hip')}</option>
+                  <option value="gable">{tr('จั่ว', 'Gable')}</option>
+                  <option value="leanto">{tr('เพิงหมาแหงน', 'Lean-to')}</option>
+                  <option value="manila">{tr('มะนิลา', 'Manila')}</option>
+                  <option value="L">{tr('รูปตัว L', 'L-shape')}</option>
+                  <option value="T">{tr('รูปตัว T', 'T-shape')}</option>
+                  <option value="free">{tr('ผสม / วาดเอง', 'Mixed / own outline')}</option>
                 </select>
               </div>
               <div className="field-grid" style={{ margin: 0 }}>
                 <div>
-                  <label>W (ม.)</label>
+                  <label>W ({tr('ม.', 'm')})</label>
                   <input type="number" min={3} step={0.5} value={W} onChange={(e) => setW(Number(e.target.value) || 8)} />
                 </div>
                 <div>
-                  <label>L (ม.)</label>
+                  <label>L ({tr('ม.', 'm')})</label>
                   <input type="number" min={4} step={0.5} value={L} onChange={(e) => setL(Number(e.target.value) || 12)} />
                 </div>
               </div>
@@ -441,7 +347,7 @@ export const NewProjectModal: React.FC<{
                 </select>
               </div>
               <div>
-                <label>Span (ม.)</label>
+                <label>{tr('ช่วงพาด (ม.)', 'Span (m)')}</label>
                 <input type="number" min={4} step={1} value={span} onChange={(e) => setSpan(Number(e.target.value) || 12)} />
               </div>
             </div>
@@ -523,7 +429,7 @@ export const StatusIssuesModal: React.FC<{
                       <td><strong>{'label' in item ? item.label : item.id}</strong></td>
                       <td>{item.secId}</td>
                       <td className="num" style={{ color: 'var(--fail-fg)', fontWeight: 700 }}>{item.dc.toFixed(2)}</td>
-                      <td>{'reason' in item ? item.reason : item.chk.reason}</td>
+                      <td>{'reason' in item ? tr(item.reason, item.reasonEn) : tr(item.chk.reason, item.chk.reasonEn)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -556,27 +462,28 @@ export const MemberInspectorModal: React.FC<{
   open: boolean;
   roofElem?: RoofElementResult | null;
   trussMem?: TrussPart | null;
+  /** Finished runs, for the full calculation */
+  roof?: RoofRun;
+  truss?: TrussRun;
   onOverrideRoofSection?: (id: string, secId: string) => void;
   onClose: () => void;
-}> = ({ open, roofElem, trussMem, onOverrideRoofSection, onClose }) => {
+}> = ({ open, roofElem, trussMem, roof, truss, onOverrideRoofSection, onClose }) => {
   const { tr } = useI18n();
   if (!open || (!roofElem && !trussMem)) return null;
 
-  const chk = roofElem ? roofElem.chk : trussMem!.chk;
-  const tie = trussMem?.tie;
-  const id = roofElem ? roofElem.id : trussMem!.label;
-  const secId = roofElem ? roofElem.secId : trussMem!.secId;
-  const dc = roofElem ? roofElem.dc : trussMem!.dc;
-  const pass = roofElem ? roofElem.pass : trussMem!.pass;
+  const member = (roofElem ?? trussMem)!;
+  const { chk, secId, dc, pass } = member;
+  const label = roofElem ? roofElem.id : trussMem!.label;
+  const group = GROUP_INFO[member.group];
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ width: 'min(560px, 95vw)', maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 'min(860px, 96vw)', maxHeight: '92vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <strong>{tr(`รายการตรวจสอบชิ้นส่วน ${id}`, `Member Inspection: ${id}`)}</strong>
+            <strong>{tr(`รายการคำนวณ ${group.th} ${label}`, `${group.en} ${label}: calculation`)}</strong>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {!chk ? `${secId} · AISC 360-22 (J3.7 / D2)` : <>{secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} ม. · Cb {chk.Cb.toFixed(2)} · Mn/Mp {chk.MnLTBReduction.toFixed(2)})</>}
+              {!chk ? `${secId} · AISC 360-22 (J3.7 / D2)` : <>{secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} {tr('ม.', 'm')} · Cb {chk.Cb.toFixed(2)} · KL/r {chk.KLr.toFixed(0)})</>}
             </div>
           </div>
           <span className={pass ? 'badge-pass' : 'badge-fail'}>D/C {dc.toFixed(2)} {pass ? 'PASS' : 'FAIL'}</span>
@@ -588,46 +495,9 @@ export const MemberInspectorModal: React.FC<{
               <SectionSelect value={roofElem.secId} onChange={(sec) => onOverrideRoofSection(roofElem.id, sec)} />
             </div>
           )}
-
-          {tie && (
-            <table>
-              <tbody>
-                <tr><th>{tr('แรงดึงออกแบบ', 'Design tension')}</th><td className="num">{tie.T.toFixed(0)} kgf</td></tr>
-                {tie.yieldCap !== undefined && <tr><th>{tr('กำลังที่จุดคราก', 'Strength at yielding')}</th><td className="num">{tie.yieldCap.toFixed(0)} kgf</td></tr>}
-                <tr><th>{tr('กำลังที่เกลียวหรือจุดต่อ', 'Strength at the thread or joint')}</th><td className="num">{tie.cap.toFixed(0)} kgf</td></tr>
-                {tie.slender !== undefined && <tr><th>L/r</th><td className="num">{tie.slender.toFixed(0)} (≤ 300)</td></tr>}
-              </tbody>
-            </table>
-          )}
-
-          {chk && <div className="kpi-row">
-            <div className="kpi">
-              <div className="kpi-label">Axial P / φPn</div>
-              <div className="kpi-val">{(chk.rP * 100).toFixed(0)}%</div>
-            </div>
-            <div className="kpi">
-              <div className="kpi-label">Flexure Mx / φMnx</div>
-              <div className="kpi-val">{(chk.rMx * 100).toFixed(0)}%</div>
-            </div>
-            <div className="kpi">
-              <div className="kpi-label">Shear V / φVn</div>
-              <div className="kpi-val">{(chk.rV * 100).toFixed(0)}%</div>
-            </div>
-            <div className="kpi">
-              <div className="kpi-label">Slenderness KL/r</div>
-              <div className="kpi-val">{chk.KLr.toFixed(0)}</div>
-            </div>
-          </div>}
-
-          {chk && <table>
-            <tbody>
-              <tr><th>{tr('กำลังรับแรงตามแนวแกน φPn', 'Axial Capacity Pc')}</th><td className="num">{chk.Pc.toFixed(0)} kgf</td></tr>
-              <tr><th>{tr('กำลังรับโมเมนต์แกนหลัก φMnx (รวม LTB/FLB)', 'Flexural Capacity Mcx')}</th><td className="num">{chk.Mcx.toFixed(1)} kg-m</td></tr>
-              <tr><th>{tr('กำลังรับแรงเฉือน φVn', 'Shear Capacity Vc')}</th><td className="num">{chk.Vc.toFixed(0)} kgf</td></tr>
-              <tr><th>{tr('การแอ่นตัว SLS / เกณฑ์ยอมรับ', 'SLS Deflection / Limit')}</th><td className="num">{chk.deflCm.toFixed(2)} / {chk.deflAllowCm.toFixed(2)} cm (L/{chk.deflLimitRatio})</td></tr>
-              <tr><th>{tr('สรุปผล', 'Status')}</th><td><strong>{chk.reason}</strong></td></tr>
-            </tbody>
-          </table>}
+          <Suspense fallback={<div className="support-note">{tr('กำลังเตรียมรายการคำนวณ', 'Preparing the calculation', 'ກຳລັງກຽມລາຍການຄຳນວນ')}</div>}>
+            <MemberCalc key={member.id} roof={roofElem ? roof : undefined} truss={roofElem ? undefined : truss} id={member.id} />
+          </Suspense>
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>{tr('ปิด', 'Close')}</button>
@@ -648,7 +518,7 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <IconGuide />
-            <strong>{tr(`คู่มือการใช้งาน & อัปเดต ${APP_VERSION}`, `User Guide & Release Notes ${APP_VERSION}`)}</strong>
+            <strong>{tr(`คู่มือการใช้งาน ${APP_VERSION}`, `User guide ${APP_VERSION}`, `ຄູ່ມືການໃຊ້ງານ ${APP_VERSION}`)}</strong>
           </div>
           <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
@@ -663,7 +533,10 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
               <li>{tr('รูปแบบ วัสดุ จุดรองรับ หน้าตัด แรงกระทำ: กรอกทีละหัวข้อแล้วกด "ถัดไป"', 'Shape, material, supports, sections, loads: fill in one at a time and press Next')}</li>
               <li>{tr('โครงถัก: ขั้นรูปแบบมีโครงถักรอง แป sag rod และค้ำยัน X ให้ติ๊กใส่ แล้วเลือกหน้าตัดในขั้นหน้าตัด โปรแกรมวิเคราะห์และออกแบบให้ทั้งหมด', 'Truss: the shape step has secondary trusses, purlins, sag rods and X-bracing to tick on. Pick their sections in the section step; all are analysed and designed')}</li>
               <li>{tr('ดูแรงบนหลังคา: ปุ่ม "แรง" ในหน้า 3D คลุมผิวหลังคาด้วยสีของแต่ละเคส พร้อมลูกศรและค่าตามที่กรอก', 'See the loads: the "Loads" button in 3D lays each case over the roof in its colour, with arrows and the values typed in')}</li>
-              <li>{tr('กดวิเคราะห์ แล้วกดออกแบบ ถ้าขึ้นสีแดงให้ดูทางแก้ในแถบซ้าย', 'Press Analyse, then Design. If a step turns red, the left panel says how to fix it')}</li>
+              <li>{tr('โครงถักยื่นเลยจุดรองรับ: ในขั้นรูปแบบเลือกช่องลายด้านซ้ายหรือขวา แล้วใส่จำนวนช่องกับความยาวช่อง', 'Truss past its supports: in the shape step tick panels on the left or right and give their number and length', 'ໂຄງຖັກຍື່ນເລີຍຈຸດຮອງຮັບ: ໃນຂັ້ນຮູບແບບເລືອກຊ່ອງລາຍດ້ານຊ້າຍ ຫຼື ຂວາ ແລ້ວໃສ່ຈຳນວນຊ່ອງກັບຄວາມຍາວຊ່ອງ')}</li>
+              <li>{tr('หน้า 3D: ปุ่ม "ป้าย" บอกกลุ่มและหน้าตัด ปุ่ม "แรงลงเสา" แสดงลูกศรยาวตามค่าแรง คลิกชิ้นส่วนเพื่อดูรายการคำนวณ', 'In 3D: "Tags" names the groups and sections, "Column forces" draws arrows as long as the force. Click a member for its calculation', 'ໜ້າ 3D: ປຸ່ມ "ປ້າຍ" ບອກກຸ່ມ ແລະ ໜ້າຕັດ ປຸ່ມ "ແຮງລົງເສົາ" ສະແດງລູກສອນຍາວຕາມຄ່າແຮງ ຄລິກຊິ້ນສ່ວນເພື່ອເບິ່ງລາຍການຄຳນວນ')}</li>
+              <li>{tr('แก้แบบให้พอใจก่อน แล้วกดวิเคราะห์ และกดออกแบบ ถ้าขึ้นสีแดงให้ดูทางแก้ในแถบตั้งค่า ถ้าอยากเห็นผลทุกครั้งที่แก้ ให้ติ๊ก "วิเคราะห์อัตโนมัติ"', 'Finish editing, press Analyse, then Design. If a step turns red, the settings panel says how to fix it. Tick "Auto-analyse" to see the result after every change', 'ແກ້ແບບໃຫ້ພໍໃຈກ່ອນ ແລ້ວກົດວິເຄາະ ແລະ ກົດອອກແບບ ຖ້າຂຶ້ນສີແດງໃຫ້ເບິ່ງທາງແກ້ໃນແຖບຕັ້ງຄ່າ ຖ້າຢາກເຫັນຜົນທຸກຄັ້ງທີ່ແກ້ ໃຫ້ຕິກ "ວິເຄາະອັດຕະໂນມັດ"')}</li>
+              <li>{tr('แถบซ้ายและขวา: ยุบ ลากขอบเพื่อย่อหรือขยาย และสลับฝั่งได้ โปรแกรมจำไว้ให้', 'Side panels: fold them, drag the edge to resize, or swap them. The arrangement is remembered', 'ແຖບຊ້າຍ ແລະ ຂວາ: ພັບ ລາກຂອບເພື່ອຍໍ່ ຫຼື ຂະຫຍາຍ ແລະ ສະຫຼັບຝັ່ງໄດ້')}</li>
               <li>{tr('ตรวจรายการคำนวณ A4 และแบบก่อสร้าง A3 บนจอก่อนพิมพ์เป็น PDF', 'Check the A4 report and the A3 drawings on screen before printing to PDF')}</li>
               <li>{tr('ส่งออก BOQ Excel, SketchUp, DXF, IFC', 'Export BOQ Excel, SketchUp, DXF and IFC')}</li>
             </ol>
@@ -683,9 +556,9 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
           <div>
             <strong className="with-icon"><IconInspect /> {tr('2. มาตรฐานวิศวกรรมที่ตรวจสอบ', '2. Verified Engineering Standards')}</strong>
             <ul style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text-secondary)' }}>
-              <li>AISC 360-22 (LRFD / ASD) พร้อม Compactness, LTB, AISI S100 (แปกัลวาไนซ์ G450) และ AISC G6 (ท่อกลม)</li>
-              <li>กฎกระทรวง พ.ศ. 2566 / วสท. พร้อมแรงลมกระทำตั้งฉากกับผืนหลังคา</li>
-              <li>3D Space Frame FEM (12-DOF) + ตรวจจับภาวะไม่เสถียร (StabilityReport) + Relative Midspan Deflection</li>
+              <li>{tr('AISC 360-22 (LRFD / ASD) พร้อม Compactness, LTB, AISI S100 (แปกัลวาไนซ์ G450) และ AISC G6 (ท่อกลม)', 'AISC 360-22 (LRFD / ASD) with compactness and LTB, AISI S100 (galvanized purlins G450) and AISC G6 (round pipe)')}</li>
+              <li>{tr('กฎกระทรวง พ.ศ. 2566 / วสท. พร้อมแรงลมกระทำตั้งฉากกับผืนหลังคา', 'Thai Ministerial Regulation 2566 (2023) / EIT, with wind normal to each roof plane')}</li>
+              <li>{tr('3D Space Frame FEM (12-DOF) + ตรวจจับภาวะไม่เสถียร (StabilityReport) + Relative Midspan Deflection', '3D space frame FEM (12 DOF), detection of unstable models and midspan deflection')}</li>
             </ul>
           </div>
           <div>

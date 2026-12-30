@@ -1,3 +1,4 @@
+import type { BookSetup } from '../engine/bookSetup';
 export type DesignMethod = 'LRFD' | 'ASD';
 export type LoadCode = 'thai2566' | 'aisc' | 'both';
 export type SteelGradeId = 'SS400' | 'A36' | 'SS490' | 'SM490';
@@ -332,6 +333,7 @@ export interface StabilityReport {
   singularDofCount: number;
   minPivotRatio: number;
   warnings: string[];
+  warningsEn: string[];
 }
 
 export interface RoofElementResult extends RoofElement {
@@ -452,6 +454,14 @@ export interface SystemResult {
   eaveForce: number;
 }
 
+/** Panels with webs that run on past the supports, counted from each support outwards */
+export interface TrussCantilever {
+  left: number;
+  right: number;
+  /** Length of one panel (m) */
+  width: number;
+}
+
 export interface TrussInputs {
   projectName?: string;
   engineer?: string;
@@ -483,6 +493,8 @@ export interface TrussInputs {
   eaveH?: number;
   terrain?: 'urban' | 'open';
   sections: Record<TrussMemberGroup, string>;
+  /** Absent when only the top chord runs past the supports */
+  cantilever?: TrussCantilever;
   /** Absent when purlins alone span between the trusses */
   secondary?: SecondaryTruss;
   purlins?: TrussPurlins;
@@ -515,8 +527,11 @@ export interface TrussModel {
   inp: TrussInputs;
   nodes: TrussNode[];
   members: TrussMember[];
+  /** Panel points between the supports, both supports included */
   botIds: number[];
   topIds: number[];
+  /** Panel points past each support, from the support outwards */
+  out: Record<'left' | 'right', { top: number[]; bot: number[] }>;
   supLeftId: number;
   supRightId: number;
 }
@@ -603,4 +618,6 @@ export interface SuiteProjectState {
   module: 'roof' | 'truss';
   roofInp: RoofInputs;
   trussInp: TrussInputs;
+  /** Choices for the calculation book */
+  book?: BookSetup;
 }

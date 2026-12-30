@@ -45,6 +45,7 @@ describe('IFC ids and text', () => {
 describe('IFC4 export', () => {
   it('is plain ASCII, closed, and never refers to a missing entity', () => {
     const { ifc } = roofIfc({ projectName: "บ้านคุณสมชาย's (ก\\ข)" });
+    // eslint-disable-next-line no-control-regex
     expect(ifc).toMatch(/^[\x0A\x0D\x20-\x7E]*$/);
     expect(ifc).toContain("FILE_SCHEMA(('IFC4'))");
     expect(ifc.trimEnd().endsWith('END-ISO-10303-21;')).toBe(true);
@@ -112,6 +113,7 @@ describe('DXF export', () => {
     const { model, result } = solved({ projectName: 'บ้านคุณสมชาย '.repeat(30) });
     const truss = solvedTruss();
     for (const dxf of [buildRoofDXF(model, result, false), buildRoofDXF(model, result, true), buildTrussDXF(truss.model, truss.result, false)]) {
+      // eslint-disable-next-line no-control-regex
       expect(dxf).toMatch(/^[\x0A\x20-\x7E]*$/);
       expect(Math.max(...pairs(dxf).map(([, v]) => v.length))).toBeLessThanOrEqual(255);
       expect(pairs(dxf).every(([c]) => Number.isInteger(c))).toBe(true);

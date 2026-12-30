@@ -17,7 +17,7 @@ import {
 import { NumberInput } from './NumberInput';
 import SectionSelect from './SectionSelect';
 import SupportPanel from './SupportPanel';
-import { TrussSystemFields, TrussSystemSections } from './TrussSystemFields';
+import { TrussCantileverFields, TrussSystemFields, TrussSystemSections } from './TrussSystemFields';
 
 type Update<T> = (patch: Partial<T> | ((prev: T) => T)) => void;
 type Choice<K extends string> = [value: K, th: string, en: string];
@@ -170,7 +170,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
             <div className="list-row" style={{ padding: '5px 8px' }}>
               <span className="with-icon" style={{ fontSize: 10.5, color: 'var(--pass-fg)', fontWeight: 700 }}>
                 <IconLock />
-                ล็อกพิกัด: {roofInp.importedFromLabel}
+                {tr('ล็อกพิกัด', 'Locked')}: {tr(roofInp.importedFromLabel, roofInp.importedFromLabel.replace(/ต้น$/, 'columns'), roofInp.importedFromLabel.replace(/ต้น$/, 'ຕົ້ນ'))}
               </span>
               <button
                 type="button"
@@ -309,7 +309,9 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         <div className="support-note">
           {roofInp.rafterBeam
             ? tr(`จันทันยาวสุดเดิม ${rafterLen.toFixed(2)} ม. โปรแกรมแบ่งช่วงให้ไม่เกินค่านี้ พร้อมดั้งรับสะพานลงขื่อ`, `The longest rafter is ${rafterLen.toFixed(2)} m. It is split to this span, with posts down to the tie beams.`)
-            : tr(`จันทันยาวสุด ${rafterLen.toFixed(2)} ม.${rafterLen > 4 ? ' ค่อนข้างยาว แนะนำให้ใส่สะพานรับจันทัน' : ''}`, `The longest rafter is ${rafterLen.toFixed(2)} m.${rafterLen > 4 ? ' That is long; a beam under it is recommended.' : ''}`)}
+            : rafterLen > 4
+              ? tr(`จันทันยาวสุด ${rafterLen.toFixed(2)} ม. ค่อนข้างยาว แนะนำให้ใส่สะพานรับจันทัน`, `The longest rafter is ${rafterLen.toFixed(2)} m. That is long; a beam under it is recommended.`)
+              : tr(`จันทันยาวสุด ${rafterLen.toFixed(2)} ม.`, `The longest rafter is ${rafterLen.toFixed(2)} m.`)}
         </div>
           </section>
         )}
@@ -410,25 +412,25 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
               value={roofInp.loadCode}
               onChange={(e) => updateRoof({ loadCode: e.target.value as RoofInputs['loadCode'] })}
             >
-              <option value="thai2566">กฎกระทรวง 2566</option>
+              <option value="thai2566">{tr('กฎกระทรวง 2566', 'Thai regulation 2566')}</option>
               <option value="aisc">ASCE 7 / AISC</option>
-              <option value="both">ทั้งสองมาตรฐาน</option>
+              <option value="both">{tr('ทั้งสองมาตรฐาน', 'Both')}</option>
             </select>
           </div>
           <div>
-            <label>DL มุง (kg/m²)</label>
+            <label>{tr('DL มุง (kg/m²)', 'DL roofing (kg/m²)')}</label>
             <NumberInput value={roofInp.dlRoof} limits={ROOF_LIMITS.dlRoof} onCommit={(v) => updateRoof({ dlRoof: v })} />
           </div>
           <div>
-            <label>DL ฝ้า (kg/m²)</label>
+            <label>{tr('DL ฝ้า (kg/m²)', 'DL ceiling (kg/m²)')}</label>
             <NumberInput value={roofInp.dlCeil} limits={ROOF_LIMITS.dlCeil} onCommit={(v) => updateRoof({ dlCeil: v })} />
           </div>
           <div>
-            <label>Lr จร (kg/m²)</label>
+            <label>{tr('Lr จร (kg/m²)', 'Live Lr (kg/m²)')}</label>
             <NumberInput value={roofInp.ll} limits={ROOF_LIMITS.ll} onCommit={(v) => updateRoof({ ll: v })} />
           </div>
           <div>
-            <label>WL ลม (kg/m²)</label>
+            <label>{tr('WL ลม (kg/m²)', 'Wind WL (kg/m²)')}</label>
             <NumberInput value={roofInp.wl} limits={ROOF_LIMITS.wl} onCommit={(v) => updateRoof({ wl: v })} />
           </div>
           <div>
@@ -482,12 +484,16 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         <div className="sec-heading"><IconDimension /> {tr('ขอบเขตโครงถัก', 'Truss outline')}</div>
         <div className="field-grid">
           <div>
-            <label>Span (ม.)</label>
+            <label>{tr('ช่วงพาด (ม.)', 'Span (m)')}</label>
             <NumberInput step="1" value={trussInp.span} limits={TRUSS_LIMITS.span} onCommit={(v) => updateTruss({ span: v })} />
           </div>
           <div>
-            <label>Rise (ม.)</label>
+            <label>{tr('ความสูงโครง (ม.)', 'Rise (m)')}</label>
             <NumberInput step="0.2" value={trussInp.rise} limits={TRUSS_LIMITS.rise} onCommit={(v) => updateTruss({ rise: v })} />
+          </div>
+          <div>
+            <label>{tr('ลึกที่จุดรองรับ (ม.)', 'Depth at the support (m)', 'ເລິກຢູ່ຈຸດຮອງຮັບ (ມ.)')}</label>
+            <NumberInput step="0.1" value={trussInp.edgeH} limits={TRUSS_LIMITS.edgeH} onCommit={(v) => updateTruss({ edgeH: v })} />
           </div>
           <div>
             <label>{tr('จำนวนช่อง Panels', 'Panels')}</label>
@@ -519,13 +525,14 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
               value={trussInp.modelMode}
               onChange={(e) => updateTruss({ modelMode: e.target.value as TrussInputs['modelMode'] })}
             >
-              <option value="frame">Frame (มีโมเมนต์คอร์ด)</option>
+              <option value="frame">{tr('Frame (มีโมเมนต์คอร์ด)', 'Frame (chords in bending)')}</option>
               <option value="truss">Pin-Jointed Truss</option>
             </select>
           </div>
         </div>
           </section>
         )}
+        {show('shape') && <TrussCantileverFields inp={trussInp} model={trussRun.model} onChange={updateTruss} />}
         {show('shape') && <TrussSystemFields inp={trussInp} model={trussRun.model} onChange={updateTruss} />}
         {show('material') && (
           <section>
@@ -601,19 +608,19 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         <div className="sec-heading"><IconLoads /> {tr('แรงกระทำ', 'Loads')}</div>
         <div className="field-grid">
           <div>
-            <label>DL มุง (kg/m²)</label>
+            <label>{tr('DL มุง (kg/m²)', 'DL roofing (kg/m²)')}</label>
             <NumberInput value={trussInp.dlRoof} limits={TRUSS_LIMITS.dlRoof} onCommit={(v) => updateTruss({ dlRoof: v })} />
           </div>
           <div>
-            <label>DL ฝ้า (kg/m²)</label>
+            <label>{tr('DL ฝ้า (kg/m²)', 'DL ceiling (kg/m²)')}</label>
             <NumberInput value={trussInp.dlCeil} limits={TRUSS_LIMITS.dlCeil} onCommit={(v) => updateTruss({ dlCeil: v })} />
           </div>
           <div>
-            <label>Lr จร (kg/m²)</label>
+            <label>{tr('Lr จร (kg/m²)', 'Live Lr (kg/m²)')}</label>
             <NumberInput value={trussInp.ll} limits={TRUSS_LIMITS.ll} onCommit={(v) => updateTruss({ ll: v })} />
           </div>
           <div>
-            <label>WL ลม (kg/m²)</label>
+            <label>{tr('WL ลม (kg/m²)', 'Wind WL (kg/m²)')}</label>
             <NumberInput value={trussInp.wl} limits={TRUSS_LIMITS.wl} onCommit={(v) => updateTruss({ wl: v })} />
           </div>
           <div>
@@ -670,17 +677,17 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
 /** Who and what the report and drawings are for. Not part of the calculation. */
 export function ProjectFields({ inp, onChange }: { inp: RoofInputs | TrussInputs; onChange: (patch: Pick<RoofInputs, 'projectName' | 'engineer' | 'licenseNo'>) => void }) {
   const { tr } = useI18n();
-  const field = (key: 'projectName' | 'engineer' | 'licenseNo', th: string, en: string, wide = false) => (
+  const field = (key: 'projectName' | 'engineer' | 'licenseNo', name: string, wide = false) => (
     <div style={wide ? { gridColumn: '1 / -1' } : undefined}>
-      <label htmlFor={`prj-${key}`}>{tr(th, en)}</label>
+      <label htmlFor={`prj-${key}`}>{name}</label>
       <input id={`prj-${key}`} value={inp[key] || ''} onChange={(e) => onChange({ [key]: e.target.value })} />
     </div>
   );
   return (
     <div className="field-grid">
-      {field('projectName', 'ชื่อโครงการ', 'Project name', true)}
-      {field('engineer', 'วิศวกรผู้ออกแบบ', 'Engineer')}
-      {field('licenseNo', 'เลขทะเบียน กว.', 'Licence no.')}
+      {field('projectName', tr('ชื่อโครงการ', 'Project name'), true)}
+      {field('engineer', tr('วิศวกรผู้ออกแบบ', 'Engineer'))}
+      {field('licenseNo', tr('เลขทะเบียน กว.', 'Licence no.'))}
     </div>
   );
 }

@@ -33,7 +33,7 @@ export function secondaryInputs(inp: TrussInputs & { secondary: SecondaryTruss }
   const s = inp.secondary;
   return {
     ...inp, type: s.type, modelMode: 'frame', support: 'pin-roller', span: inp.spacing, rise: 0, edgeH: s.depth, curveTop: 0, curveBot: 0,
-    panels: s.panels, oh: 0, spacing: 1, nBays: 1, ptTop: 0, ptBot: 0, bcBraceM: s.bcBraceM, sections: s.sections, secondary: undefined, base: undefined,
+    panels: s.panels, oh: 0, spacing: 1, nBays: 1, ptTop: 0, ptBot: 0, bcBraceM: s.bcBraceM, sections: s.sections, secondary: undefined, cantilever: undefined, base: undefined,
   };
 }
 

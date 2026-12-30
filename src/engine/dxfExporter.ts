@@ -1,3 +1,4 @@
+import { chordPoints } from './truss2dSolver';
 import type { RoofAnalysisResult, RoofMemberGroup, SecondaryGroup, SteelSection, SystemGroup, TrussAnalysisResult, TrussMemberGroup, TrussModel } from '../types/steel';
 import { DxfWriter, wrapText, type DxfLayer } from './dxfWriter';
 import type { RoofModel } from './fem3dSolver';
@@ -6,7 +7,7 @@ import { distinct, gridName, middleFrame, roofSectionElems } from './figures';
 import { roofRuns, secondaryRuns, systemRuns, trussRuns, type Run } from './memberRuns';
 import { systemBars } from './trussSystem';
 
-const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
+export const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
   eave: { name: 'S_EAVE_BEAM', aci: 5 },
   rafter: { name: 'S_RAFTER', aci: 3 },
   king: { name: 'S_KING_POST', aci: 2 },
@@ -17,7 +18,7 @@ const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
   purlin: { name: 'S_PURLIN', aci: 8 },
   strut: { name: 'S_WEB_STRUT', aci: 6 },
 };
-const TRUSS_LAYER: Record<TrussMemberGroup | SecondaryGroup | SystemGroup, DxfLayer> = {
+export const TRUSS_LAYER: Record<TrussMemberGroup | SecondaryGroup | SystemGroup, DxfLayer> = {
   tc: { name: 'S_TRUSS_TOP_CHORD', aci: 5 },
   bc: { name: 'S_TRUSS_BOT_CHORD', aci: 3 },
   vt: { name: 'S_TRUSS_VERTICAL', aci: 2 },
@@ -301,7 +302,7 @@ export function buildTrussDXF(model: TrussModel, result: TrussAnalysisResult, is
     d.text('S_SUPPORTS', s.x + (i ? 1.4 : -1.4) * h, s.z - 2 * h, `${name}=${kg(f.Rz)} kg`, { h: 0.9 * h, align: i ? 'left' : 'right' });
   });
   const base = z0 - 3 * h;
-  const panels = distinct(model.botIds.map((i) => nodes[i].x));
+  const panels = distinct(chordPoints(model, 'bot').map((i) => nodes[i].x));
   d.chain('x', distinct([x0, ...panels, x1]), base, base - 2.5 * h);
   d.dim('x', [L.x, base], [R.x, base], base - 5 * h);
   d.dim('y', [x0 - h, L.z], [x0 - h, z1], x0 - 3.5 * h);

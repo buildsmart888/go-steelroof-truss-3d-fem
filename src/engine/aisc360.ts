@@ -379,7 +379,7 @@ export function checkAISC360(
   // 4. Shear, and web crippling where a purlin bears on its rafter
   let phiV: number;
   let Aw: number;
-  let Cv = 1;
+  let Cv: number;
   if (cold) {
     const v = cfShear(sec, Fy, E);
     phiV = fac(AISI_FACTORS.V);

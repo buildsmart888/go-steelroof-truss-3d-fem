@@ -1,10 +1,14 @@
+import { chordPoints } from '../engine/truss2dSolver';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { RoofModel } from '../engine/fem3dSolver';
 import { arrowPoints, LOAD_COLOR, roofCladding, trussCladding, type LoadKind } from '../engine/loadCladding';
+import { designRoofBase } from '../engine/baseConnection';
+import { PAD_MM, rodPositions, roofPlateDetail, trussSupportDetails, type PlateDetail } from '../engine/supportDetail';
+import { forceArrows, memberTags, roofColumnForces, trussColumnForces } from '../engine/viewMarks';
 import { barAxes, sectionOutline, type V3 } from '../engine/sectionOutline';
 import { anySection } from '../engine/sections';
-import { GROUP_INFO } from '../engine/steelPieces';
+import { GROUP_INFO, roofPieces, trussPieces } from '../engine/steelPieces';
 import { systemBars } from '../engine/trussSystem';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useI18n } from '../i18n/I18nContext';
@@ -19,6 +23,7 @@ import type {
   ViewMode3D,
 } from '../types/steel';
 import {
+  IconColumnForce,
   IconDeflection,
   IconHiddenLine,
   IconLoads,
@@ -27,6 +32,7 @@ import {
   IconSection,
   IconShaded,
   IconSupport,
+  IconTag,
   IconViewFront,
   IconViewIso,
   IconViewSide,
@@ -60,6 +66,10 @@ const SECTION_PALETTE = [
 const LOAD_NAME: Record<LoadKind, [th: string, en: string]> = {
   dead: ['คงที่ DL', 'Dead DL'], live: ['จร Lr', 'Live Lr'], press: ['ลมกด', 'Wind pressure'], lift: ['ลมยก', 'Wind uplift'],
 };
+
+const FORCE_LOOK = { down: 0x1d4ed8, up: 0xe11d48, side: 0xd97706 } as const;
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+const TAGS_KEY = 'go_steelroof_3d_tags';
 
 function dcToColor(dc: number): number {
   if (dc > 1.0) return 0xe11d48;
@@ -153,6 +163,11 @@ export default function Viewport3D({
   /** Load case drawn over the roof, 'all' for the four basic ones on top of each other, or null */
   const [loadCase, setLoadCase] = useState<string | null>(showLoads ? 'all' : null);
   useEffect(() => setLoadCase(showLoads ? 'all' : null), [showLoads]);
+  /** Name and section on one member of every kind */
+  const [showTags, setShowTags] = useState(() => localStorage.getItem(TAGS_KEY) !== '0');
+  /** Load case whose column forces are drawn, or null */
+  const [forceCase, setForceCase] = useState<string | null>(null);
+  const forceCases = (mode === 'roof' ? roofResult : trussResult)?.displayCases ?? [];
   const cladding = useMemo(
     () => (mode === 'roof' ? roofModel && roofCladding(roofModel) : trussModel && trussCladding(trussModel)),
     [mode, roofModel, trussModel]
@@ -167,6 +182,7 @@ export default function Viewport3D({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
   const loadsRef = useRef<THREE.Group | null>(null);
+  const marksRef = useRef<THREE.Group | null>(null);
   /** The view was moved back to fit the stacked load layers */
   const stackedRef = useRef(false);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -273,8 +289,10 @@ export default function Viewport3D({
 
     const group = new THREE.Group();
     const loads = new THREE.Group();
-    scene.add(group, loads);
+    const marks = new THREE.Group();
+    scene.add(group, loads, marks);
     loadsRef.current = loads;
+    marksRef.current = marks;
 
     sceneRef.current = scene;
     cameraRef.current = camera;
@@ -457,6 +475,7 @@ export default function Viewport3D({
       dom.removeEventListener('touchend', onTouchEnd);
       disposeObject3D(group);
       disposeObject3D(loads);
+      disposeObject3D(marks);
       renderer.dispose();
     };
   }, []);
@@ -611,20 +630,33 @@ export default function Viewport3D({
       place(outline);
     };
 
-    const addSupportPedestal = (x: number, y: number, z: number, slides = false) => {
-      const cone = new THREE.Mesh(
-        slides ? new THREE.SphereGeometry(0.15, 20, 14) : new THREE.ConeGeometry(0.17, 0.32, 4),
-        new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.45 })
-      );
-      cone.position.set(x, y - 0.16, z);
-      group.add(cone);
-
-      const plate = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.04, 0.32),
-        new THREE.MeshStandardMaterial({ color: isDark ? 0x64748b : 0x334155, roughness: 0.6 })
-      );
-      plate.position.set(x, y - 0.34, z);
-      group.add(plate);
+    // Column head, grout, plate, rods and nuts at their real sizes; the band on the column tells fixed from sliding
+    const mat = (color: number, opacity = 1) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...(opacity < 1 && { transparent: true, opacity, depthWrite: false }) });
+    const looks = { concrete: mat(isDark ? 0x94a3b8 : 0xcbd5e1, 0.5), grout: mat(0xa8a29e), plate: mat(isDark ? 0x94a3b8 : 0x334155), rod: mat(0x0f172a), nut: mat(0xf59e0b), pad: mat(0x22d3ee), fixed: mat(0xe11d48), slides: mat(0x0891b2) };
+    const addSupport = (x: number, y: number, z: number, d: PlateDetail, footCm: number, slides: boolean) => {
+      const g = d.inp;
+      const top = y - footCm / 200;
+      const add = (geo: THREE.BufferGeometry, look: THREE.Material, dx: number, atY: number, dz: number) => {
+        const m = new THREE.Mesh(geo, look);
+        m.position.set(x + dx, atY, z + dz);
+        group.add(m);
+      };
+      const [t, pad, grout] = [g.plateT / 1000, d.slides ? PAD_MM / 1000 : 0, 0.02];
+      const [colB, colN] = [g.colB / 100, g.colN / 100];
+      const head = top - t - pad - grout;
+      const stub = Math.max(0.45, g.hef / 100 + 0.1);
+      add(new THREE.BoxGeometry(d.plateN / 100, t, g.plateB / 100), looks.plate, 0, top - t / 2, 0);
+      if (pad) add(new THREE.BoxGeometry(d.plateN / 100 + 0.01, pad, g.plateB / 100 + 0.01), looks.pad, 0, top - t - pad / 2, 0);
+      add(new THREE.BoxGeometry(d.plateN / 100 + 0.02, grout, g.plateB / 100 + 0.02), looks.grout, 0, head + grout / 2, 0);
+      add(new THREE.BoxGeometry(colN, stub, colB), looks.concrete, 0, head - stub / 2, 0);
+      add(new THREE.BoxGeometry(colN + 0.012, 0.035, colB + 0.012), slides ? looks.slides : looks.fixed, 0, head - 0.05, 0);
+      const r = g.boltD / 2000;
+      rodPositions(g).forEach(({ u, v }) => {
+        const len = g.hef / 100 + (top - head) + 0.035;
+        add(new THREE.CylinderGeometry(r, r, len, 10), looks.rod, v / 100, top + 0.035 - len / 2, u / 100);
+        add(new THREE.CylinderGeometry(1.75 * r, 1.75 * r, 1.6 * r, 6), looks.nut, v / 100, top + 0.004 + 0.8 * r, u / 100);
+        add(new THREE.CylinderGeometry(1.75 * r, 1.75 * r, 1.6 * r, 6), looks.nut, v / 100, head - g.hef / 100, u / 100);
+      });
     };
 
     if (mode === 'roof' && roofModel && roofResult) {
@@ -664,7 +696,9 @@ export default function Viewport3D({
       });
 
       if (showSupports) {
-        supports.forEach((s) => addSupportPedestal(s.x, s.z, s.y, s.type !== undefined && s.type !== 'pin'));
+        const base = designRoofBase(roofModel, roofResult);
+        const detail = roofPlateDetail(base);
+        supports.forEach((s) => addSupport(s.x, s.z, s.y, detail, base.foot.d / 10, s.type !== undefined && s.type !== 'pin'));
       }
     } else if (mode === 'truss' && trussModel && trussResult) {
       const { nodes, inp } = trussModel;
@@ -672,6 +706,7 @@ export default function Viewport3D({
       const dpn = inp.modelMode === 'frame' ? 3 : 2;
       const deflScale = 35;
 
+      const ends = showSupports ? trussSupportDetails(trussModel, trussResult) : [];
       for (let bay = 0; bay < inp.nBays; bay++) {
         const zOff = bay * inp.spacing;
         trussResult.memberResults.forEach((m) => {
@@ -696,12 +731,10 @@ export default function Viewport3D({
           addBar(p1, p2, { sec: m.sec, color: col, id: m.id });
         });
 
-        if (showSupports) {
-          const supL = nodes[trussModel.supLeftId];
-          const supR = nodes[trussModel.supRightId];
-          addSupportPedestal(supL.x, supL.z, zOff);
-          addSupportPedestal(supR.x, supR.z, zOff);
-        }
+        ends.forEach((d) => {
+          const at = nodes[d.side === 'L' ? trussModel.supLeftId : trussModel.supRightId];
+          addSupport(at.x, at.z, zOff, d, d.design.foot.d / 10, d.slides);
+        });
       }
 
       const paint = (dc: number, secId: string, color: string) =>
@@ -732,7 +765,7 @@ export default function Viewport3D({
 
       if (inp.nBays > 1 && !system?.items.some((i) => i.group === 'purlin')) {
         const lineMat = new THREE.LineBasicMaterial({ color: isDark ? 0x64748b : 0x94a3b8 });
-        trussModel.topIds.forEach((nid) => {
+        chordPoints(trussModel, 'top').forEach((nid) => {
           const nd = nodes[nid];
           const pts = [
             new THREE.Vector3(nd.x, nd.z, 0),
@@ -823,6 +856,71 @@ export default function Viewport3D({
     redrawRef.current();
   }, [loadCase, cladding, boundsInfo, isMobile]);
 
+  // Tags and column forces, also apart from the model
+  useEffect(() => {
+    const marks = marksRef.current;
+    if (!marks) return;
+    disposeObject3D(marks);
+    marks.clear();
+    const size = boundsInfo.radius;
+    const high = size * (isMobile ? 0.034 : 0.026);
+    // The same size on screen however near the member is
+    const fixed = (tag: THREE.Sprite) => {
+      tag.material.sizeAttenuation = false;
+      tag.scale.multiplyScalar((isMobile ? 0.026 : 0.021) / high);
+      return tag;
+    };
+    const line = (a: THREE.Vector3, b: THREE.Vector3, color: number) => {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color, depthTest: false }));
+      l.renderOrder = 9;
+      marks.add(l);
+    };
+    const roof = mode === 'roof' && roofModel && roofResult;
+    if (showTags && (roof || (trussModel && trussResult))) {
+      const pieces = roof ? roofPieces(roofModel, roofResult) : trussPieces(trussModel!, trussResult!);
+      memberTags(pieces).forEach((t, i) => {
+        const at = new THREE.Vector3(t.at[0], t.at[2], t.at[1]);
+        const color = roof ? ROOF_COLORS[t.group as RoofMemberGroup] : (TRUSS_COLORS[t.group as TrussMemberGroup] ?? parseInt(GROUP_INFO[t.group].color.slice(1), 16));
+        const tag = fixed(valueTag(`${t.mark}  ${tr(GROUP_INFO[t.group].th, GROUP_INFO[t.group].en)}  ${t.sec.id}`, hex(color), high));
+        tag.position.copy(at).y += size * (0.04 + 0.045 * (i % 3));
+        line(at, tag.position.clone(), color);
+        marks.add(tag);
+      });
+    }
+    if (forceCase && (roof || (trussModel && trussResult))) {
+      const id = forceCases.some((c) => c.id === forceCase) ? forceCase : 'SLS';
+      const arrows = forceArrows(roof ? roofColumnForces(roofModel, roofResult, id) : trussColumnForces(trussModel!, trussResult!, id));
+      const longest = Math.max(0.9, Math.min(2.6, size * 0.13));
+      const thick = size * 0.0032;
+      arrows.forEach((a) => {
+        const len = longest * Math.max(0.12, a.size);
+        const dir = new THREE.Vector3(a.dir[0], a.dir[2], a.dir[1]);
+        const head = new THREE.Vector3(a.at[0], a.at[2] - 0.1, a.at[1]);
+        // Uplift ends at the plate, everything else starts there
+        const [from, to] = a.kind === 'up' ? [head.clone().addScaledVector(dir, -len), head] : [head, head.clone().addScaledVector(dir, len)];
+        const tip = Math.min(len * 0.45, longest * 0.2);
+        const look = new THREE.MeshBasicMaterial({ color: FORCE_LOOK[a.kind], depthTest: false });
+        const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(thick, thick, Math.max(0.01, len - tip), 8), look);
+        shaft.position.copy(from).addScaledVector(dir, (len - tip) / 2);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(thick * 3, tip, 12), look);
+        cone.position.copy(to).addScaledVector(dir, -tip / 2);
+        [shaft, cone].forEach((m) => {
+          m.quaternion.copy(turn);
+          m.renderOrder = 8;
+          marks.add(m);
+        });
+        if (a.repeat) return;
+        const text = fixed(valueTag(`${a.kind === 'side' ? '' : `${a.name}  `}${Math.round(a.value).toLocaleString('en-US')} kg`, hex(FORCE_LOOK[a.kind]), high));
+        text.position.copy(a.kind === 'up' ? from : to).addScaledVector(a.kind === 'up' ? dir.clone().negate() : dir, high * 0.8);
+        marks.add(text);
+      });
+    }
+    redrawRef.current();
+    // The cases belong to the result
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showTags, forceCase, mode, roofModel, roofResult, trussModel, trussResult, boundsInfo, isMobile, tr]);
+
   // Picking a member only changes its colours; the model is not built again
   useEffect(() => {
     const old = pickedRef.current;
@@ -908,6 +1006,27 @@ export default function Viewport3D({
         >
           <IconLoads /> {tr('แรง', 'Loads')}
         </button>
+        <button
+          type="button"
+          className={`btn-sm ${forceCase ? 'active' : ''}`}
+          aria-pressed={!!forceCase}
+          title={tr('แสดงแรงลงหัวเสา ลูกศรยาวตามค่าแรง', 'Show the forces on the columns, arrows as long as the force', 'ສະແດງແຮງລົງຫົວເສົາ ລູກສອນຍາວຕາມຄ່າແຮງ')}
+          onClick={() => setForceCase((v) => (v ? null : 'SLS'))}
+        >
+          <IconColumnForce /> {tr('แรงลงเสา', 'Column forces', 'ແຮງລົງເສົາ')}
+        </button>
+        <button
+          type="button"
+          className={`btn-sm ${showTags ? 'active' : ''}`}
+          aria-pressed={showTags}
+          title={tr('แสดงป้ายชื่อกลุ่มและหน้าตัด', 'Show group and section tags', 'ສະແດງປ້າຍຊື່ກຸ່ມ ແລະ ໜ້າຕັດ')}
+          onClick={() => {
+            localStorage.setItem(TAGS_KEY, showTags ? '0' : '1');
+            setShowTags(!showTags);
+          }}
+        >
+          <IconTag /> {tr('ป้าย', 'Tags', 'ປ້າຍ')}
+        </button>
         {!isMobile && (
           <button
             type="button"
@@ -929,6 +1048,19 @@ export default function Viewport3D({
             {(Object.keys(LOAD_NAME) as LoadKind[]).map((k) => (
               <span key={k}><i style={{ background: LOAD_COLOR[k] }} /> {tr(...LOAD_NAME[k])}</span>
             ))}
+          </div>
+        </div>
+      )}
+
+      {forceCase && (
+        <div className="viewport-loads viewport-forces">
+          <select aria-label={tr('กรณีของแรงลงหัวเสา', 'Case of the column forces', 'ກໍລະນີຂອງແຮງລົງຫົວເສົາ')} value={forceCases.some((c) => c.id === forceCase) ? forceCase : 'SLS'} onChange={(e) => setForceCase(e.target.value)}>
+            {forceCases.map((c) => <option key={c.id} value={c.id}>{c.id}: {c.name}</option>)}
+          </select>
+          <div>
+            <span><i style={{ background: hex(FORCE_LOOK.down) }} /> {tr('กดลง', 'Down', 'ກົດລົງ')}</span>
+            <span><i style={{ background: hex(FORCE_LOOK.up) }} /> {tr('ยกขึ้น', 'Uplift', 'ຍົກຂຶ້ນ')}</span>
+            <span><i style={{ background: hex(FORCE_LOOK.side) }} /> {tr('แรงราบ', 'Horizontal', 'ແຮງລາບ')}</span>
           </div>
         </div>
       )}

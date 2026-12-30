@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { fitBoard, gridCell, panBoard, pinchBoard, zoomBoard, type BoardView } from '../engine/boardView';
+import { planGrid, type Ink } from '../engine/figures';
 import { ROOF_LIMITS } from '../engine/projectSchema';
 import { addBeam, addPost, beamSpot, cutBeam, moveBeam, planBeams, planPosts, postSpot, removePost } from '../engine/floorEdits';
 import type { RoofModel } from '../engine/roofGeometry';
@@ -10,7 +12,7 @@ import {
 import { useI18n } from '../i18n/I18nContext';
 import type { RoofEdge, RoofInputs } from '../types/steel';
 import {
-  IconAddBeam, IconAddColumn, IconAddPost, IconAuto, IconClose, IconDelete, IconDrawBody, IconDrawWing, IconFit, IconGable, IconLock, IconPick, IconPorch, IconSketch, IconSlope, IconUnlock, IconZoomIn, IconZoomOut,
+  IconAddBeam, IconAddColumn, IconAddPost, IconAuto, IconClose, IconDelete, IconDimension, IconDrawBody, IconDrawWing, IconFit, IconGable, IconGrid, IconLock, IconPick, IconPorch, IconSketch, IconSlope, IconUnlock, IconZoomIn, IconZoomOut,
 } from './icons';
 import { NumberInput } from './NumberInput';
 
@@ -33,6 +35,9 @@ export const OUTLINE_TEMPLATES: Array<[TemplateId, string, string]> = [
   ['Z', 'ตัว Z', 'Z'], ['plus', 'กากบาท', 'Cross'], ['H', 'ตัว H', 'H'], ['porch', 'ปั้นหยาหลายมุข', 'Hip with porches'],
 ];
 
+/** Grid names and dimensions in the colours of the theme */
+const INK: Ink = { line: 'var(--text-muted)', text: 'var(--text)', paper: 'var(--panel)' };
+
 const clamp = (v: number, lim: { min: number; max: number }) => Math.min(lim.max, Math.max(lim.min, v));
 
 /** The plan as a drawing board: drag out the roof, pull its edges, place the columns. One drag is one undo step. */
@@ -40,7 +45,12 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   const { tr } = useI18n();
   const [tool, setTool] = useState<Tool>('move');
   const [step, setStep] = useState(0.25);
-  const [zoom, setZoom] = useState(1);
+  /** Where the user has moved the board to, or null to keep the roof fitted on screen */
+  const [cam, setCam] = useState<BoardView | null>(null);
+  const [showGrid, setShowGrid] = useState(true);
+  const [showDims, setShowDims] = useState(true);
+  const [spot, setSpot] = useState<PlanPoint | null>(null);
+  const [panning, setPanning] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [draft, setDraft] = useState<RoofInputs | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -59,14 +69,16 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   const [hover, setHover] = useState<PlanPoint | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   // One drawing unit is one pixel, so text and handles keep their size on a phone
-  const [{ w: VW, h: VH }, setSize] = useState({ w: 960, h: 640 });
+  const [{ w: VW, h: VH, bar }, setSize] = useState({ w: 960, h: 640, bar: 80 });
   useEffect(() => {
     const el = svg.current?.parentElement;
-    if (!el) return;
+    const tools = el?.firstElementChild as HTMLElement | null;
+    if (!el || !tools) return;
     const ro = new ResizeObserver(() => {
-      if (el.clientWidth && el.clientHeight) setSize({ w: el.clientWidth, h: el.clientHeight });
+      if (el.clientWidth && el.clientHeight) setSize({ w: el.clientWidth, h: el.clientHeight, bar: tools.offsetHeight + 12 });
     });
     ro.observe(el);
+    ro.observe(tools);
     return () => ro.disconnect();
   }, []);
   const locked = !!inp.importedFromLabel;
@@ -76,27 +88,76 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   const edges = useMemo(() => cleanOutline(presetOutline(cur)), [cur]);
   const plan = useMemo(() => (free ? roofPlan({ ...cur, outline: edges }) : null), [free, cur, edges]);
 
-  // The view keeps still during a drag, so the point stays under the pointer
-  const view = useMemo(() => {
+  // The fitted view follows the roof as it was before a drag, so the point stays under the pointer
+  const fitted = useMemo(() => {
     const { xs, ys } = planLines(inp);
-    const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
-    const [w, h] = [Math.max(...xs) - x0, Math.max(...ys) - y0];
-    const k = Math.min(Math.max(120, VW - 150) / (w * 1.12 + 0.6), Math.max(120, VH - 210) / (h * 1.12 + 0.6)) * zoom;
-    return { k, x0: VW / 2 - (x0 + w / 2) * k, y0: VH / 2 + (y0 + h / 2) * k };
-  }, [inp, zoom, VW, VH]);
+    const box = { x0: Math.min(...xs) - inp.oh, x1: Math.max(...xs) + inp.oh, y0: Math.min(...ys) - inp.oh, y1: Math.max(...ys) + inp.oh };
+    return fitBoard(box, VW, VH, { l: 92, r: 62, t: bar + 82, b: 100 });
+  }, [inp, VW, VH, bar]);
+  const view = cam ?? fitted;
   const X = (v: number) => view.x0 + v * view.k;
   const Y = (v: number) => view.y0 - v * view.k;
-  const at = (e: { clientX: number; clientY: number }): PlanPoint => {
+  const px = (e: { clientX: number; clientY: number }): [number, number] => {
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current!.getScreenCTM()!.inverse());
-    return { x: (p.x - view.x0) / view.k, y: (view.y0 - p.y) / view.k };
+    return [p.x, p.y];
   };
+  const at = (e: { clientX: number; clientY: number }): PlanPoint => {
+    const [x, y] = px(e);
+    return { x: (x - view.x0) / view.k, y: (view.y0 - y) / view.k };
+  };
+  // Several wheel or finger events can come before React draws again, so they build on the newest view
+  const now = useRef(view);
+  useEffect(() => {
+    now.current = view;
+  });
+  const look = (next: BoardView) => {
+    now.current = next;
+    setCam(next);
+  };
+  const zoomBy = (factor: number) => look(zoomBoard(now.current, factor, [VW / 2, VH / 2]));
+  const fingers = useRef(new Map<number, [number, number]>());
+  /** A press on empty ground: it moves the board once it travels, and does what the tool does when it does not */
+  const ground = useRef<{ id: number; from: [number, number]; tap: PlanPoint | null; moved: boolean } | null>(null);
+  const space = useRef(false);
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    let over = false;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(el.getScreenCTM()!.inverse());
+      const lines = e.deltaMode === 1 ? 16 : 1;
+      now.current = zoomBoard(now.current, Math.exp(-Math.max(-120, Math.min(120, e.deltaY * lines)) * 0.0016), [p.x, p.y]);
+      setCam(now.current);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      if (e.type === 'keydown' && (!over || /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName))) return;
+      space.current = e.type === 'keydown';
+      if (space.current) e.preventDefault();
+    };
+    const enter = () => void (over = true);
+    const leave = () => void (over = false);
+    el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('pointerenter', enter);
+    el.addEventListener('pointerleave', leave);
+    window.addEventListener('keydown', key);
+    window.addEventListener('keyup', key);
+    return () => {
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('pointerenter', enter);
+      el.removeEventListener('pointerleave', leave);
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('keyup', key);
+    };
+  }, []);
   const reach = 12 / view.k;
   /** Sides as they were before the drag */
   const edges0 = useMemo(() => cleanOutline(presetOutline(inp)), [inp]);
 
   const columns = useMemo(() => planColumns(cur, model), [cur, model]);
   const outline = planOutline(cur);
-  const { xs, wing } = planLines(cur);
+  const { wing } = planLines(cur);
   const chosen = columns.find((c) => c.id === selected);
 
   const beams = useMemo(() => planBeams(model), [model]);
@@ -217,47 +278,61 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     return reshapeRoof(inp, patch);
   };
 
-  const down = (e: ReactPointerEvent, start?: Drag) => {
-    // Imported columns stay where they are, but the outline over them can still be drawn
-    const onOutline = tool === 'outline' || start?.kind === 'side' || start?.kind === 'corner';
-    const onFloor = tool === 'beam' || tool === 'post' || start?.kind === 'beam' || start?.kind === 'post';
-    if (e.button !== 0 || (locked && !onOutline && !onFloor)) return;
-    e.stopPropagation();
-    const p = at(e);
+  /** What a click on the board does with the tool in hand */
+  const place = (p: PlanPoint) => {
     if (tool === 'outline') {
       const q = nextCorner(path, p, step, anyAngle, reach);
-      const first = path[0];
-      if (path.length > 2 && Math.hypot(p.x - first.x, p.y - first.y) < 1.5 * reach) return closePath(path);
+      const start = path[0];
+      if (path.length > 2 && Math.hypot(p.x - start.x, p.y - start.y) < 1.5 * reach) return closePath(path);
       const last = path[path.length - 1];
       if (!last || Math.hypot(q.x - last.x, q.y - last.y) > 0.2) setPath([...path, q]);
-      return;
-    }
-    if (tool === 'beam') {
+    } else if (tool === 'beam') {
       const q = beamSpot(model, columns, first, p, step, reach);
       if (!first) return setFirst(q);
       if (Math.hypot(q.x - first.x, q.y - first.y) < 0.3) return;
       commit(addBeam(inp, [first, q]));
       setFirst(null);
-      return;
-    }
-    if (tool === 'post') {
+    } else if (tool === 'post') {
       const q = postSpot(model, p, step, 2 * reach);
       setRefused(!q);
       if (q) commit(addPost(inp, q));
-      return;
-    }
-    if (tool === 'column' && start?.kind !== 'column') {
-      const spot = columnSpot(inp, columns, p, step, reach);
-      const next = spot && addColumn(columns, spot);
+    } else if (tool === 'column' && !locked) {
+      const at = columnSpot(inp, columns, p, step, reach);
+      const next = at && addColumn(columns, at);
       if (next) {
         commit({ ...inp, customSupports: next });
         setSelected(next[next.length - 1].id);
       }
-      return;
+    } else if (tool === 'move') clear();
+  };
+  /** Fingers, the middle and right buttons and the space bar move the board whatever is under them */
+  const press = (e: ReactPointerEvent) => {
+    if (fingers.current.size === 0) ground.current = null;
+    fingers.current.set(e.pointerId, px(e));
+    if (fingers.current.size === 2) {
+      cancel();
+      ground.current = { id: -1, from: px(e), tap: null, moved: true };
+      e.stopPropagation();
+    } else if (fingers.current.size === 1 && (e.button === 1 || e.button === 2 || space.current)) {
+      e.preventDefault();
+      e.stopPropagation();
+      hold(e, null);
     }
-    let d = start;
-    if (tool === 'body' || tool === 'wing') d = { kind: 'draw', from: p, to: p };
-    if (!d) return clear();
+  };
+  const hold = (e: ReactPointerEvent, tap: PlanPoint | null) => {
+    ground.current = { id: e.pointerId, from: px(e), tap, moved: false };
+    svg.current!.setPointerCapture(e.pointerId);
+  };
+  const down = (e: ReactPointerEvent, start?: Drag) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    // Imported columns stay where they are, but the outline over them can still be drawn
+    const fixed = locked && !(start?.kind === 'side' || start?.kind === 'corner' || start?.kind === 'beam' || start?.kind === 'post');
+    const p = at(e);
+    let d = fixed ? undefined : start;
+    if (tool === 'outline' || tool === 'beam' || tool === 'post' || (tool === 'column' && start?.kind !== 'column')) d = undefined;
+    else if ((tool === 'body' || tool === 'wing') && !locked) d = { kind: 'draw', from: p, to: p };
+    if (!d) return hold(e, p);
     setRefused(false);
     if (d.kind === 'column') {
       clear();
@@ -273,7 +348,23 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     setDrag(d);
   };
   const move = (e: ReactPointerEvent) => {
+    const old = fingers.current.get(e.pointerId);
+    const g = ground.current;
+    if (g && old) {
+      const to = px(e);
+      if (fingers.current.size === 2) {
+        const [other] = [...fingers.current].filter(([id]) => id !== e.pointerId);
+        look(pinchBoard(now.current, [other[1], old], [other[1], to]));
+      } else if (g.moved || Math.hypot(to[0] - g.from[0], to[1] - g.from[1]) > 5) {
+        if (!g.moved) setPanning(true);
+        g.moved = true;
+        look(panBoard(now.current, to[0] - old[0], to[1] - old[1]));
+      } else return;
+      fingers.current.set(e.pointerId, to);
+      return;
+    }
     const p = at(e);
+    setSpot(p);
     if (!drag) {
       if (tool === 'column' && !locked) setHover(columnSpot(inp, columns, p, step, reach));
       else if (tool === 'beam') setHover(beamSpot(model, columns, first, p, step, reach));
@@ -310,7 +401,17 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
     }
   };
   const drawn = drag?.kind === 'draw' ? (tool === 'body' ? bodyFromDrag(drag.from, drag.to, step) : wingFromDrag(inp, drag.from, drag.to, step)) : null;
-  const up = () => {
+  const up = (e: ReactPointerEvent) => {
+    fingers.current.delete(e.pointerId);
+    const g = ground.current;
+    if (g) {
+      // The finger that stays down after a pinch goes on moving the board
+      if (fingers.current.size) return;
+      ground.current = null;
+      setPanning(false);
+      if (!g.moved && g.tap) place(g.tap);
+      return;
+    }
     if (drag?.kind === 'draw') {
       if (drawn) {
         commit(reshapeRoof(inp, drawn));
@@ -380,20 +481,15 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
       }[tool];
 
   // Metre grid, coarser when zoomed out
-  const cell = [0.5, 1, 2, 5, 10].find((c) => c * view.k >= 22) ?? 20;
+  const cell = gridCell(view.k);
   const grid = (from: number, to: number) => Array.from({ length: Math.max(0, Math.floor(to / cell) - Math.ceil(from / cell) + 1) }, (_, i) => (Math.ceil(from / cell) + i) * cell);
+  const isMain = (v: number) => Math.abs(v / (5 * cell) - Math.round(v / (5 * cell))) < 1e-6;
   const [gx, gy] = [grid((-VW - view.x0) / view.k, (2 * VW - view.x0) / view.k), grid((view.y0 - 2 * VH) / view.k, (view.y0 + VH) / view.k)];
-  const dim = (key: string, a: [number, number], b: [number, number], text: string) => {
-    const flat = Math.abs(a[1] - b[1]) < 1e-6;
-    const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    return (
-      <g key={key} className="sk-dim">
-        <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
-        {[a, b].map(([x, y], i) => <line key={i} x1={x - 4} y1={y + 4} x2={x + 4} y2={y - 4} />)}
-        <text x={mx} y={my} dy={-5} transform={flat ? undefined : `rotate(-90 ${mx} ${my})`}>{text}</text>
-      </g>
-    );
-  };
+  // Column lines and dimensions as on the plan view; while something is dragged the new outline counts, not the last model
+  const reachOut = planLines(cur);
+  const eaves = draft
+    ? [{ x: Math.min(...reachOut.xs) - cur.oh, y: Math.min(...reachOut.ys) - cur.oh }, { x: Math.max(...reachOut.xs) + cur.oh, y: Math.max(...reachOut.ys) + cur.oh }]
+    : model.nodes;
   /** Middle of the widest gap between columns along an edge, so a handle never sits on a column */
   const gap = (along: 'x' | 'y', edge: number, from: number, to: number) => {
     const other = along === 'x' ? 'y' : 'x';
@@ -420,7 +516,6 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
   };
   const own = side && side.i < edges.length ? side : null;
   const slopeAt = (i: number) => edges[i].slopeDeg ?? cur.slopeDeg;
-  const right = Math.max(...xs);
   const span = longestEdgeSpan(cur, columns);
   const rect = drag?.kind === 'draw' && drag;
 
@@ -436,6 +531,7 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
           className="sk-template" value="" disabled={locked} aria-label={tr('เริ่มจากแม่แบบ', 'Start from a template')}
           onChange={(e) => {
             commit(withOutline({ ...inp, floorEdits: undefined, customSupports: undefined, supportOverrides: {} }, outlineTemplate(e.target.value as TemplateId)));
+            setCam(null);
             clear();
             setTool('move');
           }}
@@ -457,9 +553,11 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
             {SNAP_STEPS.map((s) => <option key={s} value={s}>{s * 100} {tr('ซม.', 'cm', 'ຊມ')}</option>)}
           </select>
         </label>
-        <button type="button" className="btn-sm" aria-label={tr('ย่อ', 'Zoom out', 'ຫຍໍ້')} onClick={() => setZoom((z) => Math.max(0.2, z / 1.25))}><IconZoomOut /></button>
-        <button type="button" className="btn-sm" aria-label={tr('พอดีจอ', 'Fit', 'ພໍດີຈໍ')} onClick={() => setZoom(1)}><IconFit /></button>
-        <button type="button" className="btn-sm" aria-label={tr('ขยาย', 'Zoom in', 'ຂະຫຍາຍ')} onClick={() => setZoom((z) => Math.min(4, z * 1.25))}><IconZoomIn /></button>
+        <button type="button" className={`btn-sm ${showGrid ? 'active' : ''}`} aria-pressed={showGrid} onClick={() => setShowGrid((v) => !v)}><IconGrid /> {tr('กริด', 'Grid', 'ກຣິດ')}</button>
+        <button type="button" className={`btn-sm ${showDims ? 'active' : ''}`} aria-pressed={showDims} onClick={() => setShowDims((v) => !v)}><IconDimension /> {tr('ระยะ', 'Dimensions')}</button>
+        <button type="button" className="btn-sm" aria-label={tr('ย่อ', 'Zoom out', 'ຫຍໍ້')} onClick={() => zoomBy(1 / 1.25)}><IconZoomOut /></button>
+        <button type="button" className="btn-sm" aria-label={tr('พอดีจอ', 'Fit', 'ພໍດີຈໍ')} onClick={() => setCam(null)}><IconFit /></button>
+        <button type="button" className="btn-sm" aria-label={tr('ขยาย', 'Zoom in', 'ຂະຫຍາຍ')} onClick={() => zoomBy(1.25)}><IconZoomIn /></button>
         {inp.floorEdits && (
           <button type="button" className="btn-sm" onClick={() => { clear(); commit({ ...inp, floorEdits: undefined }); }}>
             <IconAuto /> {tr('คืนอเสและเสาดั้งอัตโนมัติ', 'Automatic beams and posts', 'ອະເສ ແລະ ເສົາດັ້ງອັດຕະໂນມັດ')}
@@ -490,20 +588,32 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
 
       <svg
         ref={svg}
-        className={`plan-svg sketch-svg tool-${locked && tool !== 'outline' ? 'locked' : tool}`}
+        className={`plan-svg sketch-svg tool-${locked && tool !== 'outline' ? 'locked' : tool} ${panning ? 'panning' : ''}`}
         viewBox={`0 0 ${VW} ${VH}`}
         role="img"
         aria-label={tr(`ผังหลังคา ${cur.W} × ${cur.L} ม. เสา ${columns.length} ต้น`, `Roof plan ${cur.W} × ${cur.L} m, ${columns.length} columns`)}
         onPointerDown={(e) => down(e)}
         onPointerMove={move}
         onPointerUp={up}
-        onPointerCancel={cancel}
-        onPointerLeave={() => setHover(null)}
+        onPointerCancel={(e) => {
+          fingers.current.delete(e.pointerId);
+          if (!fingers.current.size) ground.current = null;
+          setPanning(false);
+          cancel();
+        }}
+        onPointerDownCapture={press}
+        onPointerLeave={() => {
+          setHover(null);
+          setSpot(null);
+        }}
+        onContextMenu={(e) => e.preventDefault()}
       >
-        <g className="sk-grid">
-          {gx.map((v) => <line key={`x${v}`} x1={X(v)} y1={-VH} x2={X(v)} y2={2 * VH} />)}
-          {gy.map((v) => <line key={`y${v}`} x1={-VW} y1={Y(v)} x2={2 * VW} y2={Y(v)} />)}
-        </g>
+        {showGrid && (
+          <g className="sk-grid">
+            {gx.map((v) => <line key={`x${v}`} className={isMain(v) ? 'main' : ''} x1={X(v)} y1={-VH} x2={X(v)} y2={2 * VH} />)}
+            {gy.map((v) => <line key={`y${v}`} className={isMain(v) ? 'main' : ''} x1={-VW} y1={Y(v)} x2={2 * VW} y2={Y(v)} />)}
+          </g>
+        )}
         <polygon className="sk-body" points={outline.map((p) => `${X(p.x)},${Y(p.y)}`).join(' ')} />
         {plan && plan.faces.map((f, k) => {
           // One tint for every plane that faces the same way
@@ -553,18 +663,9 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
             </g>
           );
         })}
-        {!free && dim('W', [X(0), Y(0) + 44], [X(cur.W), Y(0) + 44], `${cur.W.toFixed(2)} ${tr('ม.', 'm', 'ມ.')}`)}
-        {wing && dim('w', [X(wing.x0), Y(0) + 44], [X(wing.x1), Y(0) + 44], `${(wing.x1 - wing.x0).toFixed(2)}`)}
-        {!free && dim('L', [X(0) - 44, Y(0)], [X(0) - 44, Y(cur.L)], `${cur.L.toFixed(2)} ${tr('ม.', 'm', 'ມ.')}`)}
-        {wing && dim('l', [X(right) + 34, Y(wing.y0)], [X(right) + 34, Y(wing.y1)], `${(wing.y1 - wing.y0).toFixed(2)}`)}
-        {/* Distances between columns along the lower and left edges */}
-        {!free && ([['x', 'y', 0], ['y', 'x', 0]] as const).flatMap(([a, o]) => {
-          const line = [...new Set(columns.filter((c) => Math.abs(c[o]) < 0.16).map((c) => c[a]))].sort((p, q) => p - q);
-          return line.slice(1).filter((v, i) => (v - line[i]) * view.k > 26 && line.length > 2).map((v, i) =>
-            a === 'x'
-              ? dim(`x${i}`, [X(line[i]), Y(0) + 24], [X(v), Y(0) + 24], (v - line[i]).toFixed(2))
-              : dim(`y${i}`, [X(0) - 24, Y(line[i])], [X(0) - 24, Y(v)], (v - line[i]).toFixed(2)));
-        })}
+        {showDims && columns.length > 0 && (
+          <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: planGrid({ nodes: eaves, supports: columns }, X, Y, INK, 11, free ? { x: 14, y: 14 } : undefined) }} />
+        )}
         {!draft && (
           <g className={`sk-ties ${tool === 'move' ? 'pick' : ''}`}>
             {beams.map((b, i) => {
@@ -784,8 +885,10 @@ export default function RoofSketch({ inp, model, onChange, onUnlock }: RoofSketc
 
       <div className={`viewport-hint ${refused ? 'refused' : ''}`}>
         {locked && <IconLock />} {hint}
+        <span className="sk-nav">{tr('สกรอลล์: ซูม · ลากพื้นที่ว่าง หรือลากปุ่มกลาง/ขวา: เลื่อน', 'Scroll: zoom · Drag empty ground, or the middle or right button: move', 'ເລື່ອນລໍ້: ຊູມ · ລາກບ່ອນຫວ່າງ ຫຼື ປຸ່ມກາງ/ຂວາ: ເລື່ອນ')}</span>
       </div>
       <div className="viewport-legend">
+        {showGrid && <span className="sk-xy">{tr(`กริด ${cell} ม.`, `Grid ${cell} m`, `ກຣິດ ${cell} ມ.`)}{spot && ` · X ${spot.x.toFixed(2)} Y ${spot.y.toFixed(2)}`}</span>}
         <span className="sk-key"><i className="beam" />{tr('อเส', 'Beam', 'ອະເສ')} <i className="post" />{tr(`เสาดั้ง ${posts.length} ต้น`, `${posts.length} king posts`, `ເສົາດັ້ງ ${posts.length} ຕົ້ນ`)}</span>{' · '}
         {cur.W.toFixed(2)} × {cur.L.toFixed(2)} {tr('ม.', 'm', 'ມ.')}
         {hasWing(cur) && ` + ${tr('ปีก', 'wing', 'ປີກ')} ${(cur.wingL ?? 5).toFixed(2)} × ${(cur.wingW ?? 4).toFixed(2)}`}

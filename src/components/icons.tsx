@@ -26,12 +26,16 @@ import {
   cilDataTransferUp,
   cilDescription,
   cilEqualizer,
+  cilEnvelopeClosed,
+  cilFile,
   cilFindInPage,
   cilFolderOpen,
   cilFullscreen,
+  cilGift,
   cilInfo,
   cilLayers,
   cilLinkAlt,
+  cilLightbulb,
   cilLockLocked,
   cilLockUnlocked,
   cilMap,
@@ -46,6 +50,7 @@ import {
   cilSettings,
   cilSidebarClose,
   cilSidebarOpen,
+  cilScreenSmartphone,
   cilSpeedometer,
   cilSpreadsheet,
   cilSun,
@@ -112,6 +117,20 @@ export const IconNewFile = core(cilNoteAdd);
 export const IconFolder = core(cilFolderOpen);
 export const IconReport = core(cilDescription);
 export const IconSummary = core(cilNotes);
+/** Google asks that its sign in button shows its mark in its own colours */
+export const IconGoogle: IconComponent = (props) => (
+  <svg {...base(props)} viewBox="0 0 24 24">
+    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64z" />
+    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.09A12 12 0 0 0 12 24z" />
+    <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29V6.62H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38z" />
+    <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l4 3.09C6.23 6.87 8.88 4.76 12 4.76z" />
+  </svg>
+);
+export const IconWord = core(cilFile);
+export const IconMail = core(cilEnvelopeClosed);
+export const IconNews = core(cilGift);
+export const IconStart = core(cilLightbulb);
+export const IconInstall = core(cilScreenSmartphone);
 export const IconPrint = core(cilPrint);
 export const IconCode = core(cilCode);
 export const IconSpreadsheet = core(cilSpreadsheet);
@@ -217,6 +236,14 @@ export const IconSupport = drawn(
 );
 export const IconBolts = drawn(<path d="M56 200h400v56H56zM136 256v200M376 256v200M104 144h64v56h-64zM344 144h64v56h-64zM136 96v48M376 96v48" />);
 export const IconReaction = drawn(<path d="M80 64h352M256 464V136M144 248l112-112 112 112" />);
+export const IconColumnForce = drawn(<path d="M256 48v240M160 200l96 96 96-96M112 336h288M176 336v128M336 336v128" />);
+export const IconSwap = drawn(<path d="M96 176h304M320 96l80 80-80 80M416 336H112M192 256l-80 80 80 80" />);
+export const IconTag = drawn(
+  <>
+    <path d="M64 80h176l216 216-160 160L80 240z" />
+    <circle cx="160" cy="160" r="24" />
+  </>
+);
 export const IconDeflection = drawn(
   <>
     <path d="M48 176c80 256 336 256 416 0M48 112v128M464 112v128" />
@@ -224,6 +251,7 @@ export const IconDeflection = drawn(
   </>
 );
 export const IconDimension = drawn(<path d="M48 128v256M464 128v256M64 256h384M144 176l-80 80 80 80M368 176l80 80-80 80" />);
+export const IconGrid = drawn(<path d="M64 64h384v384H64zM192 64v384M320 64v384M64 192h384M64 320h384" />);
 export const IconWeight = drawn(
   <>
     <path d="M144 176h224l80 272H64z" />

@@ -164,10 +164,10 @@ describe('BOQ workbook', () => {
 describe('construction drawings', () => {
   const sheets = buildDrawingSheets({ mode: 'roof', roofModel: ell.model, roofResult: ell.result, boq: ell.boq, date: new Date('2026-12-29T00:00:00Z') });
 
-  it('makes seven roof sheets and five truss sheets, numbered, without a bad number or raw markup in them', () => {
+  it('makes seven roof sheets and six truss sheets, numbered, without a bad number or raw markup in them', () => {
     const t = buildDrawingSheets({ mode: 'truss', trussModel: truss.model, trussResult: truss.result, boq: truss.boq, lang: 'en' });
     expect(sheets.map((s) => s.no)).toEqual(['S-01', 'S-02', 'S-03', 'S-04', 'S-05', 'S-06', 'S-07']);
-    expect(t).toHaveLength(5);
+    expect(t).toHaveLength(6);
     [...sheets, ...t].forEach((s) => {
       expect(s.svg).not.toMatch(/NaN|undefined|Infinity/);
       expect(s.svg).toContain('width="420mm" height="297mm"');

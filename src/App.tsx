@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Icon3D, IconAuto, IconBars, IconBim, IconBoq, IconClose, IconCloud, IconCloudUpload, IconDimension, IconDrawing, IconInspect, IconMoney, IconParams, IconPick,
-  IconPlan, IconRatio, IconReaction, IconReport, IconSave, IconSheets, IconSidebarHide, IconSidebarShow, IconSketch, IconSketchUp, IconSpreadsheet, IconSupport, IconViewIso,
+  IconPlan, IconRatio, IconReaction, IconReport, IconSave, IconSheets, IconSketch, IconSketchUp, IconSpreadsheet, IconSupport, IconViewIso,
   IconWarning, IconWeight,
 } from './components/icons';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
@@ -10,7 +10,6 @@ import PlanCanvas2D from './components/PlanCanvas2D';
 import RoofSketch from './components/RoofSketch';
 import StepPanel, { type ExportActions } from './components/StepPanel';
 import {
-  AuthModal,
   CloudProjectsModal,
   GuideModal,
   MemberInspectorModal,
@@ -23,6 +22,9 @@ import { ToastStack } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import WorkflowBar, { STEP_NAME } from './components/WorkflowBar';
 import { runInBackground } from './engine/analysisClient';
+import { baseOf, carryOut, judge } from './engine/carryOut';
+import { isRunning, type RunKind } from './engine/runFlow';
+import { dragPanel, loadPanels, panelColumns, panelSide, savePanels, swapPanels, togglePanel, type PanelId } from './engine/panelLayout';
 import { buildBoqCSV } from './engine/boqEngine';
 import { buildRoofDXF, buildTrussDXF } from './engine/dxfExporter';
 import { buildRoofModel } from './engine/fem3dSolver';
@@ -43,12 +45,18 @@ import {
 import { generateSkp } from './engine/skpExporter';
 import { GROUP_INFO, recGroup, roofPieces, trussParts, trussPieces } from './engine/steelPieces';
 import { isInputStep, loadSteps, modelStamp, saveSteps, stepAfter, STEPS, stepStates, type DoneSteps, type StepId } from './engine/workflow';
-import { designRoofBase, designTrussBase, proposeBase } from './engine/baseConnection';
 import { useAnalysis } from './hooks/useAnalysis';
+import { useRunFlow } from './hooks/useRunFlow';
+import RunDialog from './components/RunDialog';
+import SidePanel from './components/SidePanel';
 import { useIsMobile } from './hooks/useIsMobile';
+import { AuthModal, PasswordModal } from './components/AccountModals';
+import { downloadFile } from './components/download';
+import { authLinkProblem } from './services/passwordPolicy';
 import { useI18n } from './i18n/I18nContext';
 import {
   getCurrentMember,
+  onMemberAuthChange,
   saveSteelCloudProject,
   type SteelCloudProject,
   type SuiteMemberUser,
@@ -60,6 +68,11 @@ import type {
   ToastMessage,
   TrussInputs,
 } from './types/steel';
+import { firstWindow, RELEASE_NOTES, SEEN_RELEASE_KEY, SEEN_START_KEY } from './data/releaseNotes';
+import type { Starter } from './data/starters';
+import { useInstalledApp } from './pwa';
+import { QuickStartModal, WhatsNewModal } from './components/StartModals';
+import { sectionName } from './i18n/text';
 import { APP_VERSION, ENGINE_REV } from './version';
 
 // Loaded with the view that needs them: three.js, the calculation book with its equations, and the drawings
@@ -69,6 +82,7 @@ const DrawingSheets = lazy(() => import('./components/DrawingSheets'));
 
 const AUTOSAVE_KEY = 'go_steelroof_autosave_v098';
 const MAX_HISTORY = 40;
+const AUTORUN_KEY = 'go_steelroof_autorun';
 
 const DEFAULT_STATE: SuiteProjectState = {
   version: APP_VERSION,
@@ -98,18 +112,6 @@ const stepTab = (s: StepId, module: 'roof' | 'truss'): ActiveTab => {
   return tabs[s];
 };
 const stepsKey = (s: SuiteProjectState) => `${s.projectId ?? 'local'}:${s.module}`;
-
-function downloadFile(filename: string, content: BlobPart, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 export default function App() {
   const isMobile = useIsMobile();
@@ -145,7 +147,14 @@ export default function App() {
     localStorage.getItem('go_steelroof_theme') === 'dark' ? 'dark' : 'light'
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [paramsCollapsed, setParamsCollapsed] = useState(false);
+  const [panels, setPanels] = useState(() => loadPanels(window.innerWidth));
+  useEffect(() => savePanels(panels), [panels]);
+  // Off at the start: results are judged when the user asks for it, not at every move of a line
+  const [autoRun, setAutoRun] = useState(() => localStorage.getItem(AUTORUN_KEY) === '1');
+  const changeAutoRun = useCallback((on: boolean) => {
+    localStorage.setItem(AUTORUN_KEY, on ? '1' : '0');
+    setAutoRun(on);
+  }, []);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   // Cloud & Member state
@@ -156,13 +165,29 @@ export default function App() {
   const [saveState, setSaveState] = useState<SaveState>('local');
 
   // Modals
-  const [authOpen, setAuthOpen] = useState(false);
+  // An email link that no longer works opens the sign-in form with the reason
+  const [linkProblem] = useState(() => authLinkProblem(window.location.hash));
+  const [authOpen, setAuthOpen] = useState(linkProblem !== null);
+  const [passwordMode, setPasswordMode] = useState<'change' | 'reset' | null>(null);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [statusIssuesOpen, setStatusIssuesOpen] = useState(false);
   const [inspectorModalOpen, setInspectorModalOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [first] = useState(() => linkProblem !== null || window.location.hash.includes('access_token') ? null : firstWindow({
+    hasWork: localStorage.getItem(AUTOSAVE_KEY) !== null,
+    seenStart: localStorage.getItem(SEEN_START_KEY),
+    seenRelease: localStorage.getItem(SEEN_RELEASE_KEY),
+  }));
+  const [startOpen, setStartOpen] = useState(first === 'start');
+  const [newsOpen, setNewsOpen] = useState(first === 'news');
+  useEffect(() => {
+    // Whoever is greeted now has no older version to hear news about
+    if (startOpen) localStorage.setItem(SEEN_START_KEY, '1');
+    if (startOpen || newsOpen) localStorage.setItem(SEEN_RELEASE_KEY, RELEASE_NOTES[0].id);
+  }, [startOpen, newsOpen]);
+  const app = useInstalledApp();
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -303,12 +328,21 @@ export default function App() {
     void getCurrentMember().then((u) => {
       if (u) setMember(u);
     });
-  }, []);
+    if (linkProblem) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return onMemberAuthChange((u, event) => {
+      setMember(u);
+      if (event === 'recovery' && u) {
+        setAuthOpen(false);
+        setPasswordMode('reset');
+      }
+    });
+  }, [linkProblem]);
 
   // Run structural FEM engines
   const { run: roofRun, busy: roofBusy, flush: flushRoof } = useAnalysis('roof', roofInp);
   const { run: trussRun, busy: trussBusy, flush: flushTruss } = useAnalysis('truss', trussInp);
-  const [optimizing, setOptimizing] = useState(false);
+  const { flow, start: startRun, stage: showStage, finish: finishRun, fail: failRun, close: closeRun } = useRunFlow();
+  const optimizing = isRunning(flow);
   const busy = module === 'roof' ? roofBusy : trussBusy;
 
   const activeProjectName =
@@ -319,28 +353,16 @@ export default function App() {
   const activeBoq = module === 'roof' ? roofRun.boq : trussRun.boq;
 
   const trussList = useMemo(() => trussParts(trussRun.result), [trussRun]);
-  const statusSummary = useMemo(() => {
-    const res = module === 'roof' ? roofRun.result : trussRun.result;
-    const members: Array<{ pass: boolean }> =
-      module === 'roof' ? roofRun.result.elemResults : trussList;
-    const modelErrors = module === 'roof' ? (roofRun.model.issues ?? []).filter((i) => i.level === 'error').length : 0;
-    const trussDeflFail = module === 'truss' && !trussRun.result.deflPass ? 1 : 0;
-    return {
-      allOk: res.allPass,
-      failCount: members.filter((m) => !m.pass).length + trussDeflFail + modelErrors,
-      maxDC: res.maxDC,
-      isStable: res.stability.isStable,
-    };
-  }, [module, roofRun, trussRun, trussList]);
+  const statusSummary = useMemo(() => judge(module === 'roof' ? roofRun : trussRun), [module, roofRun, trussRun]);
 
   const activeWarnings = useMemo(() => {
-    const list = [...activeStability.warnings];
+    const list = activeStability.warnings.map((w, i) => tr(w, activeStability.warningsEn[i]));
     if (module === 'truss' && activeStability.isStable && !trussRun.result.deflPass) {
       const { deflCm, deflAllowCm } = trussRun.result;
       list.push(
         tr(
-          `โครงถักแอ่นตัว ${deflCm.toFixed(2)} ซม. เกิน L/240 = ${deflAllowCm.toFixed(2)} ซม.`,
-          `Truss deflection ${deflCm.toFixed(2)} cm exceeds L/240 = ${deflAllowCm.toFixed(2)} cm`
+          `โครงถักแอ่นตัว ${deflCm.toFixed(2)} ซม. เกินค่าที่ยอมให้ ${deflAllowCm.toFixed(2)} ซม.`,
+          `Truss deflection ${deflCm.toFixed(2)} cm exceeds the allowed ${deflAllowCm.toFixed(2)} cm`
         )
       );
     }
@@ -371,25 +393,24 @@ export default function App() {
     [stepKey]
   );
   const stamp = useMemo(() => modelStamp(activeInp), [activeInp]);
-  const basePass = useMemo(
-    () => (module === 'roof' ? designRoofBase(roofRun.model, roofRun.result) : designTrussBase(trussRun.model, trussRun.result)).pass,
-    [module, roofRun, trussRun]
-  );
+  const basePass = useMemo(() => baseOf(module === 'roof' ? roofRun : trussRun).pass, [module, roofRun, trussRun]);
+  /** The present model has been analysed on request, or analysing goes on by itself. Until then nothing is called good or bad. */
+  const judged = autoRun || stepsDone.analyse === stamp;
   const states = useMemo(
     () =>
-      stepStates(stepsDone, stamp, {
+      stepStates(autoRun && stepsDone.analyse !== undefined ? { ...stepsDone, analyse: stamp } : stepsDone, stamp, {
         load: getLoadWarnings(activeInp).length > 0,
         support: module === 'roof' && (roofRun.model.issues ?? []).some((i) => i.level === 'error'),
-        analyse: !statusSummary.isStable,
-        design: !statusSummary.allOk || !basePass,
+        analyse: judged && !statusSummary.isStable,
+        design: judged && (!statusSummary.allOk || !basePass),
       }),
-    [stepsDone, stamp, activeInp, module, roofRun, statusSummary, basePass]
+    [stepsDone, stamp, autoRun, judged, activeInp, module, roofRun, statusSummary, basePass]
   );
   const openStep = useCallback(
     (s: StepId) => {
       setStep(s);
       setActiveTab(stepTab(s, module));
-      setParamsCollapsed(false);
+      setPanels((p) => togglePanel(p, 'params', true));
       // On a phone the drawing board, report and drawings are the step; the others are worked in the sheet
       setMobileDrawerOpen(!['outline', 'report', 'drawing'].includes(s) && !(s === 'support' && module === 'roof'));
     },
@@ -411,66 +432,29 @@ export default function App() {
     }
   }, [stepKey, module]);
 
-  // Auto-Optimize handler
-  const handleAutoOptimize = useCallback(async () => {
+  /** Analyse, Design and Auto: one run with its progress on screen, then the result in a few figures */
+  const doRun = useCallback(async (kind: RunKind) => {
     if (optimizing) return;
-    setOptimizing(true);
-    const stale = () => {
-      pushToast(
-        tr('มีการแก้ค่าระหว่างออกแบบอัตโนมัติ จึงยังไม่ปรับหน้าตัด กรุณากดอีกครั้ง', 'Inputs changed during Auto-Pass, so sections were left as they were. Please run it again.'),
-        'warn'
-      );
-    };
+    startRun(kind);
+    const now = () => (module === 'roof' ? presentRef.current.roofInp : presentRef.current.trussInp);
+    const inp = now();
     try {
-      if (module === 'roof') {
-        const opt = await runInBackground('roofAuto', roofInp);
-        if (presentRef.current.roofInp !== roofInp) return stale();
-        updateRoof((prev) => ({ ...prev, sections: opt.nextSections }));
-        markDone(['analyse', 'design'], { ...roofInp, sections: opt.nextSections });
-        if (opt.overriddenFails > 0) {
-          pushToast(
-            tr(
-              `ชิ้นส่วนที่ตั้งหน้าตัดเอง ${opt.overriddenFails} ชิ้นยังไม่ผ่าน Auto-Pass ไม่แก้ค่าที่ตั้งเอง กรุณาปรับหรือล้างรายชิ้น`,
-              `${opt.overriddenFails} members with their own section still fail. Auto-Pass keeps those sections; change or clear them.`
-            ),
-            'warn'
-          );
-          return;
-        }
-        pushToast(
-          opt.changedGroups.length > 0
-            ? tr(
-                `Auto-Pass ปรับหน้าตัด ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
-                `Auto-Pass updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
-              )
-            : opt.allPass
-            ? tr('หน้าตัดโครงหลังคาทุกกลุ่มผ่านเกณฑ์อยู่แล้ว', 'All roof groups already pass AISC 360-22')
-            : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับช่วงพาดหรือระยะเสา', 'Auto-Pass found no passing sections. Adjust spans or columns.'),
-          opt.allPass ? 'success' : 'warn'
-        );
-      } else {
-        const opt = await runInBackground('trussAuto', trussInp);
-        if (presentRef.current.trussInp !== trussInp) return stale();
-        updateTruss(() => opt.next);
-        markDone(['analyse', 'design'], opt.next);
-        pushToast(
-          opt.changedGroups.length > 0
-            ? tr(
-                `Auto-Pass โครงถักปรับ ${opt.changedGroups.length} กลุ่ม → Max D/C = ${opt.maxDC.toFixed(2)}`,
-                `Auto-Pass Truss updated ${opt.changedGroups.length} groups -> Max D/C = ${opt.maxDC.toFixed(2)}`
-              )
-            : opt.allPass
-            ? tr('หน้าตัดโครงถักทุกกลุ่มเหมาะสมและผ่านเกณฑ์อยู่แล้ว', 'All truss sections are already optimal')
-            : tr('Auto-Pass หาหน้าตัดที่ผ่านทุกเกณฑ์ไม่ได้ กรุณาปรับความสูงโครงหรือช่วงพาด', 'Auto-Pass found no passing sections. Adjust rise or span.'),
-          opt.allPass ? 'success' : 'warn'
-        );
+      const { next, summary } = await carryOut(module, kind, inp, showStage, runInBackground);
+      if (now() !== inp || presentRef.current.module !== module) {
+        failRun(tr('มีการแก้แบบระหว่างทำงาน จึงยังไม่ปรับอะไร กรุณากดอีกครั้ง', 'The model changed meanwhile, so nothing was changed. Please run it again.', 'ມີການແກ້ແບບລະຫວ່າງເຮັດວຽກ ກະລຸນາກົດອີກຄັ້ງ'));
+        return;
       }
+      if (next !== inp) {
+        if (module === 'roof') updateRoof(() => next as RoofInputs);
+        else updateTruss(() => next as TrussInputs);
+      }
+      markDone(kind === 'analyse' ? ['analyse'] : ['analyse', 'design'], next);
+      finishRun(summary);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Auto-Pass ไม่สำเร็จ', 'error');
-    } finally {
-      setOptimizing(false);
+      failRun(err instanceof Error ? err.message : tr('ทำไม่สำเร็จ กรุณาลองใหม่', 'It could not be finished. Please try again.', 'ບໍ່ສຳເລັດ ກະລຸນາລອງໃໝ່'));
     }
-  }, [optimizing, module, roofInp, trussInp, updateRoof, updateTruss, markDone, pushToast, tr]);
+  }, [optimizing, module, startRun, showStage, finishRun, failRun, updateRoof, updateTruss, markDone, tr]);
+  const handleAutoOptimize = useCallback(() => doRun('auto'), [doRun]);
 
   // Cloud Save & Save As
   const performCloudSave = useCallback(
@@ -538,7 +522,7 @@ export default function App() {
       try {
         parsed = parseProjectState({ ...p.state, module: p.state?.module || (p.appType === 'steel_truss' ? 'truss' : 'roof') });
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'เปิดโครงการไม่สำเร็จ', 'error');
+        pushToast(err instanceof Error ? err.message : tr('เปิดโครงการไม่สำเร็จ', 'Could not open the project'), 'error');
         return;
       }
       commitState(() => parsed.state);
@@ -582,7 +566,7 @@ export default function App() {
           'success'
         );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ได้', 'error');
+        pushToast(err instanceof Error ? err.message : tr('อ่านไฟล์ไม่ได้', 'Could not read the file'), 'error');
       }
     },
     [commitState, pushToast, tr]
@@ -690,7 +674,7 @@ export default function App() {
         setSelectedId(null);
         pushToast(tr('เปิดไฟล์โครงการเรียบร้อย', 'Opened project file'), 'success');
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'เปิดไฟล์ไม่สำเร็จ', 'error');
+        pushToast(err instanceof Error ? err.message : tr('เปิดไฟล์ไม่สำเร็จ', 'Could not open the file'), 'error');
       }
     },
     [commitState, pushToast, reportOpenIssues, tr]
@@ -731,14 +715,19 @@ export default function App() {
         e.preventDefault();
         handleRedo();
       } else if (e.key === 'Escape') {
-        if (inspectorModalOpen) setInspectorModalOpen(false);
+        if (flow) {
+          if (!optimizing) closeRun();
+        } else if (inspectorModalOpen) setInspectorModalOpen(false);
         else if (statusIssuesOpen) setStatusIssuesOpen(false);
         else if (authOpen) setAuthOpen(false);
+        else if (passwordMode) setPasswordMode(null);
         else if (cloudOpen) setCloudOpen(false);
         else if (saveAsOpen) setSaveAsOpen(false);
         else if (conflictOpen) setConflictOpen(false);
         else if (newProjectOpen) setNewProjectOpen(false);
         else if (guideOpen) setGuideOpen(false);
+        else if (startOpen) setStartOpen(false);
+        else if (newsOpen) setNewsOpen(false);
         else if (mobileDrawerOpen) setMobileDrawerOpen(false);
         else setSelectedId(null);
       }
@@ -749,16 +738,36 @@ export default function App() {
     handleSave,
     handleUndo,
     handleRedo,
+    flow,
+    optimizing,
+    closeRun,
     inspectorModalOpen,
     statusIssuesOpen,
     authOpen,
+    passwordMode,
     cloudOpen,
     saveAsOpen,
     conflictOpen,
     newProjectOpen,
     guideOpen,
+    startOpen,
+    newsOpen,
     mobileDrawerOpen,
   ]);
+
+  const openStarter = (s: Starter) => {
+    commitState((prev) => ({
+      ...prev,
+      projectId: newProjectId(),
+      book: undefined,
+      module: s.module,
+      ...(s.module === 'roof' ? { roofInp: s.make() } : { trussInp: s.make() }),
+    }));
+    setCloudProject(undefined);
+    setSelectedId(null);
+    setStartOpen(false);
+    pushToast(tr(`เปิดตัวอย่าง "${tr(...s.name)}" แล้ว กดย้อนกลับถ้าต้องการงานเดิม`, `Opened "${tr(...s.name)}". Undo brings your work back`, `ເປີດຕົວຢ່າງ "${tr(...s.name)}" ແລ້ວ ກົດຍ້ອນກັບຖ້າຕ້ອງການງານເກົ່າ`), 'success');
+  };
 
   const exportActions: ExportActions = {
     skp: () => void handleExportSKP(),
@@ -777,36 +786,12 @@ export default function App() {
     const [done, after] = [states[step] === 'done', stepAfter(step)];
     if (step === 'analyse' && !done) {
       return {
-        label: tr('วิเคราะห์', 'Analyse', 'ວິເຄາະ'), icon: <IconRatio />, disabled: optimizing,
-        onClick: () => {
-          const { result } = module === 'roof' ? flushRoof() : flushTruss();
-          markDone(['analyse'], activeInp);
-          pushToast(
-            result.stability.isStable
-              ? tr(`วิเคราะห์เสร็จ โครงมั่นคง D/C สูงสุด ${result.maxDC.toFixed(2)}`, `Analysed: stable, max D/C ${result.maxDC.toFixed(2)}`, `ວິເຄາະແລ້ວ D/C ສູງສຸດ ${result.maxDC.toFixed(2)}`)
-              : result.stability.warnings.join(' | '),
-            result.stability.isStable ? 'success' : 'error'
-          );
-        },
+        label: tr('วิเคราะห์', 'Analyse', 'ວິເຄາະ'), icon: <IconRatio />, disabled: optimizing, onClick: () => void doRun('analyse'),
       };
     }
     if (step === 'design' && !done) {
-      return {
-        label: tr('ออกแบบ', 'Design', 'ອອກແບບ'), icon: <IconAuto />, disabled: optimizing || busy,
-        // Sections that already pass are the engineer's choice and stay
-        onClick: () => {
-          if (!statusSummary.allOk) return void handleAutoOptimize();
-          markDone(['analyse', 'design'], activeInp);
-          if (basePass) return;
-          const run = module === 'roof' ? roofRun : trussRun;
-          const fit = proposeBase(run);
-          if (fit && !fit.enlarged) (module === 'roof' ? updateRoof : updateTruss)({ base: fit.base });
-          else {
-            setMobileDrawerOpen(true);
-            pushToast(tr('หน้าตัดผ่านแล้ว แต่แผ่นหัวเสายังไม่ผ่าน ดูทางแก้ในแถบซ้าย', 'Sections pass but the column-head plate does not. See the options in the left panel.', 'ໜ້າຕັດຜ່ານແລ້ວ ແຕ່ແຜ່ນຫົວເສົາຍັງບໍ່ຜ່ານ'), 'warn');
-          }
-        },
-      };
+      // Sections that already pass are the engineer's choice and stay
+      return { label: tr('ออกแบบ', 'Design', 'ອອກແບບ'), icon: <IconAuto />, disabled: optimizing, onClick: () => void doRun('design') };
     }
     if (!after) return { label: tr('ส่งออก SketchUp', 'Export SketchUp', 'ສົ່ງອອກ SketchUp'), icon: <IconSketchUp />, onClick: () => { markDone([step], activeInp); void handleExportSKP(); } };
     return {
@@ -817,6 +802,15 @@ export default function App() {
       },
     };
   })();
+
+  const panelProps = (id: PanelId) => ({
+    side: panelSide(panels, id),
+    open: panels[id].open,
+    width: panels[id].width,
+    onToggle: () => setPanels((p) => togglePanel(p, id)),
+    onSwap: () => setPanels(swapPanels),
+    onWidth: (w: number) => setPanels((p) => dragPanel(p, id, w)),
+  });
 
   const leftPanel = (
     showAll || isInputStep(step) ? (
@@ -831,7 +825,7 @@ export default function App() {
         ready={states[step] !== 'todo' && states[step] !== 'stale'} busy={busy || optimizing}
         onInput={(patch) => (module === 'roof' ? updateRoof(patch) : updateTruss(patch))}
         onBase={(base) => (module === 'roof' ? updateRoof({ base }) : updateTruss({ base }))}
-        onAuto={() => void handleAutoOptimize()} onAcceptDesign={() => markDone(['analyse', 'design'], activeInp)}
+        judged={judged} onAnalyse={() => void doRun('analyse')} onAuto={() => void handleAutoOptimize()} onAcceptDesign={() => markDone(['analyse', 'design'], activeInp)}
         onTab={(t) => { setActiveTab(t); setMobileDrawerOpen(false); }} onSelect={setSelectedId} exports={exportActions}
       />
     )
@@ -847,8 +841,9 @@ export default function App() {
         canUndo={canUndo}
         canRedo={canRedo}
         saveState={saveState}
-        status={statusSummary}
-        busy={busy || optimizing}
+        status={judged ? statusSummary : null}
+        busy={(judged && busy) || optimizing}
+        onAnalyse={() => void doRun('analyse')}
         onChangeModule={handleChangeModule}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onUndo={handleUndo}
@@ -858,9 +853,16 @@ export default function App() {
         onNewProject={() => setNewProjectOpen(true)}
         onOpenCloud={() => setCloudOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
+        onOpenPassword={() => setPasswordMode('change')}
         onAutoOptimize={() => void handleAutoOptimize()}
         onOpenStatusIssues={() => setStatusIssuesOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
+        onOpenStart={() => setStartOpen(true)}
+        onOpenNews={() => setNewsOpen(true)}
+        installState={app.installState}
+        onInstall={() => (app.installState === 'ios'
+          ? pushToast(tr('ใน Safari กดปุ่มแชร์ แล้วเลือก "เพิ่มไปยังหน้าจอโฮม"', 'In Safari press Share, then "Add to Home Screen"', 'ໃນ Safari ກົດປຸ່ມແບ່ງປັນ ແລ້ວເລືອກ "Add to Home Screen"'), 'warn')
+          : void app.install())}
         onExportReactions={handleExportReactions}
         onImportRcColumns={(f) => void handleImportRcColumns(f)}
         onExportDXF={handleExportDXF}
@@ -890,14 +892,6 @@ export default function App() {
       {!isMobile && (
         <div className="view-tabs-bar no-print">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: '100%' }}>
-            <button
-              type="button"
-              className="btn btn-sm btn-icon"
-              onClick={() => setParamsCollapsed((v) => !v)}
-              title={paramsCollapsed ? tr('แสดงแถบพารามิเตอร์', 'Show parameters') : tr('ซ่อนแถบพารามิเตอร์', 'Hide parameters')}
-            >
-              {paramsCollapsed ? <IconSidebarShow /> : <IconSidebarHide />}
-            </button>
             <nav className="tab-nav">
               {([
                 ...(module === 'roof' ? [['sketch', <IconSketch />, tr('วาดผัง', 'Draw plan', 'ແຕ້ມຜັງ')]] : []),
@@ -913,30 +907,37 @@ export default function App() {
               ))}
             </nav>
           </div>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>
+          <div className="view-tabs-side">
+            <label className="check-row" title={tr('ปิดไว้: แก้แบบได้ต่อเนื่อง แล้วกดวิเคราะห์เมื่อพร้อม เปิดไว้: ผลผ่านหรือไม่ผ่านเปลี่ยนตามทุกครั้งที่แก้', 'Off: keep editing and press Analyse when ready. On: pass and fail follow every change.', 'ປິດໄວ້: ແກ້ແບບໄດ້ຕໍ່ເນື່ອງ ແລ້ວກົດວິເຄາະເມື່ອພ້ອມ')}>
+              <input type="checkbox" checked={autoRun} onChange={(e) => changeAutoRun(e.target.checked)} /> {tr('วิเคราะห์อัตโนมัติ', 'Auto-analyse', 'ວິເຄາະອັດຕະໂນມັດ')}
+            </label>
             {activeProjectName} · {module === 'roof' ? `${roofRun.model.elems.length} members` : `${trussRun.model.members.length}×${trussInp.nBays} members`}
           </div>
         </div>
       )}
 
       {/* Main Workspace */}
-      <div className={`workspace ${paramsCollapsed && !isMobile ? 'params-collapsed' : ''}`}>
+      <div className="workspace" style={isMobile ? undefined : { gridTemplateColumns: panelColumns(panels) }}>
         {/* Desktop Left Parameters Panel */}
-        {!isMobile && !paramsCollapsed && (
-          <aside className="card card-scroll no-print">{leftPanel}</aside>
+        {!isMobile && (
+          <SidePanel {...panelProps('params')} title={showAll ? tr('ตั้งค่าทุกหัวข้อ', 'All settings', 'ຕັ້ງຄ່າທຸກຫົວຂໍ້') : tr(...STEP_NAME[step])} icon={<IconParams />}>{leftPanel}</SidePanel>
         )}
 
         {/* Center Viewport / Report / BOQ */}
         <main className={`card card-center ${activeTab === 'boq' ? 'padded' : ''}`} aria-busy={busy || optimizing}>
-          {(busy || optimizing) && (
-            <div className="busy-chip" role="status">
-              {optimizing ? tr('กำลังหาหน้าตัดที่เหมาะสม…', 'Finding sections…') : tr('กำลังคำนวณ…', 'Calculating…')}
+          {judged && busy && !optimizing && <div className="busy-chip" role="status">{tr('กำลังคำนวณ…', 'Calculating…')}</div>}
+          {!judged && !optimizing && activeTab !== 'sketch' && step !== 'analyse' && (
+            <div className="wait-strip no-print">
+              <span>{stepsDone.analyse === undefined
+                ? tr('แบบนี้ยังไม่ได้วิเคราะห์', 'This model has not been analysed yet', 'ແບບນີ້ຍັງບໍ່ໄດ້ວິເຄາະ')
+                : tr('แบบเปลี่ยนหลังวิเคราะห์ครั้งล่าสุด', 'The model changed after the last analysis', 'ແບບປ່ຽນຫຼັງວິເຄາະຄັ້ງຫຼ້າສຸດ')}</span>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => void doRun('analyse')}><IconRatio /> {tr('วิเคราะห์', 'Analyse', 'ວິເຄາະ')}</button>
             </div>
           )}
-          {!activeStability.isStable && (
+          {judged && !activeStability.isStable && (
             <div className="warn-box" style={{ margin: 8 }}>
               <IconWarning style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              {activeStability.warnings.join(' | ')}
+              {activeStability.warnings.map((w, i) => tr(w, activeStability.warningsEn[i])).join(' | ')}
             </div>
           )}
 
@@ -959,6 +960,7 @@ export default function App() {
               trussResult={trussRun.result}
               boq={activeBoq}
               onPrint={handlePrintSheets}
+              onSaveDxf={(dxf) => downloadFile(`${fileBase}_A3.dxf`, dxf, 'application/dxf')}
               onSaveSheet={(no, svg) => downloadFile(`${fileBase}_${no}.svg`, svg, 'image/svg+xml;charset=utf-8')}
             />
           )}
@@ -987,6 +989,7 @@ export default function App() {
               theme={theme}
               selectedId={selectedId}
               onSelectMember={setSelectedId}
+              judged={judged}
             />
           )}
 
@@ -998,6 +1001,9 @@ export default function App() {
               trussModel={trussRun.model}
               trussResult={trussRun.result}
               exchange={activeExchange}
+              setup={history.present.book}
+              onSetup={(book) => commitState((s) => ({ ...s, book }))}
+              onNotify={pushToast}
             />
           )}
           </Suspense>
@@ -1036,11 +1042,11 @@ export default function App() {
               <div className="kpi-row">
                 <div className="kpi">
                   <div className="kpi-label"><IconDimension /> {tr('ความยาวสุทธิ', 'Net Length')}</div>
-                  <div className="kpi-val">{activeBoq.totalNetLengthM.toFixed(1)} ม.</div>
+                  <div className="kpi-val">{activeBoq.totalNetLengthM.toFixed(1)} {tr('ม.', 'm')}</div>
                 </div>
                 <div className="kpi">
                   <div className="kpi-label"><IconBars /> {tr('จำนวนเหล็ก (6 ม.)', '6m Bars')}</div>
-                  <div className="kpi-val">{activeBoq.totalBars6m} เส้น</div>
+                  <div className="kpi-val">{activeBoq.totalBars6m} {tr('เส้น', 'bars')}</div>
                 </div>
                 <div className="kpi">
                   <div className="kpi-label"><IconWeight /> {tr('น้ำหนักที่ต้องซื้อ', 'Weight to buy')}</div>
@@ -1070,7 +1076,7 @@ export default function App() {
                   <tbody>
                     {activeBoq.rows.map((r) => (
                       <tr key={r.sec.id}>
-                        <td><strong>{r.sec.name}</strong></td>
+                        <td><strong>{sectionName(tr, r.sec)}</strong></td>
                         <td>{r.groups.join(', ')}</td>
                         <td className="num">{r.netLengthM.toFixed(2)}</td>
                         <td className="num">{r.pieces}</td>
@@ -1094,7 +1100,7 @@ export default function App() {
                 <summary>{tr('แผนการตัดเหล็กต่อเส้น', 'Cutting plan per bar')}</summary>
                 {activeBoq.rows.map((r) => (
                   <div key={r.sec.id} className="support-note">
-                    <strong>{r.sec.name}</strong>{r.splices > 0 && ` · ${tr(`ต่อเหล็กกลางช่วง ${r.splices} จุด`, `${r.splices} splices inside a span`)}`}:{' '}
+                    <strong>{sectionName(tr, r.sec)}</strong>{r.splices > 0 && ` · ${tr(`ต่อเหล็กกลางช่วง ${r.splices} จุด`, `${r.splices} splices inside a span`)}`}:{' '}
                     {r.plan.map((p) => `${p.count} × [${p.cuts.map((c) => c.toFixed(2)).join(' + ')}]`).join(', ')}
                   </div>
                 ))}
@@ -1176,31 +1182,24 @@ export default function App() {
 
         {/* Desktop Right Live Inspector Sidebar */}
         {!isMobile && (
-          <aside className="card card-scroll workspace-inspector no-print">
-            <h3 style={{ margin: '0 0 8px 0', fontSize: 12.5 }}>
-              {tr('สรุปผล & ตรวจสอบชิ้นส่วน', 'Summary & Inspector')}
-            </h3>
+          <SidePanel {...panelProps('inspector')} title={tr('สรุปผลและชิ้นส่วน', 'Result and member', 'ສະຫຼຸບຜົນ ແລະ ຊິ້ນສ່ວນ')} icon={<IconInspect />}>
             <div className="kpi-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <div className="kpi">
                 <div className="kpi-label"><IconSupport /> {tr('เสถียรภาพ', 'Stability')}</div>
                 <div
                   className="kpi-val"
-                  style={{ fontSize: 12.5, color: activeStability.isStable ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
+                  style={{ fontSize: 12.5, color: !judged ? 'var(--text-muted)' : activeStability.isStable ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
                 >
-                  {activeStability.isStable ? (
-                    'Stable'
-                  ) : (
-                    'Unstable'
-                  )}
+                  {!judged ? tr('รอวิเคราะห์', 'Not analysed', 'ລໍຖ້າວິເຄາະ') : activeStability.isStable ? tr('มั่นคง', 'Stable', 'ໝັ້ນຄົງ') : tr('ไม่มั่นคง', 'Unstable', 'ບໍ່ໝັ້ນຄົງ')}
                 </div>
               </div>
               <div className="kpi">
                 <div className="kpi-label"><IconRatio /> Max D/C</div>
                 <div
                   className="kpi-val"
-                  style={{ color: statusSummary.allOk ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
+                  style={{ color: !judged ? 'var(--text-muted)' : statusSummary.allOk ? 'var(--pass-fg)' : 'var(--fail-fg)' }}
                 >
-                  {statusSummary.maxDC.toFixed(2)}
+                  {judged ? statusSummary.maxDC.toFixed(2) : '–'}
                 </div>
               </div>
               <div className="kpi">
@@ -1212,12 +1211,12 @@ export default function App() {
               <div className="kpi">
                 <div className="kpi-label"><IconReaction /> {tr('แรงหัวเสา SLS', 'SLS Load')}</div>
                 <div className="kpi-val" style={{ fontSize: 13.5 }}>
-                  {activeExchange.totals.totalServiceDownKgf.toFixed(0)} kg
+                  {judged ? `${activeExchange.totals.totalServiceDownKgf.toFixed(0)} kg` : '–'}
                 </div>
               </div>
             </div>
 
-            {!statusSummary.allOk && (
+            {judged && !statusSummary.allOk && (
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
@@ -1232,7 +1231,7 @@ export default function App() {
             {selectedRoofElem ? (
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong>{selectedRoofElem.id} ({selectedRoofElem.group})</strong>
+                  <strong>{selectedRoofElem.id} · {tr(GROUP_INFO[selectedRoofElem.group].th, GROUP_INFO[selectedRoofElem.group].en)}</strong>
                   <span className={selectedRoofElem.pass ? 'badge-pass' : 'badge-fail'}>
                     D/C {selectedRoofElem.dc.toFixed(2)}
                   </span>
@@ -1241,8 +1240,8 @@ export default function App() {
                   <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedRoofElem.secId}</strong></div>
                   <div>Compact: <strong>{selectedRoofElem.chk.compact}</strong> (Mn/Mp {selectedRoofElem.chk.MnLTBReduction.toFixed(2)})</div>
                   <div>Pu = <strong>{selectedRoofElem.forces.Pu.toFixed(0)} kgf</strong> · Mux = <strong>{selectedRoofElem.forces.Mux.toFixed(1)} kg-m</strong></div>
-                  <div>{tr('แอ่นตัว', 'Defl')}: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} ซม.</strong></div>
-                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedRoofElem.chk.reason}</div>
+                  <div>{tr('แอ่นตัว', 'Defl')}: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} {tr('ซม.', 'cm')}</strong></div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{tr(selectedRoofElem.chk.reason, selectedRoofElem.chk.reasonEn)}</div>
                 </div>
                 <button
                   type="button"
@@ -1265,7 +1264,7 @@ export default function App() {
                   <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedTrussMem.secId}</strong></div>
                   <div>P = <strong>{selectedTrussMem.P.toFixed(0)} kgf</strong> · M = <strong>{selectedTrussMem.M.toFixed(1)} kg-m</strong></div>
                   {selectedTrussMem.chk && <div>KL/r = <strong>{selectedTrussMem.chk.KLr.toFixed(0)}</strong></div>}
-                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedTrussMem.reason}</div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{tr(selectedTrussMem.reason, selectedTrussMem.reasonEn)}</div>
                 </div>
                 <button
                   type="button"
@@ -1285,7 +1284,7 @@ export default function App() {
                 )}
               </div>
             )}
-          </aside>
+          </SidePanel>
         )}
       </div>
 
@@ -1347,12 +1346,15 @@ export default function App() {
       {/* Suite Modals */}
       <AuthModal
         open={authOpen}
+        problem={linkProblem}
         onClose={() => setAuthOpen(false)}
         onAuthenticated={(u) => {
           setMember(u);
           pushToast(tr(`ยินดีต้อนรับ ${u.fullName || u.email}`, `Welcome ${u.fullName || u.email}`), 'success');
         }}
       />
+
+      <PasswordModal user={member} mode={passwordMode} onClose={() => setPasswordMode(null)} onDone={(text) => pushToast(text, 'success')} />
 
       <CloudProjectsModal
         open={cloudOpen}
@@ -1405,6 +1407,7 @@ export default function App() {
           commitState((s) => ({
             ...s,
             projectId: newProjectId(),
+            book: undefined,
             module: opts.module,
             roofInp:
               opts.module === 'roof'
@@ -1455,6 +1458,8 @@ export default function App() {
         open={inspectorModalOpen}
         roofElem={selectedRoofElem}
         trussMem={selectedTrussMem}
+        roof={roofRun}
+        truss={trussRun}
         onOverrideRoofSection={(id, secId) => {
           const key = roofRun.model.elems.find((e) => e.id === id)?.key;
           if (!key) return;
@@ -1467,9 +1472,34 @@ export default function App() {
         onClose={() => setInspectorModalOpen(false)}
       />
 
+      <RunDialog
+        flow={flow}
+        auto={autoRun}
+        onAuto={changeAutoRun}
+        onClose={closeRun}
+        onDesign={() => void doRun('design')}
+        onIssues={() => { closeRun(); setStatusIssuesOpen(true); }}
+        onBase={() => { closeRun(); openStep('design'); }}
+      />
+
       <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <QuickStartModal
+        open={startOpen}
+        onClose={() => setStartOpen(false)}
+        onPick={openStarter}
+        onNewProject={() => {
+          setStartOpen(false);
+          setNewProjectOpen(true);
+        }}
+        onOpenGuide={() => {
+          setStartOpen(false);
+          setGuideOpen(true);
+        }}
+      />
+      <WhatsNewModal open={newsOpen} onClose={() => setNewsOpen(false)} />
 
       <ToastStack
+        update={app.updateReady ? { apply: app.update, later: app.updateLater } : undefined}
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
