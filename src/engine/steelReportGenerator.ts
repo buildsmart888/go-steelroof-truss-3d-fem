@@ -9,6 +9,7 @@ import {
   designRoofBase, designTrussBase, roofMemberWelds, trussMemberWelds, type BaseDesign, type BaseGroup, type MemberWeld,
 } from './baseConnection';
 import { BOOK_CSS, estimate, pageHtml, paginate, type Block, type HtmlBlock, type Size } from './bookLayout';
+import { FIXED_CHAPTERS, type BookSetup, type ChapterId } from './bookSetup';
 import { computeRoofBOQ, computeTrussBOQ, type BoqSummary } from './boqEngine';
 import { memberSteps, type StepGroup } from './calcSteps';
 import { roofHOverL, type RoofModel } from './fem3dSolver';
@@ -93,13 +94,17 @@ export interface BookParams {
   /** Adds the calculation of the governing member of each group and of the column-head plate */
   detailed: boolean;
   lang?: BookLang;
+  setup?: BookSetup;
 }
 
 export interface Book {
   lang: BookLang;
   project: string;
   date: string;
-  cover: (pages: number) => string;
+  /** Without a number of pages the cover does not state one */
+  cover: (pages?: number) => string;
+  /** Every chapter this project has, also those left out */
+  chapters: Array<{ id: ChapterId; name: string; included: boolean }>;
   blocks: Block[];
 }
 
@@ -118,7 +123,7 @@ interface Item {
 }
 
 export function buildBook(params: BookParams): Book {
-  const { mode, roofModel, roofResult, trussModel, trussResult, exchange, detailed, lang = 'th' } = params;
+  const { mode, roofModel, roofResult, trussModel, trussResult, exchange, detailed, lang = 'th', setup = {} } = params;
   const L = (th: string, en: string) => (lang === 'en' ? en : th);
   const isRoof = mode === 'roof' && Boolean(roofModel && roofResult);
   const roof = isRoof ? { model: roofModel!, result: roofResult! } : undefined;
@@ -154,10 +159,19 @@ export function buildBook(params: BookParams): Book {
 
   // ── Block helpers ─────────────────────────────────────────────────────────────────────────────
   const blocks: Block[] = [];
-  const html = (h: string, est: number, o: Partial<HtmlBlock> = {}) => void blocks.push({ kind: 'html', html: h, est, ...o });
+  const chapters: Book['chapters'] = [];
+  /** Blocks of a chapter that is left out are dropped */
+  let muted = false;
+  const push = (b: Block) => {
+    if (!muted) blocks.push(b);
+  };
+  const html = (h: string, est: number, o: Partial<HtmlBlock> = {}) => push({ kind: 'html', html: h, est, ...o });
   let chapter = 0;
   let sectionNo = 0;
-  const title = (th: string, en: string) => {
+  const title = (id: ChapterId, th: string, en: string) => {
+    muted = !FIXED_CHAPTERS.includes(id) && Boolean(setup.omit?.includes(id));
+    chapters.push({ id, name: L(th, en), included: !muted });
+    if (muted) return;
     const text = `${++chapter}. ${L(th, en)}`;
     sectionNo = 0;
     html(`<div class="a4-sec-title">${esc(text)}</div>`, 40, { keep: true, toc: { level: 1, text } });
@@ -173,11 +187,11 @@ export function buildBook(params: BookParams): Book {
   const row = (cells: Cell[], cls = '') =>
     `<tr${cls ? ` class="${cls}"` : ''}>${cells.map((c) => (Array.isArray(c) ? `<td class="num">${esc(c[0])}</td>` : typeof c === 'string' ? `<td>${esc(c)}</td>` : `<td>${c.raw}</td>`)).join('')}</tr>`;
   const table = (cols: number[], heads: Array<string | [string]> | undefined, rows: string[], estRow = 22, cls = '') =>
-    void blocks.push({ kind: 'table', cols, head: heads && head(heads), rows, estRow, cls });
+    push({ kind: 'table', cols, head: heads && head(heads), rows, estRow, cls });
   const facts = (rows: Array<[string, string]>) => table([26, 74], undefined, rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`), 38);
 
   // ── 1. Design basis ───────────────────────────────────────────────────────────────────────────
-  title('เกณฑ์การออกแบบและวัสดุ', 'Design basis and materials');
+  title('basis', 'เกณฑ์การออกแบบและวัสดุ', 'Design basis and materials');
   const codeName = { thai2566: L('กฎกระทรวง พ.ศ. 2566', 'Ministerial Regulation B.E. 2566 (Thailand)'), aisc: 'ASCE 7', both: L('กฎกระทรวง พ.ศ. 2566 และ ASCE 7', 'Ministerial Regulation B.E. 2566 (Thailand) and ASCE 7') }[inp.loadCode];
   const maxThrust = Math.max(0, ...exchange.supports.map((s) => s.envelope.maxHorizontalKgf)).toFixed(0);
   const supportBasis = roof
@@ -226,9 +240,13 @@ export function buildBook(params: BookParams): Book {
   }
   basis.push([L('หน่วยและเครื่องหมาย', 'Units and signs'), L('kgf, cm, ksc (kgf/ซม.²) · แรงตามแกนเป็นบวกเมื่อรับแรงดึง · โมเมนต์เป็นบวกเมื่อแอ่นลง', 'kgf, cm, ksc (kgf/cm²) · axial force positive in tension · moment positive when the member sags')]);
   facts(basis);
+  if (setup.notes?.trim()) {
+    sub(L('หมายเหตุของผู้ออกแบบ', 'Notes by the designer'));
+    setup.notes.trim().split(/\n+/).forEach((line) => para(esc(line)));
+  }
 
   // ── 2. Drawings ───────────────────────────────────────────────────────────────────────────────
-  title('รูปโครงสร้าง', 'Structural drawings');
+  title('drawings', 'รูปโครงสร้าง', 'Structural drawings');
   if (roof) {
     const present = new Set(roof.model.elems.map((e) => e.group));
     sub(L('ผังโครงหลังคาและตำแหน่งเสา (หน่วยเมตร)', 'Roof framing plan and columns (m)'));
@@ -246,7 +264,7 @@ export function buildBook(params: BookParams): Book {
   }
 
   // ── 3. Loads ──────────────────────────────────────────────────────────────────────────────────
-  title('น้ำหนักบรรทุก', 'Loads');
+  title('loads', 'น้ำหนักบรรทุก', 'Loads');
   const wD = num(inp.dlRoof) + num(inp.dlCeil);
   sub(L('น้ำหนักคงที่และน้ำหนักจร', 'Dead and roof live load'));
   eq(`w_D = DL_{\\text{roof}} + DL_{\\text{ceiling}} = ${num(inp.dlRoof)} + ${num(inp.dlCeil)} = ${wD.toFixed(1)}\\text{ kg/m}^2`, L('ต่อผิวหลังคา ไม่รวมน้ำหนักเหล็ก', 'per roof surface, steel not included'));
@@ -328,7 +346,7 @@ export function buildBook(params: BookParams): Book {
   }
 
   // ── 4. Results ────────────────────────────────────────────────────────────────────────────────
-  title('สรุปผลการออกแบบ', 'Summary of results');
+  title('results', 'สรุปผลการออกแบบ', 'Summary of results');
   html(`<p>${badge(stability.isStable, 'STABLE', 'UNSTABLE')} Max D/C = <strong>${res.maxDC.toFixed(2)}</strong> ${badge(res.allPass)}${failNotes.length ? ` <strong>${esc(failNotes.join(' · '))}</strong>` : ''}</p>`, 26);
   html(`<p>${L('แผ่นเหล็กหัวเสาและโบลต์สมอ', 'Column-head plate and anchor rods')}: D/C <strong>${base.dc.toFixed(2)}</strong> ${badge(base.pass)} · ${L('น้ำหนักเหล็กรวม', 'Total steel weight')} <strong>${int(exchange.totals.totalSteelWeightKg)} kg</strong> · ${L('แรงลงหัวเสารวมใช้งาน', 'Total service load on columns')} <strong>${int(exchange.totals.totalServiceDownKgf)} kgf</strong></p>`, 42);
   table([25, 7, 9, 10, 17, 9, 10, 8, 5.5, 8], [L('กลุ่ม', 'Group'), [L('จำนวน', 'No.')], [L('ยาวรวม (ม.)', 'Length (m)')], L('ชิ้นวิกฤต', 'Governing'), L('หน้าตัด', 'Section'), ['P (kgf)'], ['Mx (kg-m)'], [L('แอ่น (ซม.)', 'Δ (cm)')], ['D/C'], L('ผล', 'Result')],
@@ -351,7 +369,7 @@ export function buildBook(params: BookParams): Book {
 
   // ── 5. Members ────────────────────────────────────────────────────────────────────────────────
   if (detailed) {
-    title('รายการคำนวณชิ้นส่วน', 'Member calculations');
+    title('members', 'รายการคำนวณชิ้นส่วน', 'Member calculations');
     para(L('แสดงชิ้นวิกฤตของแต่ละกลุ่ม ทุกบรรทัดแทนค่าด้วยตัวเลขที่พิมพ์ คำนวณซ้ำด้วยมือได้ค่าเดียวกันในช่วงการปัดเศษ', 'The governing member of each group. Every line can be repeated by hand from the printed numbers, within rounding.'), true);
     const chains: MemberChain[] = roof ? memberChains(roof.model) : [];
     const elemsOf = roof ? roof.model.elems : truss!.model.members;
@@ -400,7 +418,7 @@ export function buildBook(params: BookParams): Book {
   if (truss && subs) {
     const { model: m2, lines } = subs;
     const [i1, i2] = [truss.model.inp, m2.inp];
-    title('โครงถักรอง', 'Secondary trusses');
+    title('secondary', 'โครงถักรอง', 'Secondary trusses');
     para(L('โครงถักรองพาดระหว่างโครงถักหลัก รับหลังคาแล้วถ่ายลงจุดต่อของโครงหลัก แต่ละแนวคำนวณด้วยน้ำหนักของแนวนั้นเองทุกกรณี', 'Secondary trusses span between the main trusses, carry the roof and bring it to panel points of the main trusses. Every line is analysed with its own loads in every case.'), true);
     facts([
       [L('รูปแบบ', 'Form'), L(`<strong>${esc(i2.type.toUpperCase())}</strong> คอร์ดขนาน ลึก ${num(i2.edgeH)} ม. · ${m2.topIds.length - 1} ช่อง · ช่วงพาด ${num(i2.span)} ม. ปลายวางอย่างง่าย`, `<strong>${esc(i2.type.toUpperCase())}</strong>, parallel chords, ${num(i2.edgeH)} m deep · ${m2.topIds.length - 1} panels · simple span ${num(i2.span)} m`)],
@@ -444,7 +462,7 @@ export function buildBook(params: BookParams): Book {
   // ── Purlins and bracing ───────────────────────────────────────────────────────────────────────
   if (truss && system) {
     const ti = truss.model.inp;
-    title('แป sag rod และค้ำยัน X', 'Purlins, sag rods and X-bracing');
+    title('system', 'แป sag rod และค้ำยัน X', 'Purlins, sag rods and X-bracing');
     const rows: Array<[string, string]> = [];
     if (hasPurlins(ti)) {
       const p = ti.purlins;
@@ -500,7 +518,7 @@ export function buildBook(params: BookParams): Book {
   }
 
   // ── 6. Equilibrium ────────────────────────────────────────────────────────────────────────────
-  title('ตรวจสอบสมดุลแรง', 'Equilibrium check');
+  title('equilibrium', 'ตรวจสอบสมดุลแรง', 'Equilibrium check');
   const reaction = (id: string): [number, number, number] => {
     if (!roof) {
       const r = truss!.result.reactByCase[id];
@@ -553,13 +571,13 @@ export function buildBook(params: BookParams): Book {
   eq(`W_D = ${wSystem ? (wD + wSystem).toFixed(2) : wD} \\times ${surface.toFixed(2)} + ${digits(weightOne)}_{\\text{steel}}${points ? ` + ${points}` : ''} = ${digits(handD)}\\text{ kgf},\\quad \\text{FEM} = ${digits(feD)}\\text{ kgf}\\;(${compare(handD, feD)})`);
 
   // ── 7. Reactions ──────────────────────────────────────────────────────────────────────────────
-  title('แรงที่ถ่ายลงหัวเสา', 'Forces on the columns');
+  title('reactions', 'แรงที่ถ่ายลงหัวเสา', 'Forces on the columns');
   para(L('บวกคือกดลงบนเสา ลบคือยกขึ้น ค่าใช้งานคือ D + Lr ค่าออกแบบเป็นค่าสูงสุดจากทุกสมการกำลัง ใช้ออกแบบเสาและฐานรากต่อได้', 'Positive presses on the column, negative lifts it. Service is D + Lr; design values are the largest over all strength combinations.'), true);
   table([9, 8, 8, 14, 9, 8, 8, 9, 9, 9, 9], [L('เสา', 'Column'), [L('X (ม.)', 'X (m)')], [L('Y (ม.)', 'Y (m)')], L('การยึดแนวราบ', 'Restraint'), ['D'], ['Lr'], ['W+'], [L('ใช้งาน', 'Service')], [L('กดออกแบบ', 'Design down')], [L('ยกออกแบบ', 'Design uplift')], [L('ราบออกแบบ', 'Design horiz.')]],
     exchange.supports.map((s) => row([{ raw: `<strong>${esc(s.label)}</strong>` }, [s.x.toFixed(2)], [s.y.toFixed(2)], L(SUPPORT_TYPE_LABEL[s.restraint ?? 'pin'].th, SUPPORT_TYPE_LABEL[s.restraint ?? 'pin'].en), [int(s.unfactored.DL.fzDownKgf)], [int(s.unfactored.Lr.fzDownKgf)], [int(s.unfactored.Wp.fzDownKgf)], [int(s.envelope.serviceDownKgf)], [int(s.envelope.maxFactoredDownKgf)], [int(Math.min(0, s.envelope.maxFactoredUpliftKgf))], [int(s.envelope.maxHorizontalKgf)]])), 24);
 
   // ── 8. Base plate ─────────────────────────────────────────────────────────────────────────────
-  title('แผ่นเหล็กหัวเสา โบลต์สมอ และรอยเชื่อม', 'Column-head plates, anchor rods and welds');
+  title('base', 'แผ่นเหล็กหัวเสา โบลต์สมอ และรอยเชื่อม', 'Column-head plates, anchor rods and welds');
   const g = base.inp;
   if (base.isDefault) para(`<span class="calc-warn">${L('ขนาดในหัวข้อนี้โปรแกรมเสนอให้บนเสา 25 × 25 ซม. ผู้ออกแบบยังไม่ได้ยืนยันขนาดหัวเสาและคอนกรีตของงานจริง', 'The program proposed this detail for a 25 × 25 cm column. The designer has not yet confirmed the real column and concrete.')}</span>`, true);
   html(baseFigure(base, L('แผ่นเหล็กหัวเสา', 'Column-head plate')), 258);
@@ -588,29 +606,32 @@ export function buildBook(params: BookParams): Book {
   para(L('เชื่อมมุมรอบหน้าตัดด้วยลวด E70 ขนาดไม่น้อยกว่าค่าต่ำสุดใน AISC Table J2.4', 'Fillet welds around the section with E70 electrodes, not less than AISC Table J2.4') + (welds.some((w) => w.cjp) ? L(' · * ขาเชื่อมใหญ่เมื่อเทียบกับผนังเหล็ก แนะนำเชื่อมร่องเต็มหนา', ' · * the leg is large for the wall, a full-penetration groove weld is better') : ''));
 
   // ── 9. Quantities ─────────────────────────────────────────────────────────────────────────────
-  title('ปริมาณเหล็กรูปพรรณ', 'Steel quantities');
+  title('quantities', 'ปริมาณเหล็กรูปพรรณ', 'Steel quantities');
   table([33, 9, 12, 11, 9, 13, 13], [L('หน้าตัด', 'Section'), [L('ท่อน', 'Pieces')], [L('ยาวสุทธิ (ม.)', 'Net length (m)')], [L('เส้น 6 ม.', '6 m bars')], [L('เศษ (%)', 'Offcut (%)')], [L('น้ำหนักสุทธิ (kg)', 'Net weight (kg)')], [L('น้ำหนักซื้อ (kg)', 'Weight to buy (kg)')]],
     [...boq.rows.map((r) => row([sectionName(r.sec.name), [int(r.pieces)], [r.netLengthM.toFixed(1)], [int(r.bars6m)], [r.wastePct.toFixed(1)], [int(r.netWeightKg)], [int(r.weightKg)]])),
       row([L('รวม', 'Total'), [int(boq.totalPieces)], [boq.totalNetLengthM.toFixed(1)], [int(boq.totalBars6m)], [boq.wastePct.toFixed(1)], [int(boq.totalNetWeightKg)], [int(boq.totalWeightKg)]], 'sum')]);
   para(L('ตัดจากเหล็กเส้นละ 6 ม. ตามความยาวแนวศูนย์กลาง ไม่รวมแผ่นเหล็ก โบลต์ และลวดเชื่อม', 'Cut from 6 m bars by centreline length, without plates, rods and welding.'));
 
   // ── 10. Signatures ────────────────────────────────────────────────────────────────────────────
-  title('ลงนาม', 'Signatures');
+  title('signatures', 'ลงนาม', 'Signatures');
   const dots = '.'.repeat(56);
   html(`<div class="a4-sign-grid"><div class="a4-sign-box"><strong>${L('ผู้คำนวณ / ออกแบบโครงสร้าง', 'Structural engineer')}</strong><div class="a4-sign-line"></div><div>${L('ชื่อ-สกุล', 'Name')}: ${esc(inp.engineer || dots)}</div><div>${L('เลขที่ใบอนุญาต', 'Licence no.')}: ${esc(inp.licenseNo || dots)}</div></div><div class="a4-sign-box"><strong>${L('ผู้ตรวจสอบ', 'Checked by')}</strong><div class="a4-sign-line"></div><div>${L('ชื่อ-สกุล', 'Name')}: ${dots}</div><div>${L('วันที่', 'Date')}: ${dots}</div></div></div>`, 150);
 
   const project = exchange.projectName;
   const picture = roof ? roofSectionFigure(roof.model, L('รูปตัด', 'Section')) : trussFigure(truss!.model, L('รูปด้าน', 'Elevation'));
-  const cover = (pages: number) => `<div class="book-cover"><h1>${L('รายการคำนวณโครงสร้างเหล็ก', 'Structural Steel Calculations')}</h1><h2>${roof ? L('โครงหลังคาเหล็ก', 'Steel roof frame') : L('โครงถักเหล็ก', 'Steel truss')}</h2><div class="cover-project">${esc(project)}</div>${picture}<table class="a4-table"><colgroup><col style="width:32%"><col style="width:68%"></colgroup><tbody>${[
+  const left = chapters.filter((c) => !c.included).map((c) => c.name);
+  const cover = (pages?: number) => `<div class="book-cover"><h1>${esc(setup.title?.trim() || L('รายการคำนวณโครงสร้างเหล็ก', 'Structural Steel Calculations'))}</h1><h2>${roof ? L('โครงหลังคาเหล็ก', 'Steel roof frame') : L('โครงถักเหล็ก', 'Steel truss')}</h2><div class="cover-project">${esc(project)}</div>${picture}<table class="a4-table"><colgroup><col style="width:32%"><col style="width:68%"></colgroup><tbody>${[
+    ...([[L('เจ้าของโครงการ', 'Client'), setup.client], [L('สถานที่ก่อสร้าง', 'Site'), setup.location], [L('เลขที่เอกสาร', 'Document no.'), setup.docNo]] as const).filter(([, v]) => v?.trim()).map(([k, v]) => [k, esc(v!.trim())]),
     [L('วิศวกรผู้ออกแบบ', 'Structural engineer'), esc(inp.engineer || '-')],
     [L('เลขที่ใบอนุญาต', 'Licence no.'), esc(inp.licenseNo || '-')],
     [L('มาตรฐาน', 'Standards'), `AISC 360-22 (${esc(inp.method)}), AISI S100-16, ACI 318, ${esc(codeName)}`],
     [L('ผลชิ้นส่วนเหล็ก', 'Steel members'), `Max D/C = ${res.maxDC.toFixed(2)} ${badge(res.allPass)}`],
     [L('ผลแผ่นเหล็กและโบลต์สมอ', 'Plates and anchor rods'), `D/C = ${base.dc.toFixed(2)} ${badge(base.pass)}${base.isDefault ? ` ${L('รอยืนยันขนาดหัวเสา', 'column size to be confirmed')}` : ''}`],
+    ...(left.length ? [[L('บทที่ไม่ได้พิมพ์', 'Chapters left out'), esc(left.join(', '))]] : []),
     [L('วันที่', 'Date'), esc(date)],
-    [L('จำนวนหน้า', 'Pages'), L(`${pages} หน้า`, String(pages))],
+    ...(pages ? [[L('จำนวนหน้า', 'Pages'), L(`${pages} หน้า`, String(pages))]] : []),
   ].map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</tbody></table></div>`;
-  return { lang, project, date, cover, blocks };
+  return { lang, project, date, cover, blocks, chapters };
 }
 
 /** Pages of the book. `sizes` are measured heights; without them the breaks are estimated. */

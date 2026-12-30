@@ -1,3 +1,4 @@
+import type { BookSetup } from '../engine/bookSetup';
 export type DesignMethod = 'LRFD' | 'ASD';
 export type LoadCode = 'thai2566' | 'aisc' | 'both';
 export type SteelGradeId = 'SS400' | 'A36' | 'SS490' | 'SM490';
@@ -603,4 +604,6 @@ export interface SuiteProjectState {
   module: 'roof' | 'truss';
   roofInp: RoofInputs;
   trussInp: TrussInputs;
+  /** Choices for the calculation book */
+  book?: BookSetup;
 }

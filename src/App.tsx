@@ -46,6 +46,7 @@ import { isInputStep, loadSteps, modelStamp, saveSteps, stepAfter, STEPS, stepSt
 import { designRoofBase, designTrussBase, proposeBase } from './engine/baseConnection';
 import { useAnalysis } from './hooks/useAnalysis';
 import { useIsMobile } from './hooks/useIsMobile';
+import { downloadFile } from './components/download';
 import { useI18n } from './i18n/I18nContext';
 import {
   getCurrentMember,
@@ -98,18 +99,6 @@ const stepTab = (s: StepId, module: 'roof' | 'truss'): ActiveTab => {
   return tabs[s];
 };
 const stepsKey = (s: SuiteProjectState) => `${s.projectId ?? 'local'}:${s.module}`;
-
-function downloadFile(filename: string, content: BlobPart, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 export default function App() {
   const isMobile = useIsMobile();
@@ -998,6 +987,9 @@ export default function App() {
               trussModel={trussRun.model}
               trussResult={trussRun.result}
               exchange={activeExchange}
+              setup={history.present.book}
+              onSetup={(book) => commitState((s) => ({ ...s, book }))}
+              onNotify={pushToast}
             />
           )}
           </Suspense>

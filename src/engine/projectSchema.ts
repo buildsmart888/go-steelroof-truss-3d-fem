@@ -1,3 +1,4 @@
+import { readBookSetup } from './bookSetup';
 import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussInputs, TrussPurlins } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
@@ -417,6 +418,7 @@ export interface ParsedProject {
 export function parseProjectState(rawIn: unknown): ParsedProject {
   const raw = asObj(rawIn);
   const issues: string[] = [];
+  const book = readBookSetup(raw.book);
   const roofInp = sanitizeRoofInputs(raw.roofInp, issues);
   if (estimateRoofMembers(roofInp) > MAX_ROOF_MEMBERS) {
     throw new Error('แบบจำลองหลังคาใหญ่เกินไป กรุณาเพิ่มระยะจันทันหรือระยะแปในไฟล์ก่อนเปิด');
@@ -429,6 +431,7 @@ export function parseProjectState(rawIn: unknown): ParsedProject {
       module: raw.module === 'truss' ? 'truss' : 'roof',
       roofInp,
       trussInp: sanitizeTrussInputs(raw.trussInp, issues),
+      ...(book && { book }),
     },
     issues: [...new Set(issues)],
     needsRecheck: raw.engineRev !== ENGINE_REV,

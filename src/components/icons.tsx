@@ -26,12 +26,16 @@ import {
   cilDataTransferUp,
   cilDescription,
   cilEqualizer,
+  cilEnvelopeClosed,
+  cilFile,
   cilFindInPage,
   cilFolderOpen,
   cilFullscreen,
+  cilGift,
   cilInfo,
   cilLayers,
   cilLinkAlt,
+  cilLightbulb,
   cilLockLocked,
   cilLockUnlocked,
   cilMap,
@@ -46,6 +50,7 @@ import {
   cilSettings,
   cilSidebarClose,
   cilSidebarOpen,
+  cilScreenSmartphone,
   cilSpeedometer,
   cilSpreadsheet,
   cilSun,
@@ -112,6 +117,11 @@ export const IconNewFile = core(cilNoteAdd);
 export const IconFolder = core(cilFolderOpen);
 export const IconReport = core(cilDescription);
 export const IconSummary = core(cilNotes);
+export const IconWord = core(cilFile);
+export const IconMail = core(cilEnvelopeClosed);
+export const IconNews = core(cilGift);
+export const IconStart = core(cilLightbulb);
+export const IconInstall = core(cilScreenSmartphone);
 export const IconPrint = core(cilPrint);
 export const IconCode = core(cilCode);
 export const IconSpreadsheet = core(cilSpreadsheet);
