@@ -948,6 +948,7 @@ export default function App() {
               trussResult={trussRun.result}
               boq={activeBoq}
               onPrint={handlePrintSheets}
+              onSaveDxf={(dxf) => downloadFile(`${fileBase}_A3.dxf`, dxf, 'application/dxf')}
               onSaveSheet={(no, svg) => downloadFile(`${fileBase}_${no}.svg`, svg, 'image/svg+xml;charset=utf-8')}
             />
           )}

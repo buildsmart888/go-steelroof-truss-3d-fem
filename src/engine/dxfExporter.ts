@@ -6,7 +6,7 @@ import { distinct, gridName, middleFrame, roofSectionElems } from './figures';
 import { roofRuns, secondaryRuns, systemRuns, trussRuns, type Run } from './memberRuns';
 import { systemBars } from './trussSystem';
 
-const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
+export const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
   eave: { name: 'S_EAVE_BEAM', aci: 5 },
   rafter: { name: 'S_RAFTER', aci: 3 },
   king: { name: 'S_KING_POST', aci: 2 },
@@ -17,7 +17,7 @@ const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
   purlin: { name: 'S_PURLIN', aci: 8 },
   strut: { name: 'S_WEB_STRUT', aci: 6 },
 };
-const TRUSS_LAYER: Record<TrussMemberGroup | SecondaryGroup | SystemGroup, DxfLayer> = {
+export const TRUSS_LAYER: Record<TrussMemberGroup | SecondaryGroup | SystemGroup, DxfLayer> = {
   tc: { name: 'S_TRUSS_TOP_CHORD', aci: 5 },
   bc: { name: 'S_TRUSS_BOT_CHORD', aci: 3 },
   vt: { name: 'S_TRUSS_VERTICAL', aci: 2 },

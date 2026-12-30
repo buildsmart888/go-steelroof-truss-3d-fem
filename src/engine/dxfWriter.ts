@@ -1,4 +1,4 @@
-/** Small AutoCAD R12 (AC1009) writer. Units are metres. */
+/** Small AutoCAD R12 (AC1009) writer. Units are metres unless asked for millimetres. */
 
 export type XY = [number, number];
 export interface DxfLayer {
@@ -55,7 +55,7 @@ export class DxfWriter {
   private hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
 
   /** `h` is the normal text height (m), which also sets dimension arrows and the line pattern */
-  constructor(private layers: DxfLayer[], readonly h: number) {}
+  constructor(private layers: DxfLayer[], readonly h: number, private opt: { units?: 'mm'; textWidth?: number } = {}) {}
 
   private grow(x: number, y: number, z = 0) {
     [x, y, z].forEach((v, i) => {
@@ -66,11 +66,12 @@ export class DxfWriter {
   private static join = (pairs: Array<[number, string | number]>) => pairs.map(([c, v]) => `${c}\n${typeof v === 'number' ? ((c >= 60 && c < 80) || (c >= 170 && c < 180) ? String(v) : n(v)) : v}\n`).join('');
   private lineText = (layer: string, a: [number, number, number], b: [number, number, number]) =>
     DxfWriter.join([[0, 'LINE'], [8, layer], [10, a[0]], [20, a[1]], [30, a[2]], [11, b[0]], [21, b[1]], [31, b[2]]]);
-  private textText(layer: string, x: number, y: number, s: string, h: number, align: Align, deg: number) {
-    const j = { left: 0, center: 1, right: 2 }[align];
+  private textText(layer: string, x: number, y: number, s: string, h: number, align: Align, deg: number, to?: XY) {
+    const j = to ? 5 : { left: 0, center: 1, right: 2 }[align];
     return DxfWriter.join([
       [0, 'TEXT'], [8, layer], [10, x], [20, y], [30, 0], [40, h], [1, dxfText(s).slice(0, 255)], [50, deg], [7, 'THAI'],
-      ...(j ? ([[72, j], [11, x], [21, y], [31, 0]] as Array<[number, number]>) : []),
+      ...(this.opt.textWidth ? ([[41, this.opt.textWidth]] as Array<[number, number]>) : []),
+      ...(j ? ([[72, j], [11, to?.[0] ?? x], [21, to?.[1] ?? y], [31, 0]] as Array<[number, number]>) : []),
     ]);
   }
 
@@ -84,16 +85,54 @@ export class DxfWriter {
     this.grow(x + r, y + r, z);
     this.entities.push(DxfWriter.join([[0, 'CIRCLE'], [8, layer], [10, x], [20, y], [30, z], [40, r]]));
   }
+  /** Polyline of one width. Thin ones become plain lines, which every program can trim and measure. */
+  pline(layer: string, pts: XY[], o: { closed?: boolean; width?: number; bulge?: number } = {}): void {
+    if (!o.width && pts.length === 2) return this.line(layer, ...pts[0], ...pts[1]);
+    pts.forEach(([x, y]) => this.grow(x, y));
+    const w = o.width ?? 0;
+    this.entities.push(
+      DxfWriter.join([[0, 'POLYLINE'], [8, layer], [66, 1], [10, 0], [20, 0], [30, 0], [70, o.closed ? 1 : 0], [40, w], [41, w]]) +
+        pts.map(([x, y]) => DxfWriter.join([[0, 'VERTEX'], [8, layer], [10, x], [20, y], [30, 0], ...(o.bulge ? ([[42, o.bulge]] as Array<[number, number]>) : [])])).join('') +
+        DxfWriter.join([[0, 'SEQEND'], [8, layer]])
+    );
+  }
+  /** Filled four-sided area, corners in order around it */
+  solid(layer: string, [a, b, c, e]: XY[]): void {
+    [a, b, c, e].forEach(([x, y]) => this.grow(x, y));
+    const at = (i: number, [x, y]: XY): Array<[number, number]> => [[10 + i, x], [20 + i, y], [30 + i, 0]];
+    this.entities.push(DxfWriter.join([[0, 'SOLID'], [8, layer], ...at(0, a), ...at(1, b), ...at(2, e), ...at(3, c)]));
+  }
+  /** Filled circle: a ring as wide as its radius */
+  disc(layer: string, x: number, y: number, r: number): void {
+    this.pline(layer, [[x - r / 2, y], [x + r / 2, y]], { closed: true, width: r, bulge: 1 });
+  }
   rect(layer: string, x: number, y: number, w: number, h: number): void {
     this.line(layer, x, y, x + w, y);
     this.line(layer, x + w, y, x + w, y + h);
     this.line(layer, x + w, y + h, x, y + h);
     this.line(layer, x, y + h, x, y);
   }
-  text(layer: string, x: number, y: number, s: string, o: { h?: number; align?: Align; deg?: number } = {}): void {
+  text(layer: string, x: number, y: number, s: string, o: { h?: number; align?: Align; deg?: number; to?: XY } = {}): void {
     if (!s) return;
     this.grow(x, y);
-    this.entities.push(this.textText(layer, x, y, s, o.h ?? this.h, o.align ?? 'left', o.deg ?? 0));
+    this.entities.push(this.textText(layer, x, y, s, o.h ?? this.h, o.align ?? 'left', o.deg ?? 0, o.to));
+  }
+  /** Text too long for one value, in pieces that each fill their own part of a line `width` long */
+  longText(layer: string, x: number, y: number, s: string, width: number, o: { h?: number; align?: Align; deg?: number } = {}): void {
+    const size = (t: string) => t.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '').length;
+    const pieces = wrapText(s, 1000);
+    if (pieces.length < 2) return this.text(layer, x, y, s, o);
+    const total = pieces.reduce((a, t) => a + size(t) + 1, -1);
+    const rad = ((o.deg ?? 0) * Math.PI) / 180;
+    const at = (k: number): XY => {
+      const v = (k / total - (o.align === 'center' ? 0.5 : o.align === 'right' ? 1 : 0)) * width;
+      return [x + v * Math.cos(rad), y + v * Math.sin(rad)];
+    };
+    let k = 0;
+    pieces.forEach((t) => {
+      this.text(layer, ...at(k), t, { h: o.h, deg: o.deg, to: at(k + size(t)) });
+      k += size(t) + 1;
+    });
   }
 
   /** Real DIMENSION entity between two points, measured along x or y, with its line at `at` */
@@ -150,7 +189,7 @@ export class DxfWriter {
     const height = view3d ? Math.max(...size) * 1.3 : Math.max(size[1], size[0] / 1.7) * 1.1;
     return (
       J([[0, 'SECTION'], [2, 'HEADER']]) +
-      head('$ACADVER', [[1, 'AC1009']]) + head('$DWGCODEPAGE', [[3, 'ANSI_874']]) + head('$INSUNITS', [[70, 6]]) +
+      head('$ACADVER', [[1, 'AC1009']]) + head('$DWGCODEPAGE', [[3, 'ANSI_874']]) + head('$INSUNITS', [[70, this.opt.units === 'mm' ? 4 : 6]]) +
       head('$EXTMIN', [[10, lo[0]], [20, lo[1]], [30, lo[2]]]) + head('$EXTMAX', [[10, hi[0]], [20, hi[1]], [30, hi[2]]]) +
       head('$LUNITS', [[70, 2]]) + head('$LUPREC', [[70, 2]]) + head('$LTSCALE', [[40, 1]]) + head('$TEXTSTYLE', [[7, 'THAI']]) + head('$DIMSTYLE', [[2, 'GO']]) +
       J([[0, 'ENDSEC'], [0, 'SECTION'], [2, 'TABLES']]) +
