@@ -33,9 +33,9 @@ export default function BasePanel({ roof, truss, base, onChange }: BasePanelProp
     if (fit) onChange(fit);
   };
   const worst = design.checks.reduce((a, c) => (c.ratio > a.ratio ? c : a), design.checks[0]);
-  const num = (key: keyof typeof BASE_LIMITS, th: string, en: string, step = '1') => (
+  const num = (key: keyof typeof BASE_LIMITS, name: string, step = '1') => (
     <div>
-      <label>{tr(th, en)}</label>
+      <label>{name}</label>
       <NumberInput step={step} value={g[key]} limits={BASE_LIMITS[key]} onCommit={(v) => set({ [key]: v })} />
     </div>
   );
@@ -43,14 +43,14 @@ export default function BasePanel({ roof, truss, base, onChange }: BasePanelProp
   return (
     <div className="support-panel">
       <div className="field-grid">
-        {num('colB', 'หัวเสากว้าง B (ซม.)', 'Column head B (cm)')}
-        {num('colN', 'หัวเสายาว N (ซม.)', 'Column head N (cm)')}
-        {num('fc', "คอนกรีต f'c (ksc)", "Concrete f'c (ksc)", '10')}
-        {num('hef', 'ระยะฝังโบลต์ (ซม.)', 'Embedment (cm)')}
-        {num('plateB', 'แผ่นเหล็กกว้าง B (ซม.)', 'Plate B (cm)')}
-        {num('plateN', 'แผ่นเหล็กยาว N (ซม.)', 'Plate N (cm)')}
-        {num('plateT', 'แผ่นเหล็กหนา (มม.)', 'Plate thickness (mm)')}
-        {num('boltEdge', 'โบลต์ถึงขอบแผ่น (ซม.)', 'Rod to plate edge (cm)', '0.5')}
+        {num('colB', tr('หัวเสากว้าง B (ซม.)', 'Column head B (cm)'))}
+        {num('colN', tr('หัวเสายาว N (ซม.)', 'Column head N (cm)'))}
+        {num('fc', tr("คอนกรีต f'c (ksc)", "Concrete f'c (ksc)"), '10')}
+        {num('hef', tr('ระยะฝังโบลต์ (ซม.)', 'Embedment (cm)'))}
+        {num('plateB', tr('แผ่นเหล็กกว้าง B (ซม.)', 'Plate B (cm)'))}
+        {num('plateN', tr('แผ่นเหล็กยาว N (ซม.)', 'Plate N (cm)'))}
+        {num('plateT', tr('แผ่นเหล็กหนา (มม.)', 'Plate thickness (mm)'))}
+        {num('boltEdge', tr('โบลต์ถึงขอบแผ่น (ซม.)', 'Rod to plate edge (cm)'), '0.5')}
         <div>
           <label>{tr('โบลต์', 'Rods')}</label>
           <select value={`${g.nBolts}x${g.boltD}`} onChange={(e) => {
@@ -67,7 +67,7 @@ export default function BasePanel({ roof, truss, base, onChange }: BasePanelProp
             <option value="8.8">Grade 8.8</option>
           </select>
         </div>
-        {num('weldLeg', 'ขาเชื่อม (มม.)', 'Weld leg (mm)')}
+        {num('weldLeg', tr('ขาเชื่อม (มม.)', 'Weld leg (mm)'))}
       </div>
       <label className="check-row">
         <input type="checkbox" checked={g.anchorReinf} onChange={(e) => set({ anchorReinf: e.target.checked })} />

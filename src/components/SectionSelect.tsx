@@ -1,5 +1,6 @@
 import { SECTIONS } from '../engine/sections';
 import { useI18n } from '../i18n/I18nContext';
+import { sectionName } from '../i18n/text';
 import type { SectionType, SteelSection } from '../types/steel';
 
 const SHAPES: Array<[type: SectionType | 'G', th: string, en: string]> = [
@@ -15,7 +16,7 @@ export default function SectionSelect({ value, onChange, options = SECTIONS, lab
     name: tr(th, en),
     list: options.filter((s) => shapeOf(s) === type).sort((a, b) => a.d - b.d || a.b - b.b || (a.tw ?? a.t) - (b.tw ?? b.t)),
   })).filter((g) => g.list.length);
-  const items = (list: SteelSection[]) => list.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.w} kg/m)</option>);
+  const items = (list: SteelSection[]) => list.map((s) => <option key={s.id} value={s.id}>{sectionName(tr, s)} ({s.w} kg/m)</option>);
   return (
     <select value={value} aria-label={label} onChange={(e) => onChange(e.target.value)}>
       {groups.length === 1 ? items(groups[0].list) : groups.map((g) => <optgroup key={g.name} label={g.name}>{items(g.list)}</optgroup>)}

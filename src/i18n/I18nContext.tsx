@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
+import { laoOf } from './lao';
 import { setTextLocale } from './text';
 
 export type Locale = 'th' | 'en' | 'lo';
@@ -53,7 +54,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const tr = useCallback(
     (th: string, en: string, lo?: string) => {
       if (locale === 'en') return en;
-      if (locale === 'lo') return lo || th;
+      if (locale === 'lo') return lo || laoOf(th) || th;
       return th;
     },
     [locale]

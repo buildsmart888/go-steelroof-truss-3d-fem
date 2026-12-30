@@ -1,3 +1,4 @@
+import { say } from '../i18n/text';
 import { readBookSetup } from './bookSetup';
 import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussInputs, TrussPurlins } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
@@ -421,7 +422,7 @@ export function parseProjectState(rawIn: unknown): ParsedProject {
   const book = readBookSetup(raw.book);
   const roofInp = sanitizeRoofInputs(raw.roofInp, issues);
   if (estimateRoofMembers(roofInp) > MAX_ROOF_MEMBERS) {
-    throw new Error('แบบจำลองหลังคาใหญ่เกินไป กรุณาเพิ่มระยะจันทันหรือระยะแปในไฟล์ก่อนเปิด');
+    throw new Error(say('แบบจำลองหลังคาใหญ่เกินไป กรุณาเพิ่มระยะจันทันหรือระยะแปในไฟล์ก่อนเปิด', 'The roof model is too large. Widen the rafter or purlin spacing in the file first'));
   }
   return {
     state: {

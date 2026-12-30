@@ -67,6 +67,7 @@ import { firstWindow, RELEASE_NOTES, SEEN_RELEASE_KEY, SEEN_START_KEY } from './
 import type { Starter } from './data/starters';
 import { useInstalledApp } from './pwa';
 import { QuickStartModal, WhatsNewModal } from './components/StartModals';
+import { sectionName } from './i18n/text';
 import { APP_VERSION, ENGINE_REV } from './version';
 
 // Loaded with the view that needs them: three.js, the calculation book with its equations, and the drawings
@@ -353,7 +354,7 @@ export default function App() {
   }, [module, roofRun, trussRun, trussList]);
 
   const activeWarnings = useMemo(() => {
-    const list = [...activeStability.warnings];
+    const list = activeStability.warnings.map((w, i) => tr(w, activeStability.warningsEn[i]));
     if (module === 'truss' && activeStability.isStable && !trussRun.result.deflPass) {
       const { deflCm, deflAllowCm } = trussRun.result;
       list.push(
@@ -485,7 +486,7 @@ export default function App() {
         );
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Auto-Pass ไม่สำเร็จ', 'error');
+      pushToast(err instanceof Error ? err.message : tr('ออกแบบอัตโนมัติไม่สำเร็จ', 'Auto-Pass failed'), 'error');
     } finally {
       setOptimizing(false);
     }
@@ -557,7 +558,7 @@ export default function App() {
       try {
         parsed = parseProjectState({ ...p.state, module: p.state?.module || (p.appType === 'steel_truss' ? 'truss' : 'roof') });
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'เปิดโครงการไม่สำเร็จ', 'error');
+        pushToast(err instanceof Error ? err.message : tr('เปิดโครงการไม่สำเร็จ', 'Could not open the project'), 'error');
         return;
       }
       commitState(() => parsed.state);
@@ -601,7 +602,7 @@ export default function App() {
           'success'
         );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ได้', 'error');
+        pushToast(err instanceof Error ? err.message : tr('อ่านไฟล์ไม่ได้', 'Could not read the file'), 'error');
       }
     },
     [commitState, pushToast, tr]
@@ -709,7 +710,7 @@ export default function App() {
         setSelectedId(null);
         pushToast(tr('เปิดไฟล์โครงการเรียบร้อย', 'Opened project file'), 'success');
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'เปิดไฟล์ไม่สำเร็จ', 'error');
+        pushToast(err instanceof Error ? err.message : tr('เปิดไฟล์ไม่สำเร็จ', 'Could not open the file'), 'error');
       }
     },
     [commitState, pushToast, reportOpenIssues, tr]
@@ -823,7 +824,7 @@ export default function App() {
           pushToast(
             result.stability.isStable
               ? tr(`วิเคราะห์เสร็จ โครงมั่นคง D/C สูงสุด ${result.maxDC.toFixed(2)}`, `Analysed: stable, max D/C ${result.maxDC.toFixed(2)}`, `ວິເຄາະແລ້ວ D/C ສູງສຸດ ${result.maxDC.toFixed(2)}`)
-              : result.stability.warnings.join(' | '),
+              : result.stability.warnings.map((w, i) => tr(w, result.stability.warningsEn[i])).join(' | '),
             result.stability.isStable ? 'success' : 'error'
           );
         },
@@ -982,7 +983,7 @@ export default function App() {
           {!activeStability.isStable && (
             <div className="warn-box" style={{ margin: 8 }}>
               <IconWarning style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              {activeStability.warnings.join(' | ')}
+              {activeStability.warnings.map((w, i) => tr(w, activeStability.warningsEn[i])).join(' | ')}
             </div>
           )}
 
@@ -1086,11 +1087,11 @@ export default function App() {
               <div className="kpi-row">
                 <div className="kpi">
                   <div className="kpi-label"><IconDimension /> {tr('ความยาวสุทธิ', 'Net Length')}</div>
-                  <div className="kpi-val">{activeBoq.totalNetLengthM.toFixed(1)} ม.</div>
+                  <div className="kpi-val">{activeBoq.totalNetLengthM.toFixed(1)} {tr('ม.', 'm')}</div>
                 </div>
                 <div className="kpi">
                   <div className="kpi-label"><IconBars /> {tr('จำนวนเหล็ก (6 ม.)', '6m Bars')}</div>
-                  <div className="kpi-val">{activeBoq.totalBars6m} เส้น</div>
+                  <div className="kpi-val">{activeBoq.totalBars6m} {tr('เส้น', 'bars')}</div>
                 </div>
                 <div className="kpi">
                   <div className="kpi-label"><IconWeight /> {tr('น้ำหนักที่ต้องซื้อ', 'Weight to buy')}</div>
@@ -1120,7 +1121,7 @@ export default function App() {
                   <tbody>
                     {activeBoq.rows.map((r) => (
                       <tr key={r.sec.id}>
-                        <td><strong>{r.sec.name}</strong></td>
+                        <td><strong>{sectionName(tr, r.sec)}</strong></td>
                         <td>{r.groups.join(', ')}</td>
                         <td className="num">{r.netLengthM.toFixed(2)}</td>
                         <td className="num">{r.pieces}</td>
@@ -1144,7 +1145,7 @@ export default function App() {
                 <summary>{tr('แผนการตัดเหล็กต่อเส้น', 'Cutting plan per bar')}</summary>
                 {activeBoq.rows.map((r) => (
                   <div key={r.sec.id} className="support-note">
-                    <strong>{r.sec.name}</strong>{r.splices > 0 && ` · ${tr(`ต่อเหล็กกลางช่วง ${r.splices} จุด`, `${r.splices} splices inside a span`)}`}:{' '}
+                    <strong>{sectionName(tr, r.sec)}</strong>{r.splices > 0 && ` · ${tr(`ต่อเหล็กกลางช่วง ${r.splices} จุด`, `${r.splices} splices inside a span`)}`}:{' '}
                     {r.plan.map((p) => `${p.count} × [${p.cuts.map((c) => c.toFixed(2)).join(' + ')}]`).join(', ')}
                   </div>
                 ))}
@@ -1291,8 +1292,8 @@ export default function App() {
                   <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedRoofElem.secId}</strong></div>
                   <div>Compact: <strong>{selectedRoofElem.chk.compact}</strong> (Mn/Mp {selectedRoofElem.chk.MnLTBReduction.toFixed(2)})</div>
                   <div>Pu = <strong>{selectedRoofElem.forces.Pu.toFixed(0)} kgf</strong> · Mux = <strong>{selectedRoofElem.forces.Mux.toFixed(1)} kg-m</strong></div>
-                  <div>{tr('แอ่นตัว', 'Defl')}: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} ซม.</strong></div>
-                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedRoofElem.chk.reason}</div>
+                  <div>{tr('แอ่นตัว', 'Defl')}: <strong>{selectedRoofElem.chk.deflCm.toFixed(2)} / {selectedRoofElem.chk.deflAllowCm.toFixed(2)} {tr('ซม.', 'cm')}</strong></div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{tr(selectedRoofElem.chk.reason, selectedRoofElem.chk.reasonEn)}</div>
                 </div>
                 <button
                   type="button"
@@ -1315,7 +1316,7 @@ export default function App() {
                   <div>{tr('หน้าตัด', 'Section')}: <strong>{selectedTrussMem.secId}</strong></div>
                   <div>P = <strong>{selectedTrussMem.P.toFixed(0)} kgf</strong> · M = <strong>{selectedTrussMem.M.toFixed(1)} kg-m</strong></div>
                   {selectedTrussMem.chk && <div>KL/r = <strong>{selectedTrussMem.chk.KLr.toFixed(0)}</strong></div>}
-                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{selectedTrussMem.reason}</div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{tr(selectedTrussMem.reason, selectedTrussMem.reasonEn)}</div>
                 </div>
                 <button
                   type="button"

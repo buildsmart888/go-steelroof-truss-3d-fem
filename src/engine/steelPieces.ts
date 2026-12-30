@@ -48,16 +48,18 @@ export interface TrussPart {
   chk?: AiscCheckResult;
   tie?: TieCheck;
   reason: string;
+  reasonEn: string;
 }
 /** Group that a recommended section is for, as GROUP_INFO names it */
 export const recGroup = (r: Pick<TrussGroupRecommendation, 'group' | 'secondary'>): SteelGroup => (r.secondary ? subGroup(r.group as TrussMemberGroup) : r.group);
 
 export function trussParts(result: TrussAnalysisResult): TrussPart[] {
   return [
-    ...allTrussMembers(result).map(({ id, group, secId, dc, pass, P, M, chk }) => ({ id, label: id, group, secId, dc, pass, P, M, chk, reason: chk.reason })),
+    ...allTrussMembers(result).map(({ id, group, secId, dc, pass, P, M, chk }) => ({ id, label: id, group, secId, dc, pass, P, M, chk, reason: chk.reason, reasonEn: chk.reasonEn })),
     ...(result.system?.items ?? []).map(({ group, sec, dc, pass, forces, chk, tie }) => ({
       id: `SYS-${group}`, label: GROUP_INFO[group].code, group, secId: sec.id, dc, pass, P: forces.Pu, M: forces.Mux, chk, tie,
       reason: chk?.reason ?? (pass ? 'รับแรงดึงผ่าน' : dc > 1 ? 'แรงดึงหรือสติฟเนสไม่พอ' : 'ชะลูดเกิน'),
+      reasonEn: chk?.reasonEn ?? (pass ? 'Tension passes' : dc > 1 ? 'Not enough tension strength or stiffness' : 'Too slender'),
     })),
   ];
 }

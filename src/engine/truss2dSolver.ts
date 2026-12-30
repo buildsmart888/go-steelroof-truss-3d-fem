@@ -570,6 +570,9 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
               isFrame ? ' กรุณาตรวจรูปทรงและจุดรองรับ' : ' กรุณาเปลี่ยนเป็นโหมด Frame หรือเพิ่มชิ้นส่วนเอว'
             }`,
           ] : [],
+    warningsEn: maxSingular > 0 ? [
+            `The truss is a mechanism (${maxSingular} DOF), so the results cannot be used. ${isFrame ? 'Check its shape and supports' : 'Switch to Frame mode or add web members'}`,
+          ] : [],
   };
 
   const slsDisp = dispByCase['SLS'] || dispByCase[combos[0].id];

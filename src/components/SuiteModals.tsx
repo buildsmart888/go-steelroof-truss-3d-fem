@@ -249,7 +249,7 @@ export const NewProjectModal: React.FC<{
 }> = ({ open, onClose, onCreate }) => {
   const { tr } = useI18n();
   const [mod, setMod] = useState<'roof' | 'truss'>('roof');
-  const [projectName, setProjectName] = useState('โครงการหลังคาเหล็กใหม่');
+  const [projectName, setProjectName] = useState(() => tr('โครงการหลังคาเหล็กใหม่', 'New steel roof'));
   const [engineer, setEngineer] = useState('');
   const [licenseNo, setLicenseNo] = useState('');
   const [roofType, setRoofType] = useState<RoofType>('hip');
@@ -295,7 +295,7 @@ export const NewProjectModal: React.FC<{
           <div className="field-grid">
             <div>
               <label>{tr('วิศวกรผู้ออกแบบ', 'Structural Engineer')}</label>
-              <input value={engineer} onChange={(e) => setEngineer(e.target.value)} placeholder="นาย..." />
+              <input value={engineer} onChange={(e) => setEngineer(e.target.value)} placeholder={tr('ชื่อ นามสกุล', 'Full name')} />
             </div>
             <div>
               <label>{tr('เลขที่ใบอนุญาต กว.', 'License No.')}</label>
@@ -307,22 +307,22 @@ export const NewProjectModal: React.FC<{
               <div>
                 <label>{tr('รูปทรงหลังคา', 'Roof Shape')}</label>
                 <select value={roofType} onChange={(e) => setRoofType(e.target.value as RoofType)}>
-                  <option value="hip">ปั้นหยา (Hip)</option>
-                  <option value="gable">จั่ว (Gable)</option>
-                  <option value="leanto">เพิงหมาแหงน (Lean-to)</option>
-                  <option value="manila">มะนิลา (Manila)</option>
-                  <option value="L">รูปตัว L (L-Shape)</option>
-                  <option value="T">รูปตัว T (T-Shape)</option>
-                  <option value="free">ผสม / วาดเอง (Mixed outline)</option>
+                  <option value="hip">{tr('ปั้นหยา', 'Hip')}</option>
+                  <option value="gable">{tr('จั่ว', 'Gable')}</option>
+                  <option value="leanto">{tr('เพิงหมาแหงน', 'Lean-to')}</option>
+                  <option value="manila">{tr('มะนิลา', 'Manila')}</option>
+                  <option value="L">{tr('รูปตัว L', 'L-shape')}</option>
+                  <option value="T">{tr('รูปตัว T', 'T-shape')}</option>
+                  <option value="free">{tr('ผสม / วาดเอง', 'Mixed / own outline')}</option>
                 </select>
               </div>
               <div className="field-grid" style={{ margin: 0 }}>
                 <div>
-                  <label>W (ม.)</label>
+                  <label>W ({tr('ม.', 'm')})</label>
                   <input type="number" min={3} step={0.5} value={W} onChange={(e) => setW(Number(e.target.value) || 8)} />
                 </div>
                 <div>
-                  <label>L (ม.)</label>
+                  <label>L ({tr('ม.', 'm')})</label>
                   <input type="number" min={4} step={0.5} value={L} onChange={(e) => setL(Number(e.target.value) || 12)} />
                 </div>
               </div>
@@ -343,7 +343,7 @@ export const NewProjectModal: React.FC<{
                 </select>
               </div>
               <div>
-                <label>Span (ม.)</label>
+                <label>{tr('ช่วงพาด (ม.)', 'Span (m)')}</label>
                 <input type="number" min={4} step={1} value={span} onChange={(e) => setSpan(Number(e.target.value) || 12)} />
               </div>
             </div>
@@ -425,7 +425,7 @@ export const StatusIssuesModal: React.FC<{
                       <td><strong>{'label' in item ? item.label : item.id}</strong></td>
                       <td>{item.secId}</td>
                       <td className="num" style={{ color: 'var(--fail-fg)', fontWeight: 700 }}>{item.dc.toFixed(2)}</td>
-                      <td>{'reason' in item ? item.reason : item.chk.reason}</td>
+                      <td>{'reason' in item ? tr(item.reason, item.reasonEn) : tr(item.chk.reason, item.chk.reasonEn)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -478,7 +478,7 @@ export const MemberInspectorModal: React.FC<{
           <div>
             <strong>{tr(`รายการตรวจสอบชิ้นส่วน ${id}`, `Member Inspection: ${id}`)}</strong>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {!chk ? `${secId} · AISC 360-22 (J3.7 / D2)` : <>{secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} ม. · Cb {chk.Cb.toFixed(2)} · Mn/Mp {chk.MnLTBReduction.toFixed(2)})</>}
+              {!chk ? `${secId} · AISC 360-22 (J3.7 / D2)` : <>{secId} · {chk.code === 'AISI' ? 'AISI S100-16' : 'AISC 360-22'} ({chk.compact} · Lb {(chk.Lb / 100).toFixed(2)} {tr('ม.', 'm')} · Cb {chk.Cb.toFixed(2)} · Mn/Mp {chk.MnLTBReduction.toFixed(2)})</>}
             </div>
           </div>
           <span className={pass ? 'badge-pass' : 'badge-fail'}>D/C {dc.toFixed(2)} {pass ? 'PASS' : 'FAIL'}</span>
@@ -527,7 +527,7 @@ export const MemberInspectorModal: React.FC<{
               <tr><th>{tr('กำลังรับโมเมนต์แกนหลัก φMnx (รวม LTB/FLB)', 'Flexural Capacity Mcx')}</th><td className="num">{chk.Mcx.toFixed(1)} kg-m</td></tr>
               <tr><th>{tr('กำลังรับแรงเฉือน φVn', 'Shear Capacity Vc')}</th><td className="num">{chk.Vc.toFixed(0)} kgf</td></tr>
               <tr><th>{tr('การแอ่นตัว SLS / เกณฑ์ยอมรับ', 'SLS Deflection / Limit')}</th><td className="num">{chk.deflCm.toFixed(2)} / {chk.deflAllowCm.toFixed(2)} cm (L/{chk.deflLimitRatio})</td></tr>
-              <tr><th>{tr('สรุปผล', 'Status')}</th><td><strong>{chk.reason}</strong></td></tr>
+              <tr><th>{tr('สรุปผล', 'Status')}</th><td><strong>{tr(chk.reason, chk.reasonEn)}</strong></td></tr>
             </tbody>
           </table>}
         </div>
@@ -585,9 +585,9 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
           <div>
             <strong className="with-icon"><IconInspect /> {tr('2. มาตรฐานวิศวกรรมที่ตรวจสอบ', '2. Verified Engineering Standards')}</strong>
             <ul style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text-secondary)' }}>
-              <li>AISC 360-22 (LRFD / ASD) พร้อม Compactness, LTB, AISI S100 (แปกัลวาไนซ์ G450) และ AISC G6 (ท่อกลม)</li>
-              <li>กฎกระทรวง พ.ศ. 2566 / วสท. พร้อมแรงลมกระทำตั้งฉากกับผืนหลังคา</li>
-              <li>3D Space Frame FEM (12-DOF) + ตรวจจับภาวะไม่เสถียร (StabilityReport) + Relative Midspan Deflection</li>
+              <li>{tr('AISC 360-22 (LRFD / ASD) พร้อม Compactness, LTB, AISI S100 (แปกัลวาไนซ์ G450) และ AISC G6 (ท่อกลม)', 'AISC 360-22 (LRFD / ASD) with compactness and LTB, AISI S100 (galvanized purlins G450) and AISC G6 (round pipe)')}</li>
+              <li>{tr('กฎกระทรวง พ.ศ. 2566 / วสท. พร้อมแรงลมกระทำตั้งฉากกับผืนหลังคา', 'Thai Ministerial Regulation 2566 (2023) / EIT, with wind normal to each roof plane')}</li>
+              <li>{tr('3D Space Frame FEM (12-DOF) + ตรวจจับภาวะไม่เสถียร (StabilityReport) + Relative Midspan Deflection', '3D space frame FEM (12 DOF), detection of unstable models and midspan deflection')}</li>
             </ul>
           </div>
           <div>

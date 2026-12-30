@@ -333,6 +333,7 @@ export interface StabilityReport {
   singularDofCount: number;
   minPivotRatio: number;
   warnings: string[];
+  warningsEn: string[];
 }
 
 export interface RoofElementResult extends RoofElement {
