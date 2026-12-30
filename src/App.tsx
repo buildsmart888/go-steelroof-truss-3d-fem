@@ -63,6 +63,10 @@ import type {
   ToastMessage,
   TrussInputs,
 } from './types/steel';
+import { firstWindow, RELEASE_NOTES, SEEN_RELEASE_KEY, SEEN_START_KEY } from './data/releaseNotes';
+import type { Starter } from './data/starters';
+import { useInstalledApp } from './pwa';
+import { QuickStartModal, WhatsNewModal } from './components/StartModals';
 import { APP_VERSION, ENGINE_REV } from './version';
 
 // Loaded with the view that needs them: three.js, the calculation book with its equations, and the drawings
@@ -157,6 +161,19 @@ export default function App() {
   const [statusIssuesOpen, setStatusIssuesOpen] = useState(false);
   const [inspectorModalOpen, setInspectorModalOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [first] = useState(() => linkProblem !== null || window.location.hash.includes('access_token') ? null : firstWindow({
+    hasWork: localStorage.getItem(AUTOSAVE_KEY) !== null,
+    seenStart: localStorage.getItem(SEEN_START_KEY),
+    seenRelease: localStorage.getItem(SEEN_RELEASE_KEY),
+  }));
+  const [startOpen, setStartOpen] = useState(first === 'start');
+  const [newsOpen, setNewsOpen] = useState(first === 'news');
+  useEffect(() => {
+    // Whoever is greeted now has no older version to hear news about
+    if (startOpen) localStorage.setItem(SEEN_START_KEY, '1');
+    if (startOpen || newsOpen) localStorage.setItem(SEEN_RELEASE_KEY, RELEASE_NOTES[0].id);
+  }, [startOpen, newsOpen]);
+  const app = useInstalledApp();
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -742,6 +759,8 @@ export default function App() {
         else if (conflictOpen) setConflictOpen(false);
         else if (newProjectOpen) setNewProjectOpen(false);
         else if (guideOpen) setGuideOpen(false);
+        else if (startOpen) setStartOpen(false);
+        else if (newsOpen) setNewsOpen(false);
         else if (mobileDrawerOpen) setMobileDrawerOpen(false);
         else setSelectedId(null);
       }
@@ -761,8 +780,24 @@ export default function App() {
     conflictOpen,
     newProjectOpen,
     guideOpen,
+    startOpen,
+    newsOpen,
     mobileDrawerOpen,
   ]);
+
+  const openStarter = (s: Starter) => {
+    commitState((prev) => ({
+      ...prev,
+      projectId: newProjectId(),
+      book: undefined,
+      module: s.module,
+      ...(s.module === 'roof' ? { roofInp: s.make() } : { trussInp: s.make() }),
+    }));
+    setCloudProject(undefined);
+    setSelectedId(null);
+    setStartOpen(false);
+    pushToast(tr(`เปิดตัวอย่าง "${tr(...s.name)}" แล้ว กดย้อนกลับถ้าต้องการงานเดิม`, `Opened "${tr(...s.name)}". Undo brings your work back`, `ເປີດຕົວຢ່າງ "${tr(...s.name)}" ແລ້ວ ກົດຍ້ອນກັບຖ້າຕ້ອງການງານເກົ່າ`), 'success');
+  };
 
   const exportActions: ExportActions = {
     skp: () => void handleExportSKP(),
@@ -866,6 +901,12 @@ export default function App() {
         onAutoOptimize={() => void handleAutoOptimize()}
         onOpenStatusIssues={() => setStatusIssuesOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
+        onOpenStart={() => setStartOpen(true)}
+        onOpenNews={() => setNewsOpen(true)}
+        installState={app.installState}
+        onInstall={() => (app.installState === 'ios'
+          ? pushToast(tr('ใน Safari กดปุ่มแชร์ แล้วเลือก "เพิ่มไปยังหน้าจอโฮม"', 'In Safari press Share, then "Add to Home Screen"', 'ໃນ Safari ກົດປຸ່ມແບ່ງປັນ ແລ້ວເລືອກ "Add to Home Screen"'), 'warn')
+          : void app.install())}
         onExportReactions={handleExportReactions}
         onImportRcColumns={(f) => void handleImportRcColumns(f)}
         onExportDXF={handleExportDXF}
@@ -1417,6 +1458,7 @@ export default function App() {
           commitState((s) => ({
             ...s,
             projectId: newProjectId(),
+            book: undefined,
             module: opts.module,
             roofInp:
               opts.module === 'roof'
@@ -1480,8 +1522,23 @@ export default function App() {
       />
 
       <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <QuickStartModal
+        open={startOpen}
+        onClose={() => setStartOpen(false)}
+        onPick={openStarter}
+        onNewProject={() => {
+          setStartOpen(false);
+          setNewProjectOpen(true);
+        }}
+        onOpenGuide={() => {
+          setStartOpen(false);
+          setGuideOpen(true);
+        }}
+      />
+      <WhatsNewModal open={newsOpen} onClose={() => setNewsOpen(false)} />
 
       <ToastStack
+        update={app.updateReady ? { apply: app.update, later: app.updateLater } : undefined}
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />

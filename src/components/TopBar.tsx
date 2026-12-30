@@ -3,6 +3,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { LOCALE_META, useI18n, type Locale } from '../i18n/I18nContext';
 import type { SuiteMemberUser } from '../services/authService';
 import type { SaveState } from '../types/steel';
+import type { InstallState } from '../pwa';
 import { APP_VERSION, APP_VERSION_FULL } from '../version';
 import { Menu, MenuItem, MenuSection } from './Menu';
 import {
@@ -17,6 +18,9 @@ import {
   IconExport,
   IconFolder,
   IconGuide,
+  IconInstall,
+  IconNews,
+  IconStart,
   IconLock,
   IconMoon,
   IconMore,
@@ -70,6 +74,10 @@ interface TopBarProps {
   onAutoOptimize: () => void;
   onOpenStatusIssues: () => void;
   onOpenGuide: () => void;
+  onOpenStart: () => void;
+  onOpenNews: () => void;
+  installState: InstallState;
+  onInstall: () => void;
   onExportReactions: () => void;
   onImportRcColumns: (file: File) => void;
   onExportDXF: (is3D: boolean) => void;
@@ -106,6 +114,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onAutoOptimize,
   onOpenStatusIssues,
   onOpenGuide,
+  onOpenStart,
+  onOpenNews,
+  installState,
+  onInstall,
   onExportReactions,
   onImportRcColumns,
   onExportDXF,
@@ -254,9 +266,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             ? tr('ใช้ธีมสว่าง (Light CAD)', 'Use Light Theme', 'ໃຊ້ທີມສະຫວ່າງ')
             : tr('ใช้ธีมมืด (Dark CAD)', 'Use Dark Theme', 'ໃຊ້ທີມມືດ')}
         </MenuItem>
-        <MenuItem icon={<IconGuide />} onSelect={onOpenGuide}>
-          {tr('คู่มือ & คีย์ลัด / อัปเดตใหม่', 'Guide, Shortcuts & Updates', 'ຄູ່ມື & ອັບເດດໃໝ່')}
-        </MenuItem>
+      </MenuSection>
+      <MenuSection title={tr('ช่วยเหลือ', 'Help', 'ຊ່ວຍເຫຼືອ')}>
+        <MenuItem icon={<IconStart />} onSelect={onOpenStart}>{tr('เริ่มใช้งานเร็วและตัวอย่าง', 'Quick start and samples', 'ເລີ່ມໃຊ້ງານໄວ ແລະ ຕົວຢ່າງ')}</MenuItem>
+        <MenuItem icon={<IconGuide />} onSelect={onOpenGuide}>{tr('คู่มือและคีย์ลัด', 'Guide and shortcuts', 'ຄູ່ມື ແລະ ຄີລັດ')}</MenuItem>
+        <MenuItem icon={<IconNews />} onSelect={onOpenNews}>{tr('มีอะไรใหม่', "What's new", 'ມີຫຍັງໃໝ່')}</MenuItem>
+        {installState !== 'none' && <MenuItem icon={<IconInstall />} onSelect={onInstall}>{tr('ติดตั้งเป็นแอปในเครื่อง', 'Install as an app', 'ຕິດຕັ້ງເປັນແອັບໃນເຄື່ອງ')}</MenuItem>}
       </MenuSection>
     </>
   );

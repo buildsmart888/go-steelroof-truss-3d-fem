@@ -550,7 +550,7 @@ export const GuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <IconGuide />
-            <strong>{tr(`คู่มือการใช้งาน & อัปเดต ${APP_VERSION}`, `User Guide & Release Notes ${APP_VERSION}`)}</strong>
+            <strong>{tr(`คู่มือการใช้งาน ${APP_VERSION}`, `User guide ${APP_VERSION}`, `ຄູ່ມືການໃຊ້ງານ ${APP_VERSION}`)}</strong>
           </div>
           <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
         </div>
