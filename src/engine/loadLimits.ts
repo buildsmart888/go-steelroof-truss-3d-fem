@@ -1,4 +1,5 @@
 import type { RoofInputs, TrussInputs } from '../types/steel';
+import { roofPlan } from './roofPlanes';
 
 /**
  * Minimum design loads from Ministerial Regulation B.E. 2566 (Thailand):
@@ -19,6 +20,7 @@ export function thaiMinWind(height: number, terrain: 'urban' | 'open' = 'urban')
 export function ridgeHeight(inp: RoofInputs | TrussInputs): number {
   const eave = inp.eaveH ?? 4;
   if ('span' in inp) return eave + inp.rise + inp.edgeH;
+  if (inp.roofType === 'free') return eave + Math.max(0, ...roofPlan(inp).arcs.flatMap((a) => [a.a.z, a.b.z]));
   const run = inp.roofType === 'leanto' ? inp.W : (inp.roofType === 'gable' ? inp.W : Math.min(inp.W, inp.L)) / 2;
   return eave + run * Math.tan((inp.slopeDeg * Math.PI) / 180);
 }

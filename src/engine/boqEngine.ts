@@ -1,5 +1,5 @@
 import type { RoofAnalysisResult, SteelSection, TrussAnalysisResult, TrussModel } from '../types/steel';
-import { roofRuns, trussRuns, type Run } from './memberRuns';
+import { roofRuns, secondaryRuns, systemRuns, trussRuns, type Run } from './memberRuns';
 import type { RoofModel } from './roofGeometry';
 
 /** Steel is sold in 6 m bars */
@@ -81,9 +81,9 @@ export function cutBars(pieces: number[]): CutPattern[] {
   return [...plans.values()].sort((a, b) => b.count - a.count);
 }
 
-function summarize(runs: Run[], copies: number): BoqSummary {
+function summarize(sets: Array<{ runs: Run[]; copies: number }>): BoqSummary {
   const bySec = new Map<string, { sec: SteelSection; groups: Set<string>; pieces: number[]; splices: number }>();
-  runs.forEach((run) => {
+  sets.forEach(({ runs, copies }) => runs.forEach((run) => {
     const { sec, group } = run.bar;
     const cur = bySec.get(sec.id) ?? { sec, groups: new Set<string>(), pieces: [], splices: 0 };
     const { pieces, splices } = splitRun(run);
@@ -91,7 +91,7 @@ function summarize(runs: Run[], copies: number): BoqSummary {
     for (let k = 0; k < copies; k++) cur.pieces.push(...pieces);
     cur.splices += splices * copies;
     bySec.set(sec.id, cur);
-  });
+  }));
   const rows = [...bySec.values()]
     .map(({ sec, groups, pieces, splices }): BoqRow => {
       const plan = cutBars(pieces);
@@ -122,11 +122,12 @@ function summarize(runs: Run[], copies: number): BoqSummary {
 }
 
 export function computeRoofBOQ(model: RoofModel, result: RoofAnalysisResult): BoqSummary {
-  return summarize(roofRuns(model, result), 1);
+  return summarize([{ runs: roofRuns(model, result), copies: 1 }]);
 }
 
 export function computeTrussBOQ(model: TrussModel, result: TrussAnalysisResult): BoqSummary {
-  return summarize(trussRuns(model, result), model.inp.nBays);
+  const sub = result.secondary;
+  return summarize([{ runs: trussRuns(model, result), copies: model.inp.nBays }, ...(sub ? [{ runs: secondaryRuns(sub), copies: sub.count }] : []), ...(result.system ? systemRuns(result.system).map(({ run, copies }) => ({ runs: [run], copies })) : [])]);
 }
 
 export function buildBoqCSV(summary: BoqSummary): string {

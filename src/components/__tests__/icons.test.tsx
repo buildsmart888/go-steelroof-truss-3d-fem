@@ -19,7 +19,7 @@ describe('icon set', () => {
   });
 
   it('covers every roof shape and truss type', () => {
-    expect(Object.keys(icons.ROOF_SHAPE_ICON).sort()).toEqual(['L', 'T', 'gable', 'hip', 'leanto', 'manila']);
+    expect(Object.keys(icons.ROOF_SHAPE_ICON).sort()).toEqual(['L', 'T', 'free', 'gable', 'hip', 'leanto', 'manila']);
     expect(Object.keys(icons.TRUSS_TYPE_ICON)).toHaveLength(8);
   });
 });

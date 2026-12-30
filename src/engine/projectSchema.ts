@@ -1,9 +1,11 @@
-import type { BaseInputs, RoofInputs, SuiteProjectState, TrussInputs } from '../types/steel';
+import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussInputs, TrussPurlins } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
 import { DEFAULT_SUPPORT_K } from './roofSupports';
-import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, SEC_MAP } from './sections';
+import { DEFAULT_SECONDARY } from './secondaryTruss';
+import { DEFAULT_ROOF_SECS, DEFAULT_TRUSS_SECS, isRod, RODS_ROUND, SEC_MAP } from './sections';
+import { BRACE_SECTIONS, DEFAULT_BRACING, DEFAULT_PURLINS, PURLIN_SECTIONS, RAFTER_SECTIONS, STRUT_SECTIONS } from './trussSystem';
 
 /** Everything that enters the app from a file, the cloud or local storage passes through this module. */
 
@@ -26,6 +28,7 @@ export const ROOF_LIMITS = {
   rafSp: { min: 0.6, max: 4 },
   colSp: { min: 2, max: 12 },
   purSp: { min: 0.4, max: 3 },
+  rafterMax: { min: 1.5, max: 8 },
   dlRoof: LOAD,
   dlCeil: LOAD,
   ll: LOAD,
@@ -55,6 +58,24 @@ export const TRUSS_LIMITS = {
   eaveH: { min: 2, max: 40 },
 } satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
 
+export const SECONDARY_LIMITS = {
+  depth: { min: 0.2, max: 3 },
+  panels: { min: 2, max: 20, int: true },
+  every: { min: 1, max: 10, int: true },
+  bcBraceM: { min: 0, max: 12 },
+} satisfies Partial<Record<keyof SecondaryTruss, NumLimit>>;
+
+export const PURLIN_LIMITS = {
+  spacing: { min: 0.3, max: 3 },
+  sagRods: { min: 0, max: 2, int: true },
+} satisfies Partial<Record<keyof TrussPurlins, NumLimit>>;
+
+export const BRACING_LIMITS = {
+  bays: { min: 1, max: 19, int: true },
+  every: { min: 1, max: 10, int: true },
+  vertEvery: { min: 1, max: 10, int: true },
+} satisfies Partial<Record<keyof TrussBracing, NumLimit>>;
+
 /** Above this many members a solve would freeze the page for several seconds. */
 export const MAX_ROOF_MEMBERS = 6000;
 
@@ -75,6 +96,9 @@ export const INITIAL_ROOF: RoofInputs = {
   enablePurlin: true,
   purSp: 1.0,
   diagStrut: false,
+  gridBeams: false,
+  rafterBeam: false,
+  rafterMax: 3,
   sagRods: 0,
   purlinUplift: 'lb',
   windByFace: true,
@@ -184,6 +208,36 @@ function readBase(rawIn: unknown, issues: string[]): BaseInputs | undefined {
   return out;
 }
 
+export const MAX_CORNERS = 60;
+/** Size of the box around a free outline */
+export function outlineBox(outline: RoofEdge[]): { W: number; L: number } {
+  const span = (v: number[]) => Math.round((Math.max(...v) - Math.min(...v)) * 100) / 100;
+  return { W: span(outline.map((p) => p.x)), L: span(outline.map((p) => p.y)) };
+}
+
+function readOutline(rawIn: unknown, issues: string[]): RoofEdge[] | undefined {
+  if (rawIn === undefined || rawIn === null) return undefined;
+  const list = Array.isArray(rawIn) ? rawIn.map(asObj) : [];
+  const ok = (v: unknown) => Number.isFinite(toNum(v)) && Math.abs(toNum(v)) <= 500;
+  if (list.length < 3 || list.length > MAX_CORNERS || !list.every((p) => ok(p.x) && ok(p.y))) {
+    issues.push('outline');
+    return undefined;
+  }
+  const out = list.map((p) => {
+    const edge: RoofEdge = { x: toNum(p.x), y: toNum(p.y) };
+    if (p.gable === true) edge.gable = true;
+    const slope = toNum(p.slopeDeg);
+    if (Number.isFinite(slope)) edge.slopeDeg = clampNum(slope, ROOF_LIMITS.slopeDeg);
+    return edge;
+  });
+  const { W, L } = outlineBox(out);
+  if (W < 2 || L < 2 || W > 120 || L > 120) {
+    issues.push('outline');
+    return undefined;
+  }
+  return out;
+}
+
 export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofInputs {
   const raw = asObj(rawIn);
   const base = INITIAL_ROOF;
@@ -191,12 +245,41 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   out.projectName = text(raw.projectName, base.projectName ?? '');
   out.engineer = text(raw.engineer, '');
   out.licenseNo = text(raw.licenseNo, '');
-  out.roofType = oneOf(raw.roofType, ['leanto', 'gable', 'hip', 'manila', 'L', 'T'] as const, base.roofType);
+  out.roofType = oneOf(raw.roofType, ['leanto', 'gable', 'hip', 'manila', 'L', 'T', 'free'] as const, base.roofType);
+  const outline = readOutline(raw.outline, issues);
+  if (outline) out.outline = outline;
+  if (out.roofType === 'free') {
+    if (outline) Object.assign(out, outlineBox(outline));
+    else {
+      issues.push('outline');
+      out.roofType = base.roofType;
+    }
+  }
   out.method = oneOf(raw.method, ['LRFD', 'ASD'] as const, base.method);
   out.loadCode = oneOf(raw.loadCode, ['thai2566', 'aisc', 'both'] as const, base.loadCode);
   out.steelGrade = oneOf(raw.steelGrade, ['SS400', 'A36', 'SS490', 'SM490'] as const, base.steelGrade);
   out.enablePurlin = typeof raw.enablePurlin === 'boolean' ? raw.enablePurlin : base.enablePurlin;
   out.diagStrut = typeof raw.diagStrut === 'boolean' ? raw.diagStrut : base.diagStrut;
+  out.gridBeams = raw.gridBeams === true;
+  (['gridX', 'gridY'] as const).forEach((k) => {
+    if (raw[k] === undefined) return;
+    const bays = Array.isArray(raw[k]) ? raw[k].map(toNum).filter((v) => v >= 0.5 && v <= 40).slice(0, 40) : [];
+    if (bays.length) out[k] = bays;
+    else issues.push(k);
+  });
+  if (raw.floorEdits !== undefined) {
+    const src = asObj(raw.floorEdits);
+    const read = (key: string, size: number) =>
+      (Array.isArray(src[key]) ? src[key] : []).slice(0, 300).filter((v): v is number[] => {
+        const ok = Array.isArray(v) && v.length === size && v.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1000)
+          && (size === 2 || Math.hypot(v[2] - v[0], v[3] - v[1]) > 0.05);
+        if (!ok) issues.push('floorEdits');
+        return ok;
+      });
+    const edits = { cut: read('cut', 4), add: read('add', 4), postOff: read('postOff', 2), postOn: read('postOn', 2) } as FloorEdits;
+    if (Object.values(edits).some((l) => l.length)) out.floorEdits = edits;
+  }
+  out.rafterBeam = raw.rafterBeam === true;
   out.purlinUplift = oneOf(raw.purlinUplift, ['lb', 'R'] as const, 'lb');
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
@@ -237,6 +320,46 @@ export function sanitizeRoofInputs(rawIn: unknown, issues: string[] = []): RoofI
   return out;
 }
 
+/** A section that has to be one of a list, such as the angles and round bars of the bracing */
+function pickSection(v: unknown, list: ReadonlyArray<{ id: string }>, fallback: string, name: string, issues: string[]): string {
+  if (list.some((s) => s.id === v)) return v as string;
+  issues.push(name);
+  return fallback;
+}
+
+function readPurlins(v: unknown, issues: string[]): TrussPurlins | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const raw = asObj(v);
+  return {
+    ...readNumbers(raw, DEFAULT_PURLINS, PURLIN_LIMITS, issues),
+    sec: pickSection(raw.sec, PURLIN_SECTIONS, DEFAULT_PURLINS.sec, 'purlins.sec', issues),
+    rod: pickSection(raw.rod, RODS_ROUND, DEFAULT_PURLINS.rod, 'purlins.rod', issues),
+    rafterSec: pickSection(raw.rafterSec, RAFTER_SECTIONS, DEFAULT_PURLINS.rafterSec, 'purlins.rafterSec', issues),
+    uplift: raw.uplift === 'R' ? 'R' : 'lb',
+  };
+}
+
+function readBracing(v: unknown, issues: string[]): TrussBracing | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const raw = asObj(v);
+  return {
+    ...readNumbers(raw, DEFAULT_BRACING, BRACING_LIMITS, issues),
+    dg: pickSection(raw.dg, isRod(String(raw.dg)) ? RODS_ROUND : BRACE_SECTIONS, DEFAULT_BRACING.dg, 'bracing.dg', issues),
+    strut: pickSection(raw.strut, STRUT_SECTIONS, DEFAULT_BRACING.strut, 'bracing.strut', issues),
+    vertical: raw.vertical === true,
+  };
+}
+
+function readSecondary(v: unknown, issues: string[]): SecondaryTruss | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const raw = asObj(v);
+  return {
+    ...readNumbers(raw, DEFAULT_SECONDARY, SECONDARY_LIMITS, issues),
+    type: oneOf(raw.type, ['pratt', 'howe', 'warren', 'fink'] as const, DEFAULT_SECONDARY.type),
+    sections: readSections(raw.sections, DEFAULT_SECONDARY.sections, issues),
+  };
+}
+
 export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): TrussInputs {
   const raw = asObj(rawIn);
   const base = INITIAL_TRUSS;
@@ -257,6 +380,9 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
+  out.secondary = readSecondary(raw.secondary, issues);
+  out.purlins = readPurlins(raw.purlins, issues);
+  out.bracing = readBracing(raw.bracing, issues);
   out.base = readBase(raw.base, issues);
   return out;
 }
@@ -264,7 +390,13 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
 /** Upper-bound member count, computed without building the model. */
 export function estimateRoofMembers(inp: RoofInputs): number {
   const wing = inp.roofType === 'L' || inp.roofType === 'T' ? ((inp.wingW ?? 4) + 2 * inp.oh) * (inp.wingL ?? 5) : 0;
-  const area = (inp.W + 2 * inp.oh) * (inp.L + 2 * inp.oh) + wing;
+  // A free outline: its own area and a strip of overhang all round
+  const own = inp.roofType === 'free' && inp.outline ? inp.outline : null;
+  const ring = own ? own.reduce((s, p, i) => {
+    const q = own[(i + 1) % own.length];
+    return { area: s.area + (p.x * q.y - q.x * p.y) / 2, around: s.around + Math.hypot(q.x - p.x, q.y - p.y) };
+  }, { area: 0, around: 0 }) : null;
+  const area = ring ? Math.abs(ring.area) + (ring.around + 4 * inp.oh) * inp.oh : (inp.W + 2 * inp.oh) * (inp.L + 2 * inp.oh) + wing;
   const cos = Math.cos((inp.slopeDeg * Math.PI) / 180);
   const cell = Math.max(0.6, inp.rafSp) * (inp.enablePurlin ? inp.purSp * cos : 2);
   return Math.round((2.5 * area) / cell);

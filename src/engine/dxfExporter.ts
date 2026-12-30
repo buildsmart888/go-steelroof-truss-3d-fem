@@ -1,24 +1,38 @@
-import type { RoofAnalysisResult, RoofMemberGroup, SteelSection, TrussAnalysisResult, TrussMemberGroup, TrussModel } from '../types/steel';
+import type { RoofAnalysisResult, RoofMemberGroup, SecondaryGroup, SteelSection, SystemGroup, TrussAnalysisResult, TrussMemberGroup, TrussModel } from '../types/steel';
 import { DxfWriter, wrapText, type DxfLayer } from './dxfWriter';
 import type { RoofModel } from './fem3dSolver';
+import { slopeOf, slopeText } from './roofPlanes';
 import { distinct, gridName, middleFrame, roofSectionElems } from './figures';
-import { roofRuns, trussRuns, type Run } from './memberRuns';
+import { roofRuns, secondaryRuns, systemRuns, trussRuns, type Run } from './memberRuns';
+import { systemBars } from './trussSystem';
 
 const ROOF_LAYER: Record<RoofMemberGroup, DxfLayer> = {
   eave: { name: 'S_EAVE_BEAM', aci: 5 },
   rafter: { name: 'S_RAFTER', aci: 3 },
   king: { name: 'S_KING_POST', aci: 2 },
   ridge: { name: 'S_RIDGE_BEAM', aci: 6 },
+  bridge: { name: 'S_RAFTER_BEAM', aci: 30 },
   hip: { name: 'S_HIP_RAFTER', aci: 1 },
   valley: { name: 'S_VALLEY_RAFTER', aci: 4 },
   purlin: { name: 'S_PURLIN', aci: 8 },
   strut: { name: 'S_WEB_STRUT', aci: 6 },
 };
-const TRUSS_LAYER: Record<TrussMemberGroup, DxfLayer> = {
+const TRUSS_LAYER: Record<TrussMemberGroup | SecondaryGroup | SystemGroup, DxfLayer> = {
   tc: { name: 'S_TRUSS_TOP_CHORD', aci: 5 },
   bc: { name: 'S_TRUSS_BOT_CHORD', aci: 3 },
   vt: { name: 'S_TRUSS_VERTICAL', aci: 2 },
   dg: { name: 'S_TRUSS_DIAGONAL', aci: 1 },
+  stc: { name: 'S_SUBTRUSS_TOP_CHORD', aci: 6 },
+  sbc: { name: 'S_SUBTRUSS_BOT_CHORD', aci: 4 },
+  svt: { name: 'S_SUBTRUSS_VERTICAL', aci: 52 },
+  sdg: { name: 'S_SUBTRUSS_DIAGONAL', aci: 32 },
+  purlin: { name: 'S_PURLIN', aci: 8 },
+  rafter: { name: 'S_RAFTER', aci: 3 },
+  sag: { name: 'S_SAG_ROD', aci: 9 },
+  xb: { name: 'S_BRACING_ROOF', aci: 30 },
+  xv: { name: 'S_BRACING_UPRIGHT', aci: 220 },
+  bst: { name: 'S_BRACING_STRUT', aci: 134 },
+  btie: { name: 'S_BOTTOM_TIE', aci: 164 },
 };
 const COMMON: DxfLayer[] = [
   { name: 'S_LABELS', aci: 7 },
@@ -30,12 +44,14 @@ const COMMON: DxfLayer[] = [
   { name: 'S_BEHIND', aci: 9, ltype: 'DASHED' },
 ];
 
-type Group = RoofMemberGroup | TrussMemberGroup;
+type Group = RoofMemberGroup | TrussMemberGroup | SecondaryGroup | SystemGroup;
 const NAME: Record<Group, string> = {
-  eave: 'อะเส/คานรัด', rafter: 'จันทัน', king: 'ดั้ง', ridge: 'อกไก่', hip: 'ตะเฆ้สัน', valley: 'ตะเฆ้ราง', purlin: 'แป', strut: 'ค้ำยัน',
+  eave: 'อเส/คานรัด', rafter: 'จันทัน', king: 'ดั้ง', ridge: 'อกไก่', bridge: 'สะพานรับจันทัน', hip: 'ตะเฆ้สัน', valley: 'ตะเฆ้ราง', purlin: 'แป', strut: 'ค้ำยัน',
   tc: 'คอร์ดบน', bc: 'คอร์ดล่าง', vt: 'ท่อนตั้ง', dg: 'ท่อนทแยง',
+  stc: 'คอร์ดบนโครงรอง', sbc: 'คอร์ดล่างโครงรอง', svt: 'ท่อนตั้งโครงรอง', sdg: 'ท่อนทแยงโครงรอง',
+  sag: 'sag rod', xb: 'ค้ำยัน X หลังคา', xv: 'ค้ำยัน X แนวดิ่ง', bst: 'ท่อนค้ำ', btie: 'เหล็กยึดคอร์ดล่าง',
 };
-const ORDER: Group[] = ['eave', 'king', 'ridge', 'hip', 'valley', 'rafter', 'purlin', 'strut', 'tc', 'bc', 'vt', 'dg'];
+const ORDER: Group[] = ['eave', 'king', 'ridge', 'bridge', 'hip', 'valley', 'rafter', 'purlin', 'strut', 'tc', 'bc', 'vt', 'dg', 'stc', 'sbc', 'svt', 'sdg', 'bst', 'btie', 'xb', 'xv', 'sag'];
 
 const kg = (v: number) => Math.round(v).toLocaleString('en-US');
 const runLength = (r: Run) => r.stations[r.stations.length - 1];
@@ -190,7 +206,7 @@ export function buildRoofDXF(model: RoofModel, result: RoofAnalysisResult, is3D 
   });
   titleBlock(d, x0, y0 - 11 * h, 'แปลนโครงหลังคาเหล็ก', [
     `โครงการ: ${inp.projectName || '-'}`,
-    `หน่วยเมตร · เหล็ก ${inp.steelGrade} · ${inp.method} · ความชัน ${inp.slopeDeg} องศา`,
+    `หน่วยเมตร · เหล็ก ${inp.steelGrade} · ${inp.method} · ความชัน ${slopeText(inp)} องศา`,
     `จันทัน @${inp.rafSp.toFixed(2)} ม.${inp.enablePurlin ? ` · แป @${inp.purSp.toFixed(2)} ม. ตามแนวลาด` : ''}`,
     'Rz คือแรงลงหัวเสาจากน้ำหนักใช้งาน (กก.)',
   ]);
@@ -228,7 +244,7 @@ export function buildRoofDXF(model: RoofModel, result: RoofAnalysisResult, is3D 
     const half = (zs[0] + zs[1]) / 2;
     const slope = cut.map((i) => [nodes[elems[i].n1], nodes[elems[i].n2]]).filter(([p, q]) => Math.abs(p.z - q.z) > 0.02 && Math.abs(p.x - q.x) > 0.02)
       .sort(([p, q], [s, t]) => Math.abs((p.z + q.z) / 2 - half) - Math.abs((s.z + t.z) / 2 - half))[0];
-    if (slope) besideLine(d, [sx(slope[0].x), sz(slope[0].z)], [sx(slope[1].x), sz(slope[1].z)], `${inp.slopeDeg}%%d`, h, -1);
+    if (slope) besideLine(d, [sx(slope[0].x), sz(slope[0].z)], [sx(slope[1].x), sz(slope[1].z)], `${slopeOf(slope[1].x - slope[0].x, slope[1].z - slope[0].z)}%%d`, h, -1);
     below = titleBlock(d, sx(ends[0]), base - 8.5 * h, 'รูปตัดโครงกลางหลังคา', [`ที่ระยะ ${middleFrame(model).toFixed(2)} ม. จากแนวเสา A`]);
   }
   sectionTable(d, right, below - 3 * h, runs, 1);
@@ -240,16 +256,25 @@ export function buildTrussDXF(model: TrussModel, result: TrussAnalysisResult, is
   const { nodes, inp } = model;
   const [x0, x1] = span(nodes.map((n) => n.x));
   const [z0, z1] = span(nodes.map((n) => n.z));
-  const layer = (g: string) => TRUSS_LAYER[g as TrussMemberGroup].name;
+  const layer = (g: string) => TRUSS_LAYER[g as keyof typeof TRUSS_LAYER].name;
   const d = new DxfWriter([...Object.values(TRUSS_LAYER), ...COMMON], textHeight(x1 - x0, z1 - z0) * 0.8);
   const h = d.h;
   const runs = trussRuns(model, result);
   const [L, R] = [nodes[model.supLeftId], nodes[model.supRightId]];
+  const sub = result.secondary;
+  const subRuns = sub ? secondaryRuns(sub) : [];
+  const bars = result.system ? systemBars(model) : [];
   if (is3D) {
     for (let b = 0; b < inp.nBays; b++) {
       wireframe(d, runs, layer, (i) => [nodes[i].x, b * inp.spacing, nodes[i].z]);
       [L, R].forEach((s) => d.circle('S_SUPPORTS', s.x, b * inp.spacing, 0.15, s.z));
     }
+    sub?.lines.forEach((line) => {
+      const pts = sub.model.nodes;
+      const drop = line.z - Math.max(...pts.map((n) => n.z));
+      for (let b = 0; b < inp.nBays - 1; b++) wireframe(d, subRuns, layer, (i) => [line.x, b * inp.spacing + pts[i].x, drop + pts[i].z]);
+    });
+    bars.forEach((b) => d.line(layer(b.group), b.from[0], b.from[1], b.to[0], b.to[1], b.from[2], b.to[2]));
     return d.build(true);
   }
 
@@ -288,5 +313,54 @@ export function buildTrussDXF(model: TrussModel, result: TrussAnalysisResult, is
     'RL, RR คือแรงลงหัวเสาจากน้ำหนักใช้งาน (กก.)',
   ]);
   sectionTable(d, x0, below - 3 * h, runs, 1);
+
+  if (sub) {
+    // Beside the main truss, or its table when that is wider
+    const ox = Math.max(x1 + 14 * h, x0 + 66 * h);
+    const pts = sub.model.nodes.map((n) => ({ x: ox + n.x, z: z0 + n.z }));
+    const [w, top] = [sub.model.inp.span, Math.max(...pts.map((p) => p.z))];
+    subRuns.forEach((r) => {
+      const [p, q] = [pts[r.nodes[0]], pts[r.nodes[r.nodes.length - 1]]];
+      d.line(layer(r.bar.group), p.x, p.z, q.x, q.z);
+    });
+    sub.model.members.forEach((m) => {
+      const [p, q] = [pts[m.n1], pts[m.n2]];
+      besideLine(d, [p.x, p.z], [q.x, q.z], m.id, 0.55 * h, m.group === 'bc' ? -1 : 1);
+    });
+    d.chain('x', distinct(sub.model.botIds.map((i) => pts[i].x)), base, base - 2.5 * h);
+    d.dim('x', [ox, base], [ox + w, base], base - 5 * h);
+    d.dim('y', [ox - h, z0], [ox - h, top], ox - 3.5 * h);
+    const at = sub.lines.map((l) => l.x.toFixed(2)).join(', ');
+    const under = titleBlock(d, ox, base - 9 * h, `โครงถักรอง ${sub.model.inp.type.toUpperCase()}`, [
+      `จำนวน ${sub.count} ชุด (${sub.lines.length} แนว) วางที่ X = ${at} ม. จากหัวเสาซ้าย`,
+      `คอร์ดบนอยู่ระดับคอร์ดบนโครงหลัก · หนัก ${kg(sub.lines[0].result.weightOne)} กก. ต่อชุด`,
+    ]);
+    sectionTable(d, ox, under - 3 * h, subRuns, 1);
+  }
+  if (result.system) {
+    // Framing plan above the elevation, in line with it
+    const y0 = z1 + 14 * h;
+    const len = (inp.nBays - 1) * inp.spacing;
+    for (let b = 0; b < inp.nBays; b++) {
+      d.line(layer('tc'), x0, y0 + b * inp.spacing, x1, y0 + b * inp.spacing);
+      d.text('S_LABELS', x1 + h, y0 + b * inp.spacing - 0.4 * h, `T${b + 1}`);
+    }
+    sub?.lines.forEach((l, i) => {
+      d.line(layer('stc'), l.x, y0, l.x, y0 + len);
+      d.text('S_LABELS', l.x, y0 + len + 0.6 * h, `ST${i + 1}`, { align: 'center' });
+    });
+    const drawn = new Set<string>();
+    bars.forEach((b) => {
+      const key = [b.group, ...[b.from[0], b.from[1], b.to[0], b.to[1]].map((v) => v.toFixed(3))].join();
+      if (drawn.has(key) || b.group === 'btie' || b.group === 'xv') return;
+      drawn.add(key);
+      d.line(layer(b.group), b.from[0], y0 + b.from[1], b.to[0], y0 + b.to[1]);
+    });
+    d.chain('y', Array.from({ length: inp.nBays }, (_, i) => y0 + i * inp.spacing), x0 - h, x0 - 3.5 * h);
+    d.dim('x', [x0, y0], [x1, y0], y0 - 3 * h);
+    const tableX = Math.max(x1 + 14 * h, x0 + 66 * h);
+    const under = titleBlock(d, tableX, y0 + len, 'ผังแป sag rod และค้ำยัน X', result.system.items.map((i) => `${NAME[i.group]}: ${i.sec.name} จำนวน ${i.parts.reduce((s, p) => s + p.count, 0)} ท่อน`));
+    sectionTable(d, tableX, under - 3 * h, systemRuns(result.system).flatMap(({ run, copies }) => Array<Run>(copies).fill(run)), 1);
+  }
   return d.build();
 }

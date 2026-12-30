@@ -2,7 +2,7 @@ import React from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import { Icon3D, IconBoq, IconParams, IconPlan, IconReport } from './icons';
 
-export type ActiveTab = '3d' | '2d' | 'report' | 'boq';
+export type ActiveTab = 'sketch' | '3d' | '2d' | 'report' | 'sheets' | 'boq';
 
 interface BottomNavProps {
   activeTab: ActiveTab;

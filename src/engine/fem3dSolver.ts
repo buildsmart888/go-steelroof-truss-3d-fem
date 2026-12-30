@@ -306,7 +306,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
     // Lr acts on the horizontal projection; tribW is measured along the slope for horizontal members
     const isLevel = Math.abs(fr.ex[2]) < 1e-3;
     const cosSlope = isLevel
-      ? Math.cos((inp.slopeDeg * Math.PI) / 180)
+      ? e.roofNormal?.[2] ?? (e.windNormals?.length ? e.windNormals.reduce((c, n) => c + n[2], 0) / e.windNormals.length : Math.cos((inp.slopeDeg * Math.PI) / 180))
       : Math.min(1, Math.hypot(fr.ex[0], fr.ex[1]));
     const qDL = -(sec.w + (inp.dlRoof + inp.dlCeil) * trib); // global vertical kg/m
     const qLr = -(inp.ll * trib * cosSlope);                  // global vertical kg/m (horizontal projection)
@@ -794,7 +794,7 @@ export function exportRoofReactionsV1(
     sourceApp: 'go-steelroof-truss-3d-fem',
     sourceVersion: version,
     module: 'roof',
-    projectName: inp.projectName || `${inp.roofType.toUpperCase()} ${inp.W}x${inp.L}m`,
+    projectName: inp.projectName || `${inp.roofType === 'free' ? 'ROOF' : inp.roofType.toUpperCase()} ${inp.W}x${inp.L}m`,
     designStandard: {
       method: inp.method,
       loadCode: inp.loadCode,
@@ -833,6 +833,7 @@ export function autoOptimizeRoofSections(
     'eave',
     'rafter',
     'ridge',
+    'bridge',
     'king',
     'hip',
     'valley',

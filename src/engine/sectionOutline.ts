@@ -35,7 +35,7 @@ export function sectionOutline(sec: SteelSection): OutlinePart[] {
     case 'BOX':
       return [{ outer: rect(-b / 2, -d / 2, b / 2, d / 2), hole: rect(-b / 2 + t, -d / 2 + t, b / 2 - t, d / 2 - t) }];
     case 'PIPE':
-      return [{ outer: circle(d / 2), hole: circle(d / 2 - t) }];
+      return [{ outer: circle(d / 2), ...(t < d / 2 - 1e-6 && { hole: circle(d / 2 - t) }) }];
     case 'H': {
       const [w, f, h] = [(sec.tw ?? sec.t) / 2000, (sec.tf ?? sec.t) / 1000, d / 2];
       return [{

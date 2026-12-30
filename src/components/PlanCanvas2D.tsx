@@ -5,6 +5,7 @@ import {
 } from '../engine/figures';
 import { SUPPORT_TYPE_LABEL } from '../engine/roofSupports';
 import { usePanZoom } from '../hooks/usePanZoom';
+import { secondaryName } from '../engine/secondaryTruss';
 import { useI18n } from '../i18n/I18nContext';
 import type { RoofAnalysisResult, RoofMemberGroup, TrussAnalysisResult, TrussModel } from '../types/steel';
 import { IconDimension, IconFit, IconLabel, IconPurlin, IconReaction, IconZoomIn, IconZoomOut } from './icons';
@@ -34,7 +35,13 @@ const drawOrder = (g: RoofMemberGroup) => (g === 'purlin' ? 0 : g === 'king' || 
 const Drawn = ({ svg }: { svg: string }) => <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: svg }} />;
 
 export default function PlanCanvas2D(props: PlanCanvas2DProps) {
-  const { mode, roofModel, roofResult, trussModel, trussResult, theme, selectedId, onSelectMember } = props;
+  const { mode, roofModel, roofResult, theme, selectedId, onSelectMember } = props;
+  /** Line of secondary trusses drawn, counted from 0, or null for the main truss */
+  const [line, setLine] = useState<number | null>(null);
+  const secondary = mode === 'truss' ? props.trussResult?.secondary : undefined;
+  const sub = line === null ? undefined : secondary?.lines[Math.min(line, secondary.lines.length - 1)];
+  const trussModel = sub ? secondary!.model : props.trussModel;
+  const trussResult = sub ? sub.result : props.trussResult;
   const { tr, locale } = useI18n();
   const [showReactions, setShowReactions] = useState(true);
   const [showLabels, setShowLabels] = useState(false);
@@ -78,7 +85,7 @@ export default function PlanCanvas2D(props: PlanCanvas2DProps) {
 
   const drawing = useMemo((): ReactNode => {
     if (!result || !shown) return null;
-    const line = result.lineByCase[shown.id];
+    const lineNow = result.lineByCase[shown.id];
     const pick = (id: string) => () => !dragged.current && onSelectMember(id);
     /** A member with a wide band, so it can be hit with a finger; the band is red when the member fails */
     const member = (id: string, pass: boolean, a: [number, number], b: [number, number], stroke: string, width: number, opacity = 1) => (
@@ -91,7 +98,7 @@ export default function PlanCanvas2D(props: PlanCanvas2DProps) {
       <text key={`t${id}`} x={(a[0] + b[0]) / 2} y={(a[1] + b[1]) / 2 - 4} textAnchor="middle" fill={ink.text} stroke={ink.paper} strokeWidth={2.4} paintOrder="stroke" fontSize={8.5} fontWeight={600} pointerEvents="none">{text}</text>
     );
     const diagram = (bars: FrameBar[], reach: number, truss = false) =>
-      force ? <Drawn svg={truss && force === 'N' ? axialMap(bars, line, ink, 9.5) : frameDiagram(bars, line, force, reach, ink, 9.5)} /> : null;
+      force ? <Drawn svg={truss && force === 'N' ? axialMap(bars, lineNow, ink, 9.5) : frameDiagram(bars, lineNow, force, reach, ink, 9.5)} /> : null;
 
     if (isRoof && roofModel && roofResult) {
       const { nodes, elems, supports } = roofModel;
@@ -221,6 +228,12 @@ export default function PlanCanvas2D(props: PlanCanvas2DProps) {
           >
             <option value="plan">{tr('ผังหลังคา', 'Plan')}</option>
             <option value="cut">{tr('รูปตัด', 'Section')}</option>
+          </select>
+        )}
+        {secondary && (
+          <select aria-label={tr('โครงถักที่แสดง', 'Truss shown')} value={sub ? Math.min(line!, secondary.lines.length - 1) : 'main'} style={{ width: 'auto', maxWidth: 170 }} onChange={(e) => setLine(e.target.value === 'main' ? null : Number(e.target.value))}>
+            <option value="main">{tr('โครงถักหลัก', 'Main truss')}</option>
+            {secondary.lines.map((l, i) => <option key={i} value={i}>{tr('โครงถักรอง', 'Secondary')} {secondaryName(i)} · x = {l.x.toFixed(2)} · D/C {l.result.maxDC.toFixed(2)}</option>)}
           </select>
         )}
         {at !== null && (

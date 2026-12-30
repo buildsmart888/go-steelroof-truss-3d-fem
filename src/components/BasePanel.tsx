@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  autoSizeBase, BASE_LIMITS, designRoofBase, designTrussBase, roofSupportForces, trussSupportForces,
-} from '../engine/baseConnection';
+import { BASE_LIMITS, designRoofBase, designTrussBase, refitRoofBase, refitTrussBase } from '../engine/baseConnection';
 import type { RoofRun, TrussRun } from '../engine/analysis';
 import { useI18n } from '../i18n/I18nContext';
 import type { BaseInputs } from '../types/steel';
@@ -30,10 +28,7 @@ export default function BasePanel({ roof, truss, base, onChange }: BasePanelProp
     onChange({ ...g, ...patch });
   };
   const auto = () => {
-    const loads = roof ? roofSupportForces(roof.model, roof.result) : trussSupportForces(truss!.result);
-    const method = (roof ?? truss)!.inp.method;
-    // Start from plain concrete again, so column bars are only relied on when they are needed
-    const fit = autoSizeBase({ ...g, anchorReinf: false }, design.foot, method, loads);
+    const fit = roof ? refitRoofBase(roof.model, roof.result, g) : refitTrussBase(truss!.model, truss!.result, g);
     setNoFit(!fit);
     if (fit) onChange(fit);
   };

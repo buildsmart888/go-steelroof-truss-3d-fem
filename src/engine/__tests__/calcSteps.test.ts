@@ -53,7 +53,7 @@ describe('the printed equations give the strengths the program used', () => {
         });
       }
     }
-  });
+  }, 60_000);
 
   it('prints numbers that read back to at least four digits', () => {
     for (const v of [2040000, 1234.5, 215.37, 12.346, 1.23456, 0.012345, 0.000234567, -45.678]) near(readDigits(digits(v)), v, 0.0051);

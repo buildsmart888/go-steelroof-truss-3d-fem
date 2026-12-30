@@ -89,6 +89,9 @@ export function roofOnColumns(inp: RoofInputs, rc: RcTopColumnsV1): RoofInputs {
       y: Number((c.y - minY).toFixed(4)),
     })),
     importedFromLabel: `${rc.storeyName} · ${rc.columns.length} ต้น`,
+    ...(inp.roofType === 'free' && {
+      outline: [[0, 0], [maxX - minX, 0], [maxX - minX, maxY - minY], [0, maxY - minY]].map(([x, y]) => ({ x: Number(x.toFixed(3)), y: Number(y.toFixed(3)) })),
+    }),
     supportOverrides: {},
     memberOverrides: {},
   };

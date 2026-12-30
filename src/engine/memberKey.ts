@@ -5,7 +5,7 @@ import type { Node3D, RoofElement } from '../types/steel';
  * After a spacing change the setting stays with the member that passes through that point, and is reported as
  * unmatched when no such member exists. It can never move to an unrelated member the way running numbers did.
  */
-export const MEMBER_KEY = /^(eave|rafter|king|ridge|hip|valley|purlin|strut)@(-?\d{1,5}),(-?\d{1,5}),(-?\d{1,5})$/;
+export const MEMBER_KEY = /^(eave|rafter|king|ridge|bridge|hip|valley|purlin|strut)@(-?\d{1,5}),(-?\d{1,5}),(-?\d{1,5})$/;
 
 const cm = (v: number) => Math.round(v * 100) + 0;
 

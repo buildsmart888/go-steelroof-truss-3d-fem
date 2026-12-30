@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { RoofModel } from '../engine/fem3dSolver';
+import { arrowPoints, LOAD_COLOR, roofCladding, trussCladding, type LoadKind } from '../engine/loadCladding';
 import { barAxes, sectionOutline, type V3 } from '../engine/sectionOutline';
+import { anySection } from '../engine/sections';
+import { GROUP_INFO } from '../engine/steelPieces';
+import { systemBars } from '../engine/trussSystem';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useI18n } from '../i18n/I18nContext';
 import type {
@@ -17,6 +21,7 @@ import type {
 import {
   IconDeflection,
   IconHiddenLine,
+  IconLoads,
   IconPalette,
   IconRatio,
   IconSection,
@@ -34,6 +39,7 @@ const ROOF_COLORS: Record<RoofMemberGroup, number> = {
   rafter: 0x059669,
   king: 0xd97706,
   ridge: 0x7c3aed,
+  bridge: 0xf472b6,
   hip: 0xe11d48,
   valley: 0x0891b2,
   purlin: 0x64748b,
@@ -51,6 +57,10 @@ const SECTION_PALETTE = [
   0x2563eb, 0x059669, 0xd97706, 0x7c3aed, 0xe11d48, 0x0891b2, 0x4f46e5, 0x16a34a, 0xca8a04, 0x9333ea,
 ];
 
+const LOAD_NAME: Record<LoadKind, [th: string, en: string]> = {
+  dead: ['คงที่ DL', 'Dead DL'], live: ['จร Lr', 'Live Lr'], press: ['ลมกด', 'Wind pressure'], lift: ['ลมยก', 'Wind uplift'],
+};
+
 function dcToColor(dc: number): number {
   if (dc > 1.0) return 0xe11d48;
   if (dc > 0.85) return 0xf59e0b;
@@ -65,13 +75,46 @@ function sectionColor(secId: string, secIndexMap: Map<string, number>): number {
   return SECTION_PALETTE[secIndexMap.get(secId)! % SECTION_PALETTE.length];
 }
 
+/** A value on a small tag that always faces the viewer */
+function valueTag(text: string, color: string, height: number): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d')!;
+  const font = '600 44px "IBM Plex Sans Thai", "Sarabun", system-ui, sans-serif';
+  ctx.font = font;
+  canvas.width = Math.ceil(ctx.measureText(text).width) + 40;
+  canvas.height = 72;
+  ctx.font = font;
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect(3, 3, canvas.width - 6, canvas.height - 6, 16);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }));
+  tag.scale.set((height * canvas.width) / canvas.height, height, 1);
+  tag.renderOrder = 10;
+  return tag;
+}
+
 function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry) mesh.geometry.dispose();
     if (mesh.material) {
-      if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
-      else mesh.material.dispose();
+      (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => {
+        (m as THREE.SpriteMaterial).map?.dispose();
+        m.dispose();
+      });
+    }
+    if (obj instanceof THREE.InstancedMesh) {
+      obj.dispose();
     }
   });
 }
@@ -85,6 +128,8 @@ interface Viewport3DProps {
   theme: 'light' | 'dark';
   selectedId: string | null;
   onSelectMember: (id: string | null) => void;
+  /** Opens with the loads on the roof, for the step where they are typed in */
+  showLoads?: boolean;
 }
 
 export default function Viewport3D({
@@ -96,6 +141,7 @@ export default function Viewport3D({
   theme,
   selectedId,
   onSelectMember,
+  showLoads = false,
 }: Viewport3DProps) {
   const isMobile = useIsMobile();
   const { tr } = useI18n();
@@ -104,6 +150,13 @@ export default function Viewport3D({
   const [colorMode, setColorMode] = useState<ColorMode3D>('group');
   const [showDeformed, setShowDeformed] = useState(false);
   const [showSupports, setShowSupports] = useState(true);
+  /** Load case drawn over the roof, 'all' for the four basic ones on top of each other, or null */
+  const [loadCase, setLoadCase] = useState<string | null>(showLoads ? 'all' : null);
+  useEffect(() => setLoadCase(showLoads ? 'all' : null), [showLoads]);
+  const cladding = useMemo(
+    () => (mode === 'roof' ? roofModel && roofCladding(roofModel) : trussModel && trussCladding(trussModel)),
+    [mode, roofModel, trussModel]
+  );
 
   const camStateRef = useRef({
     theta: Math.PI / 4,
@@ -113,9 +166,17 @@ export default function Viewport3D({
   });
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
+  const loadsRef = useRef<THREE.Group | null>(null);
+  /** The view was moved back to fit the stacked load layers */
+  const stackedRef = useRef(false);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const onSelectRef = useRef(onSelectMember);
+  /** Draws one frame soon. Nothing is drawn while nothing changes, which spares the battery. */
+  const redrawRef = useRef<() => void>(() => undefined);
+  /** Parts of each member with the material they take when picked or not */
+  const paintRef = useRef(new Map<string, Array<{ part: THREE.Mesh | THREE.Line; look: (picked: boolean) => THREE.Material }>>());
+  const pickedRef = useRef(selectedId);
   onSelectRef.current = onSelectMember;
 
   // Compute model bounding key so camera re-frames only on geometry/mode change
@@ -165,12 +226,13 @@ export default function Viewport3D({
       target.z + radius * Math.sin(phi) * Math.sin(theta)
     );
     cam.lookAt(target);
+    redrawRef.current();
   };
 
   const setView = (preset: 'iso' | 'top' | 'front' | 'side') => {
     const c = camStateRef.current;
-    c.target.set(boundsInfo.cx, boundsInfo.cy, boundsInfo.cz);
-    c.radius = boundsInfo.radius;
+    c.target.set(boundsInfo.cx, boundsInfo.cy + (stackedRef.current ? boundsInfo.radius * 0.08 : 0), boundsInfo.cz);
+    c.radius = boundsInfo.radius * (stackedRef.current ? 1.2 : 1);
     if (preset === 'iso') {
       c.theta = Math.PI / 4;
       c.phi = Math.PI / 3.0;
@@ -210,7 +272,9 @@ export default function Viewport3D({
     scene.add(amb, dir, dir2);
 
     const group = new THREE.Group();
-    scene.add(group);
+    const loads = new THREE.Group();
+    scene.add(group, loads);
+    loadsRef.current = loads;
 
     sceneRef.current = scene;
     cameraRef.current = camera;
@@ -362,19 +426,26 @@ export default function Viewport3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      // Resizing clears the canvas, so this frame cannot wait
+      renderer.render(scene, camera);
     };
     const ro = new ResizeObserver(onResize);
     ro.observe(el);
 
     let rafId = 0;
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
-      renderer.render(scene, camera);
+    const redraw = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        renderer.render(scene, camera);
+      });
     };
-    animate();
+    redrawRef.current = redraw;
+    redraw();
 
     return () => {
       cancelAnimationFrame(rafId);
+      redrawRef.current = () => undefined;
       ro.disconnect();
       dom.removeEventListener('mousedown', onDown);
       window.removeEventListener('mousemove', onMove);
@@ -385,11 +456,12 @@ export default function Viewport3D({
       dom.removeEventListener('touchmove', onTouchMove);
       dom.removeEventListener('touchend', onTouchEnd);
       disposeObject3D(group);
+      disposeObject3D(loads);
       renderer.dispose();
     };
   }, []);
 
-  // Rebuild geometry whenever model, results, theme, viewMode, colorMode, or selection changes
+  // Rebuild geometry whenever model, results, theme, viewMode or colorMode changes
   useEffect(() => {
     const scene = sceneRef.current;
     const group = groupRef.current;
@@ -407,6 +479,13 @@ export default function Viewport3D({
     );
 
     disposeObject3D(group);
+    paintRef.current.clear();
+    const paintable = (id: string, part: THREE.Mesh | THREE.Line, look: (picked: boolean) => THREE.Material) => {
+      const list = paintRef.current.get(id);
+      if (list) list.push({ part, look });
+      else paintRef.current.set(id, [{ part, look }]);
+      part.material = look(id === pickedRef.current);
+    };
     while (group.children.length > 0) {
       group.remove(group.children[0]);
     }
@@ -472,6 +551,13 @@ export default function Viewport3D({
       return made;
     };
 
+    const wires = new Map<number, THREE.LineBasicMaterial>();
+    const wireOf = (color: number) => {
+      const found = wires.get(color) ?? new THREE.LineBasicMaterial({ color });
+      wires.set(color, found);
+      return found;
+    };
+
     interface BarLook {
       sec: SteelSection;
       color: number;
@@ -487,7 +573,6 @@ export default function Viewport3D({
     const addBar = (p1: THREE.Vector3, p2: THREE.Vector3, { sec, color, id, isPurlin = false, up, open, lift = 0 }: BarLook) => {
       const len = p1.distanceTo(p2);
       if (len < 1e-4) return;
-      const isSelected = id === selectedId;
       const { x, y, z, flip } = barAxes(p1.toArray(), p2.toArray(), up, open);
       const shift = new THREE.Vector3(...y).multiplyScalar(lift);
       const from = (flip ? p2 : p1).clone().add(shift);
@@ -498,10 +583,8 @@ export default function Viewport3D({
       };
 
       if (viewMode === 'wireframe') {
-        const line = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints([p1, p2]),
-          new THREE.LineBasicMaterial({ color: isSelected ? 0xfacc15 : color })
-        );
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([p1, p2]));
+        paintable(id, line, (picked) => wireOf(picked ? 0xfacc15 : color));
         line.userData.memberId = id;
         group.add(line);
 
@@ -515,13 +598,15 @@ export default function Viewport3D({
       }
 
       const { solid, edges } = shapeOf(sec);
-      const mesh = new THREE.Mesh(solid, fillOf(color, isSelected, isPurlin));
+      const mesh = new THREE.Mesh(solid);
+      paintable(id, mesh, (picked) => fillOf(color, picked, isPurlin));
       mesh.scale.z = len;
       mesh.userData.memberId = id;
       place(mesh);
 
       // Crisp Revit-style edge outlines on Shaded & Hidden Line views
-      const outline = new THREE.LineSegments(edges, inkOf(isSelected, isPurlin));
+      const outline = new THREE.LineSegments(edges);
+      paintable(id, outline, (picked) => inkOf(picked, isPurlin));
       outline.scale.z = len;
       place(outline);
     };
@@ -619,7 +704,33 @@ export default function Viewport3D({
         }
       }
 
-      if (inp.nBays > 1) {
+      const paint = (dc: number, secId: string, color: string) =>
+        colorMode === 'dc' ? dcToColor(dc) : colorMode === 'section' ? sectionColor(secId, secIndexMap) : Number(`0x${color.slice(1)}`);
+      const { secondary, system } = trussResult;
+      if (secondary) {
+        const { nodes: pts, inp: own } = secondary.model;
+        secondary.lines.forEach((line) => {
+          const at = (nid: number, bay: number) => new THREE.Vector3(line.x, line.z - own.edgeH + pts[nid].z, bay * inp.spacing + pts[nid].x);
+          for (let bay = 0; bay < inp.nBays - 1; bay++) {
+            line.result.memberResults.forEach((m) =>
+              addBar(at(m.n1, bay), at(m.n2, bay), { sec: m.sec, color: paint(m.dc, m.secId, GROUP_INFO[`s${m.group}`].color), id: m.id }));
+          }
+        });
+      }
+      if (system) {
+        const axes = (v?: V3) => v && ([v[0], v[2], v[1]] as V3);
+        systemBars(trussModel).forEach((b) => {
+          const item = system.items.find((i) => i.group === b.group);
+          const sec = item?.sec ?? anySection(inp.sections.tc);
+          if (!item || !sec) return;
+          addBar(new THREE.Vector3(...axes(b.from)!), new THREE.Vector3(...axes(b.to)!), {
+            sec, color: paint(item.dc, sec.id, GROUP_INFO[b.group].color), id: `SYS-${b.group}`, isPurlin: b.group === 'purlin' || b.group === 'sag',
+            up: axes(b.up), open: axes(b.open), lift: b.lift,
+          });
+        });
+      }
+
+      if (inp.nBays > 1 && !system?.items.some((i) => i.group === 'purlin')) {
         const lineMat = new THREE.LineBasicMaterial({ color: isDark ? 0x64748b : 0x94a3b8 });
         trussModel.topIds.forEach((nid) => {
           const nd = nodes[nid];
@@ -637,6 +748,7 @@ export default function Viewport3D({
       lastBoundsKeyRef.current = boundsInfo.key;
       camStateRef.current.target.set(boundsInfo.cx, boundsInfo.cy, boundsInfo.cz);
       camStateRef.current.radius = boundsInfo.radius;
+      stackedRef.current = false;
     }
     applyCamera();
   }, [
@@ -650,9 +762,76 @@ export default function Viewport3D({
     colorMode,
     showDeformed,
     showSupports,
-    selectedId,
     boundsInfo,
   ]);
+
+  // The loads lie over the model in a group of their own, so changing the case leaves the model as it is
+  useEffect(() => {
+    const loads = loadsRef.current;
+    if (!loads) return;
+    disposeObject3D(loads);
+    loads.clear();
+    if ((loadCase === 'all') !== stackedRef.current) {
+      stackedRef.current = loadCase === 'all';
+      const cam = camStateRef.current;
+      cam.radius *= stackedRef.current ? 1.2 : 1 / 1.2;
+      cam.target.y += boundsInfo.radius * (stackedRef.current ? 0.08 : -0.08);
+      applyCamera();
+    }
+    if (loadCase && cladding) {
+      const { faces, cases, load } = cladding;
+      const size = boundsInfo.radius;
+      const [longest, tag] = [Math.max(0.7, Math.min(1.8, size * 0.055)), size * (isMobile ? 0.034 : 0.026)];
+      const step = Math.max(0.9, size * (loadCase === 'all' ? 0.13 : 0.095));
+      const views = loadCase === 'all' ? cases.slice(0, 4) : cases.filter((c) => c.id === loadCase);
+      const most = Math.max(1, ...views.flatMap((c) => faces.map((f) => Math.abs(load(c, f).value))));
+      const up = new THREE.Vector3(0, 1, 0);
+      views.forEach((view, layer) => {
+        // Raised off the steel straight up, so that the skins of neighbouring slopes still meet
+        const lift = 0.45 + layer * (longest + 0.25);
+        const place = (p: V3) => new THREE.Vector3(p[0], p[2] + lift, p[1]);
+        faces.forEach((f, k) => {
+          const l = load(view, f);
+          if (Math.abs(l.value) < 0.05) return;
+          const color = LOAD_COLOR[l.kind];
+          const corners = f.pieces.flatMap((p) => p.slice(2).flatMap((_, i) => [p[0], p[i + 1], p[i + 2]].map(place)));
+          const skin = new THREE.BufferGeometry().setFromPoints(corners);
+          const sheet = new THREE.Mesh(skin, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false }));
+          sheet.renderOrder = 2 + layer;
+          loads.add(sheet, new THREE.LineSegments(new THREE.EdgesGeometry(skin), new THREE.LineBasicMaterial({ color })));
+
+          const len = longest * Math.max(0.3, Math.abs(l.value) / most);
+          const dir = new THREE.Vector3(l.dir[0], l.dir[2], l.dir[1]);
+          const pushes = l.kind !== 'lift';
+          const turn = new THREE.Quaternion().setFromUnitVectors(up, dir);
+          const heads = arrowPoints(f, step).map(place).map((p) => ({ tail: pushes ? p.clone().addScaledVector(dir, -len) : p, tip: pushes ? p : p.clone().addScaledVector(dir, len) }));
+          const head = Math.min(0.3, len * 0.4);
+          loads.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(heads.flatMap((h) => [h.tail, h.tip])), new THREE.LineBasicMaterial({ color })));
+          const cones = new THREE.InstancedMesh(new THREE.ConeGeometry(head * 0.32, head, 10), new THREE.MeshBasicMaterial({ color }), heads.length);
+          heads.forEach((h, i) => cones.setMatrixAt(i, new THREE.Matrix4().compose(h.tip.clone().addScaledVector(dir, -head / 2), turn, new THREE.Vector3(1, 1, 1))));
+          loads.add(cones);
+
+          // One value is enough where the whole roof carries the same
+          const same = faces.every((g) => Math.abs(load(view, g).value - l.value) < 0.05);
+          if (same && k !== 0) return;
+          const text = valueTag(`${loadCase === 'all' ? `${{ dead: 'DL', live: 'Lr', press: 'W+', lift: 'W−' }[l.kind]} ` : ''}${Math.abs(l.value).toFixed(Math.abs(l.value) < 10 ? 1 : 0)} kg/m²`, color, tag);
+          text.position.copy(place(f.label)).y += len * 0.6;
+          loads.add(text);
+        });
+      });
+    }
+    redrawRef.current();
+  }, [loadCase, cladding, boundsInfo, isMobile]);
+
+  // Picking a member only changes its colours; the model is not built again
+  useEffect(() => {
+    const old = pickedRef.current;
+    pickedRef.current = selectedId;
+    [old, selectedId].forEach((id) => {
+      if (id) paintRef.current.get(id)?.forEach(({ part, look }) => (part.material = look(id === selectedId)));
+    });
+    redrawRef.current();
+  }, [selectedId]);
 
   return (
     <div className="viewport-stage">
@@ -720,6 +899,15 @@ export default function Viewport3D({
         >
           <IconDeflection /> {tr('แอ่นตัว', 'SLS')}
         </button>
+        <button
+          type="button"
+          className={`btn-sm ${loadCase ? 'active' : ''}`}
+          aria-pressed={!!loadCase}
+          title={tr('แสดงแรงกระทำบนผิวหลังคา', 'Show the loads on the roof')}
+          onClick={() => setLoadCase((v) => (v ? null : 'all'))}
+        >
+          <IconLoads /> {tr('แรง', 'Loads')}
+        </button>
         {!isMobile && (
           <button
             type="button"
@@ -730,6 +918,20 @@ export default function Viewport3D({
           </button>
         )}
       </div>
+
+      {loadCase && cladding && (
+        <div className="viewport-loads">
+          <select aria-label={tr('กรณีน้ำหนักที่แสดง', 'Load case shown')} value={cladding.cases.some((c) => c.id === loadCase) ? loadCase : 'all'} onChange={(e) => setLoadCase(e.target.value)}>
+            <option value="all">{tr('ทุกแรงหลัก ซ้อนเป็นชั้น', 'All basic loads, in layers')}</option>
+            {cladding.cases.map((c) => <option key={c.id} value={c.id}>{tr(c.th, c.en)}</option>)}
+          </select>
+          <div>
+            {(Object.keys(LOAD_NAME) as LoadKind[]).map((k) => (
+              <span key={k}><i style={{ background: LOAD_COLOR[k] }} /> {tr(...LOAD_NAME[k])}</span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {colorMode === 'dc' && (
         <div className="viewport-legend">

@@ -206,6 +206,8 @@ export const IconWireframe = drawn(<path d={`${CUBE}M72 144l368 216M440 144 72 3
 export const IconRoof = drawn(<path d="M24 272 256 80l232 192M96 216v232M416 216v232M96 320h320M256 80v240" />);
 export const IconTruss = drawn(<path d="M32 384 256 128l224 256zM256 128v256M144 256l112 128 112-128" />);
 export const IconSection = drawn(<path d="M96 64h320v72H288v240h128v72H96v-72h128V136H96z" />);
+/** Two chords with a braced bay between them */
+export const IconBracing = drawn(<path d="M96 80v352M416 80v352M96 112l320 288M416 112L96 400" />);
 export const IconPurlin = drawn(<path d="M368 160V80H144v352h224v-80" />);
 export const IconSupport = drawn(
   <>
@@ -228,9 +230,21 @@ export const IconWeight = drawn(
     <circle cx="256" cy="112" r="64" />
   </>
 );
+export const IconSketch = drawn(<path d="M64 448V160h224v96h160v192zM40 136h48v48H40zM264 136h48v48h-48zM424 232h48v48h-48z" />);
+export const IconMaterial = drawn(<path d="M80 80h352v56H288v240h144v56H80v-56h144V136H80z" />);
+export const IconSheets = drawn(<path d="M32 96h448v320H32zM352 96v320M352 336h128M80 336l96-160 112 160zM80 376h208" />);
+export const IconDrawBody = drawn(<path d="M80 128h352v256H80zM56 104h48v48H56zM408 360h48v48h-48z" />);
+export const IconDrawWing = drawn(<path d="M64 64h192v384H64zM256 256h192v192H256" />);
+export const IconPorch = drawn(<path d="M32 144h448M144 144v192h224V144M144 336l112-112 112 112" />);
+export const IconSlope = drawn(<path d="M48 400h416L48 176zM336 112l96 48-64 88" />);
+export const IconGable = drawn(<path d="M64 432V224L256 80l192 144v208z" />);
+export const IconAddColumn = drawn(<path d="M80 80h160v160H80zM352 288v160M272 368h160" />);
+export const IconAddBeam = drawn(<path d="M48 112v160M48 192h288M336 112v160M400 304v160M320 384h160" />);
+export const IconAddPost = drawn(<path d="M32 208 192 96l160 112zM192 96v112M400 288v160M320 368h160" />);
+export const IconSketchUp = drawn(<path d="M72 192 256 96l184 96v160L256 448 72 352zM72 192l184 96 184-96M256 288v160M164 144l184 96" />);
 export const IconBars = drawn(<path d="M48 112h416v64H48zM48 224h416v64H48zM48 336h416v64H48z" />);
 
-/** Plan views of the six roof shapes: outline, ridges, hips and valleys */
+/** Plan views of the roof shapes: outline, ridges, hips and valleys */
 export const ROOF_SHAPE_ICON: Record<RoofType, IconComponent> = {
   gable: drawn(<path d="M48 112h416v256H48zM48 240h416" />),
   hip: drawn(<path d="M48 112h416v256H48zM176 240h160M48 112l128 128L48 368M464 112 336 240l128 128" />),
@@ -240,6 +254,7 @@ export const ROOF_SHAPE_ICON: Record<RoofType, IconComponent> = {
   ),
   L: drawn(<path d="M48 64h416v192H240v192H48zM464 160H144v288M48 64l192 192" />),
   T: drawn(<path d="M48 64h416v176H344v208H168V240H48zM48 152h416M256 152v296M168 240l88-88 88 88" />),
+  free: drawn(<path d="M48 96h176v136h96V96h144v320H48zM30 78h36v36H30zM446 78h36v36h-36zM446 398h36v36h-36zM30 398h36v36H30zM206 214h36v36h-36z" />),
 };
 
 /** Elevations of the eight truss types, with the web layout that buildTrussModel generates */

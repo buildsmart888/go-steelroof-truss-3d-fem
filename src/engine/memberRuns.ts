@@ -1,5 +1,6 @@
-import type { RoofAnalysisResult, RoofElementResult, SteelSection, TrussAnalysisResult, TrussMemberResult, TrussModel } from '../types/steel';
+import type { RoofAnalysisResult, RoofElementResult, SecondaryResult, SteelSection, SystemResult, TrussAnalysisResult, TrussMemberGroup, TrussMemberResult, TrussModel } from '../types/steel';
 import type { RoofModel } from './roofGeometry';
+import { subGroup } from './secondaryTruss';
 
 /** One finite element of a member */
 export interface Bar {
@@ -73,7 +74,7 @@ export function roofRuns(model: RoofModel, result: RoofAnalysisResult): Run<Roof
   const columns = new Set(model.supports.map((s) => s.nodeId));
   const kings = new Set(model.elems.filter((e) => e.group === 'king').flatMap((e) => [e.n1, e.n2]));
   // Eave beams are joined over columns, ridges over king posts, purlins over rafters
-  return straightRuns(result.elemResults, model.nodes, (n, g) => (g === 'eave' ? columns.has(n) : g === 'ridge' ? kings.has(n) : g === 'purlin'));
+  return straightRuns(result.elemResults, model.nodes, (n, g) => (g === 'eave' ? columns.has(n) : g === 'ridge' || g === 'bridge' ? kings.has(n) : g === 'purlin'));
 }
 
 /** Members of one truss; chords are spliced at panel points */
@@ -81,3 +82,18 @@ export function trussRuns(model: TrussModel, result: TrussAnalysisResult): Run<T
   const pts = model.nodes.map((n) => ({ x: n.x, y: 0, z: n.z }));
   return straightRuns(result.memberResults, pts, (_, g) => g === 'tc' || g === 'bc');
 }
+
+/** Members of one secondary truss, in their own groups */
+export function secondaryRuns({ model, lines }: SecondaryResult): Run[] {
+  return trussRuns(model, lines[0].result).map((r) => {
+    const own = <T extends Bar>(b: T) => ({ ...b, group: subGroup(b.group as TrussMemberGroup) });
+    return { ...r, bar: own(r.bar), bars: r.bars.map(own) };
+  });
+}
+
+/** Purlins and bracing: each length with the number of pieces; purlins are joined over the trusses they lie on */
+export const systemRuns = ({ items }: SystemResult): Array<{ run: Run; copies: number }> =>
+  items.flatMap(({ group, sec, parts }) => parts.map(({ L, count }) => {
+    const bar: Bar = { id: group, n1: 0, n2: 1, L, group, sec };
+    return { run: { bar, bars: [bar], nodes: [0, 1], stations: [0, L], joints: [true, true] }, copies: count };
+  }));

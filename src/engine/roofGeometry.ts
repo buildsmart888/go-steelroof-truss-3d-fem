@@ -1,5 +1,9 @@
 import type { ModelIssue, Node3D, RoofElement, RoofInputs, RoofMemberGroup, Support3D } from '../types/steel';
 import { applyMemberOverrides, memberKey } from './memberKey';
+import { addRafterBeams } from './roofBridge';
+import { bareColumns, shapeFloor } from './roofFloor';
+import { layoutFree } from './roofFree';
+import { gridBeams, gridColumns } from './roofGrid';
 import { COLUMN_SNAP, importedColumnIssues, placeImportedColumns, resolveSupportType, supportKey } from './roofSupports';
 
 export interface RoofModel {
@@ -8,12 +12,14 @@ export interface RoofModel {
   elems: RoofElement[];
   supports: Support3D[];
   issues?: ModelIssue[];
+  /** Columns that no beam reaches; they are on the plan but not in the frame */
+  idle?: Array<{ x: number; y: number; label?: string }>;
 }
 
-type P3 = [number, number, number];
+export type P3 = [number, number, number];
 
 /** A straight physical member before it is cut into finite elements at every joint. */
-interface MemberLine {
+export interface MemberLine {
   group: RoofMemberGroup;
   a: P3;
   b: P3;
@@ -28,10 +34,16 @@ interface MemberLine {
 
 const EPS = 1e-6;
 /** Joints closer than this become one node (m) */
-const MERGE = 0.045;
+export const MERGE = 0.045;
+
+export interface RoofLayout {
+  lines: MemberLine[];
+  supports: Omit<Support3D, 'id' | 'nodeId' | 'z'>[];
+  issues: ModelIssue[];
+}
 
 const CODE: Record<RoofMemberGroup, string> = {
-  eave: 'AB', rafter: 'RF', king: 'KP', ridge: 'RG', hip: 'HR', valley: 'VR', purlin: 'PR', strut: 'ST',
+  eave: 'AB', rafter: 'RF', king: 'KP', ridge: 'RG', bridge: 'RB', hip: 'HR', valley: 'VR', purlin: 'PR', strut: 'ST',
 };
 
 /** Equal parts of `len` no longer than `max` */
@@ -67,11 +79,7 @@ const strip = (vals: number[], i: number) =>
  * and the height is z = s·tan(slope). The main body is laid out in (u, v): u across the ridge, v along it.
  * A hip, manila, L or T roof runs its ridge along the longer side, so W may be larger or smaller than L.
  */
-function layoutRoof(inp: RoofInputs): {
-  lines: MemberLine[];
-  supports: Omit<Support3D, 'id' | 'nodeId' | 'z'>[];
-  issues: ModelIssue[];
-} {
+function layoutRoof(inp: RoofInputs): RoofLayout {
   const { W, L, roofType } = inp;
   const lines: MemberLine[] = [];
   const issues: ModelIssue[] = [];
@@ -540,12 +548,20 @@ function crossing(p: MemberLine, q: MemberLine, tol: number): [number, number] |
 }
 
 /**
- * Build the parametric 3D steel roof model (lean-to, gable, hip, manila, L and T).
+ * Build the parametric 3D steel roof model (lean-to, gable, hip, manila, L, T, or a free outline).
  * Members are laid out as straight lines first and then cut at every point where two of them meet,
  * so no rafter, valley, strut or king post can cross another member without a shared joint.
  */
 export function buildRoofModel(inp: RoofInputs): RoofModel {
-  const { lines, supports: columns, issues } = layoutRoof(inp);
+  const own = inp.gridBeams && !inp.customSupports?.length ? { ...inp, customSupports: gridColumns(inp) } : inp;
+  const laid = own.roofType === 'free' ? layoutFree(own) : layoutRoof(own);
+  const { supports: placed, issues } = laid;
+  // Ready-made shapes keep the frame they always had until a grid or an edit asks for more
+  const merge = Boolean(inp.gridBeams) || own.roofType === 'free';
+  const frame = shapeFloor(inp, inp.gridBeams ? [...laid.lines, ...gridBeams(inp, laid)] : laid.lines, placed, { merge, last: false }, issues);
+  const lines = shapeFloor(inp, addRafterBeams(inp, frame), placed, { merge: false, last: true }, issues);
+  const idle = inp.floorEdits ? bareColumns(lines, placed) : [];
+  const columns = placed.filter((c) => !idle.includes(c));
   const nodes: Node3D[] = [];
   const cells = new Map<string, number[]>();
   const cell = (v: number) => Math.floor(v / 0.1);
@@ -643,7 +659,7 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
   elems.forEach((e) => {
     e.key = memberKey(e, nodes);
   });
-  return { inp, nodes, elems, supports, issues };
+  return { inp, nodes, elems, supports, issues, ...(idle.length && { idle: idle.map((c) => ({ x: c.srcX ?? c.x, y: c.srcY ?? c.y, label: c.label })) }) };
 }
 
 /**
@@ -653,7 +669,7 @@ export function buildRoofModel(inp: RoofInputs): RoofModel {
 function setBeamSpans(nodes: Node3D[], elems: RoofElement[], supports: Support3D[]) {
   const held = new Set(supports.map((s) => s.nodeId));
   const kings = new Set(elems.filter((e) => e.group === 'king').flatMap((e) => [e.n1, e.n2]));
-  const beams = elems.filter((e) => (e.group === 'eave' || e.group === 'ridge') && !e.isOverhang);
+  const beams = elems.filter((e) => (e.group === 'eave' || e.group === 'ridge' || e.group === 'bridge') && !e.isOverhang);
   const byNode = new Map<number, RoofElement[]>();
   beams.forEach((e) => [e.n1, e.n2].forEach((n) => byNode.set(n, [...(byNode.get(n) ?? []), e])));
   const done = new Set<RoofElement>();

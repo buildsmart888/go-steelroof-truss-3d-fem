@@ -15,7 +15,9 @@
     "@fontsource/sarabun": "5.3.1",
     "@supabase/supabase-js": "^2.49.0",
     "@types/katex": "^0.16.8",
+    "exceljs": "^4.4.0",
     "katex": "0.19.4",
+    "openskp": "^1.11.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.172.0"

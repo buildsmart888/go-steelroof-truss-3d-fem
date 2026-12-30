@@ -1,28 +1,36 @@
-import type { RoofAnalysisResult, RoofMemberGroup, SteelSection, TrussAnalysisResult, TrussMemberGroup, TrussModel } from '../types/steel';
+import type { RoofAnalysisResult, SteelSection, TrussAnalysisResult, TrussModel } from '../types/steel';
 import { APP_VERSION } from '../version';
 import type { RoofModel } from './fem3dSolver';
-import { GROUP_COLOR } from './figures';
 import { ifcGuid, stepText } from './ifcGuid';
-import { roofRuns, trussRuns, type Run } from './memberRuns';
-import { barAxes, sectionOutline, type V3 } from './sectionOutline';
+import { sectionOutline, type V3 } from './sectionOutline';
 import { STEEL_GRADES } from './sections';
+import { GROUP_INFO, placePiece, roofPieces, trussPieces, type SteelGroup, type SteelPiece } from './steelPieces';
 
 export const STEEL_DENSITY = 7850; // kg/m³
 
-type Group = RoofMemberGroup | TrussMemberGroup;
-const KIND: Record<Group, { entity: 'IFCBEAM' | 'IFCMEMBER'; type: string; name: string; color: string }> = {
-  eave: { entity: 'IFCBEAM', type: 'BEAM', name: 'อะเส', color: GROUP_COLOR.eave },
-  ridge: { entity: 'IFCBEAM', type: 'BEAM', name: 'อกไก่', color: GROUP_COLOR.ridge },
-  rafter: { entity: 'IFCMEMBER', type: 'RAFTER', name: 'จันทัน', color: GROUP_COLOR.rafter },
-  hip: { entity: 'IFCMEMBER', type: 'RAFTER', name: 'ตะเฆ้สัน', color: GROUP_COLOR.hip },
-  valley: { entity: 'IFCMEMBER', type: 'RAFTER', name: 'ตะเฆ้ราง', color: GROUP_COLOR.valley },
-  purlin: { entity: 'IFCMEMBER', type: 'PURLIN', name: 'แป', color: GROUP_COLOR.purlin },
-  king: { entity: 'IFCMEMBER', type: 'POST', name: 'ดั้ง', color: GROUP_COLOR.king },
-  strut: { entity: 'IFCMEMBER', type: 'STRUT', name: 'ค้ำยัน', color: GROUP_COLOR.strut },
-  tc: { entity: 'IFCMEMBER', type: 'CHORD', name: 'คอร์ดบน', color: '#e11d48' },
-  bc: { entity: 'IFCMEMBER', type: 'CHORD', name: 'คอร์ดล่าง', color: '#2563eb' },
-  vt: { entity: 'IFCMEMBER', type: 'POST', name: 'ท่อนตั้ง', color: '#059669' },
-  dg: { entity: 'IFCMEMBER', type: 'BRACE', name: 'ท่อนทแยง', color: '#d97706' },
+const KIND: Record<SteelGroup, { entity: 'IFCBEAM' | 'IFCMEMBER'; type: string }> = {
+  eave: { entity: 'IFCBEAM', type: 'BEAM' },
+  ridge: { entity: 'IFCBEAM', type: 'BEAM' },
+  bridge: { entity: 'IFCBEAM', type: 'BEAM' },
+  rafter: { entity: 'IFCMEMBER', type: 'RAFTER' },
+  hip: { entity: 'IFCMEMBER', type: 'RAFTER' },
+  valley: { entity: 'IFCMEMBER', type: 'RAFTER' },
+  purlin: { entity: 'IFCMEMBER', type: 'PURLIN' },
+  king: { entity: 'IFCMEMBER', type: 'POST' },
+  strut: { entity: 'IFCMEMBER', type: 'STRUT' },
+  tc: { entity: 'IFCMEMBER', type: 'CHORD' },
+  bc: { entity: 'IFCMEMBER', type: 'CHORD' },
+  vt: { entity: 'IFCMEMBER', type: 'POST' },
+  dg: { entity: 'IFCMEMBER', type: 'BRACE' },
+  stc: { entity: 'IFCMEMBER', type: 'CHORD' },
+  sbc: { entity: 'IFCMEMBER', type: 'CHORD' },
+  svt: { entity: 'IFCMEMBER', type: 'POST' },
+  sdg: { entity: 'IFCMEMBER', type: 'BRACE' },
+  sag: { entity: 'IFCMEMBER', type: 'BRACE' },
+  xb: { entity: 'IFCMEMBER', type: 'BRACE' },
+  xv: { entity: 'IFCMEMBER', type: 'BRACE' },
+  bst: { entity: 'IFCMEMBER', type: 'STRUT' },
+  btie: { entity: 'IFCMEMBER', type: 'STRUT' },
 };
 
 /** STEP real: always with a decimal point */
@@ -143,7 +151,7 @@ export function generateSteelIFC4(params: {
         ids = [add(`IFCRECTANGLEHOLLOWPROFILEDEF(${head(mid)},${real(b)},${real(d)},${real(t)},${rad(r)},${r > 1e-5 ? real(r + t) : '$'})`)];
         break;
       case 'PIPE':
-        ids = [add(`IFCCIRCLEHOLLOWPROFILEDEF(${head(mid)},${real(d / 2)},${real(t)})`)];
+        ids = [t >= d / 2 - 1e-6 ? add(`IFCCIRCLEPROFILEDEF(${head(mid)},${real(d / 2)})`) : add(`IFCCIRCLEHOLLOWPROFILEDEF(${head(mid)},${real(d / 2)},${real(t)})`)];
         break;
       case 'H':
         ids = [add(`IFCISHAPEPROFILEDEF(${head(mid)},${real(b)},${real(d)},${real((sec.tw ?? sec.t) / 1000)},${real((sec.tf ?? sec.t) / 1000)},${rad(r)},$,$)`)];
@@ -173,8 +181,8 @@ export function generateSteelIFC4(params: {
     return ids;
   };
 
-  const styleOf = (group: Group) => {
-    const { color, name } = KIND[group];
+  const styleOf = (group: SteelGroup) => {
+    const { color, th: name } = GROUP_INFO[group];
     const rgb = [1, 3, 5].map((i) => real(parseInt(color.slice(i, i + 2), 16) / 255, 4));
     return once(`IFCSURFACESTYLE(${str(name)},.BOTH.,(#${once(`IFCSURFACESTYLERENDERING(#${once(`IFCCOLOURRGB($,${rgb.join(',')})`)},0.,$,$,$,$,$,$,.NOTDEFINED.)`)}))`);
   };
@@ -184,32 +192,15 @@ export function generateSteelIFC4(params: {
   const pset = (key: string, elem: number, name: string, props: string[]) =>
     add(`IFCRELDEFINESBYPROPERTIES(${guid(`${key}|rel|${name}`)},#${oh},$,$,(#${elem}),#${add(`IFCPROPERTYSET(${guid(`${key}|${name}`)},#${oh},'${name}',$,(${props.join(',')}))`)})`);
 
-  interface Piece {
-    /** Key that stays the same between exports, made from the position */
-    key: string;
-    mark: string;
-    group: Group;
-    sec: SteelSection;
-    from: V3;
-    to: V3;
-    up?: V3;
-    open?: V3;
-    lift?: number;
-    dc: number;
-    pass: boolean;
-    combo: string;
-  }
-  const emit = (p: Piece): number | undefined => {
-    const L = Math.hypot(p.to[0] - p.from[0], p.to[1] - p.from[1], p.to[2] - p.from[2]);
-    if (L < 0.02) return undefined;
-    const { x, y, z, flip } = barAxes(p.from, p.to, p.up ?? [0, 0, 1], p.open);
-    const start = (flip ? p.to : p.from).map((v, i) => v + y[i] * (p.lift ?? 0)) as V3;
+  const emit = (p: SteelPiece): number => {
+    const { L } = p;
+    const { x, z, start } = placePiece(p);
     const place = add(`IFCLOCALPLACEMENT(#${storeyPl},#${add(`IFCAXIS2PLACEMENT3D(#${point(start)},#${dir(z)},#${dir(x)})`)})`);
     const solids = profileOf(p.sec).map((prof) => add(`IFCEXTRUDEDAREASOLID(#${prof},$,#${zAxis},${real(L)})`));
     solids.forEach((s) => add(`IFCSTYLEDITEM(#${s},(#${styleOf(p.group)}),$)`));
     const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${add(`IFCSHAPEREPRESENTATION(#${body},'Body','SweptSolid',(${solids.map((s) => `#${s}`).join(',')}))`)}))`);
     const kind = KIND[p.group];
-    const elem = add(`${kind.entity}(${guid(p.key)},#${oh},${label(`${kind.name} ${p.mark}`)},${label(p.sec.name)},${label(p.sec.id)},#${place},#${shape},${label(p.mark)},.${kind.type}.)`);
+    const elem = add(`${kind.entity}(${guid(p.key)},#${oh},${label(`${GROUP_INFO[p.group].th} ${p.mark}`)},${label(p.sec.name)},${label(p.sec.id)},#${place},#${shape},${label(p.mark)},.${kind.type}.)`);
 
     const gradeId = p.sec.FyOvr ? `G${Math.round((p.sec.FyOvr * 0.0980665) / 10) * 10}` : STEEL_GRADES[inp!.steelGrade].name;
     materials.set(gradeId, [...(materials.get(gradeId) ?? []), elem]);
@@ -232,44 +223,23 @@ export function generateSteelIFC4(params: {
     return elem;
   };
 
-  /** Ends, worst ratio and position key of a whole member */
-  const whole = (run: Run, pt: (n: number) => V3) => {
-    const [from, to] = [pt(run.nodes[0]), pt(run.nodes[run.nodes.length - 1])];
-    const key = `${run.bar.group}@${from.map((v, i) => Math.round(((v + to[i]) / 2) * 100)).join(',')}`;
-    return { from, to, key, mark: run.bar.id, sec: run.bar.sec };
-  };
   const placed: number[] = [];
   if (mode === 'roof' && roofModel && roofResult) {
-    const { nodes } = roofModel;
-    const rafterD = (roofResult.elemResults.find((e) => e.group === 'rafter')?.sec.d ?? 0) / 1000;
-    roofRuns(roofModel, roofResult).forEach((run) => {
-      const worst = run.bars.reduce((a, b) => (b.dc > a.dc ? b : a));
-      const n = run.bar.group === 'purlin' ? run.bar.roofNormal : undefined;
-      const id = emit({
-        ...whole(run, (i) => [nodes[i].x, nodes[i].y, nodes[i].z]), group: run.bar.group,
-        dc: worst.dc, combo: worst.govCombo.name, pass: run.bars.every((b) => b.pass),
-        // Purlins lie on the rafters and open up the slope
-        ...(n && { up: n, open: [-n[0], -n[1], 0] as V3, lift: (rafterD + run.bar.sec.d / 1000) / 2 }),
-      });
-      if (id) placed.push(id);
-    });
+    roofPieces(roofModel, roofResult).forEach((p) => placed.push(emit(p)));
   } else if (mode === 'truss' && trussModel && trussResult) {
-    const { nodes } = trussModel;
-    const runs = trussRuns(trussModel, trussResult);
-    for (let bay = 0; bay < trussModel.inp.nBays; bay++) {
-      const y = bay * trussModel.inp.spacing;
-      const parts = runs.flatMap((run) => {
-        const worst = run.bars.reduce((a, b) => (b.dc > a.dc ? b : a));
-        const w = whole(run, (i) => [nodes[i].x, y, nodes[i].z]);
-        const id = emit({ ...w, key: `T${bay + 1}|${w.key}`, mark: `T${bay + 1}-${w.mark}`, group: run.bar.group, dc: worst.dc, combo: worst.govCombo.name, pass: run.bars.every((b) => b.pass) });
-        return id ? [id] : [];
-      });
-      if (!parts.length) continue;
+    const pieces = trussPieces(trussModel, trussResult);
+    const assemble = (key: string, mark: string, name: string, type: string, own: SteelPiece[]) => {
+      const parts = own.map(emit);
+      if (!parts.length) return;
       const at = add(`IFCLOCALPLACEMENT(#${storeyPl},#${once(`IFCAXIS2PLACEMENT3D(#${point([0, 0, 0])},$,$)`)})`);
-      const truss = add(`IFCELEMENTASSEMBLY(${guid(`truss${bay + 1}`)},#${oh},${label(`โครงถัก T${bay + 1}`)},$,${label(trussModel.inp.type)},#${at},$,'T${bay + 1}',.FACTORY.,.TRUSS.)`);
-      aggregate(`truss${bay + 1}`, truss, parts);
+      const truss = add(`IFCELEMENTASSEMBLY(${guid(key)},#${oh},${label(name)},$,${label(type)},#${at},$,${label(mark)},.FACTORY.,.TRUSS.)`);
+      aggregate(key, truss, parts);
       placed.push(truss);
-    }
+    };
+    for (let k = 1; k <= trussModel.inp.nBays; k++) assemble(`truss${k}`, `T${k}`, `โครงถัก T${k}`, trussModel.inp.type, pieces.filter((p) => p.truss === k));
+    [...new Set(pieces.flatMap((p) => p.secondary ?? []))].forEach((n) =>
+      assemble(`secondary${n}`, n, `โครงถักรอง ${n}`, trussModel.inp.secondary!.type, pieces.filter((p) => p.secondary === n)));
+    pieces.filter((p) => !p.truss && !p.secondary).forEach((p) => placed.push(emit(p)));
   }
 
   materials.forEach((elems, name) => {

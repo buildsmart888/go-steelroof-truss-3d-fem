@@ -2,12 +2,15 @@ import type { RoofMemberGroup, TrussModel } from '../types/steel';
 import type { BaseDesign } from './baseConnection';
 import { esc } from './html';
 import { forcesAt, type DiagramPoint } from './memberLines';
+import { slopeText } from './roofPlanes';
 import type { RoofModel } from './roofGeometry';
+import { hasSecondary, secondaryName, secondaryPanels } from './secondaryTruss';
+import { systemBars } from './trussSystem';
 
 /** Line drawings as SVG text, shared by the calculation book and the 2D view. */
 
 export const GROUP_COLOR: Record<RoofMemberGroup, string> = {
-  eave: '#2563eb', rafter: '#059669', king: '#d97706', ridge: '#7c3aed', hip: '#e11d48', valley: '#0891b2', purlin: '#94a3b8', strut: '#9333ea',
+  eave: '#2563eb', rafter: '#059669', king: '#d97706', ridge: '#7c3aed', bridge: '#f472b6', hip: '#e11d48', valley: '#0891b2', purlin: '#94a3b8', strut: '#9333ea',
 };
 export type ForceKey = 'N' | 'V' | 'M';
 export const FORCE_COLOR: Record<ForceKey, string> = { N: '#7c3aed', V: '#0369a1', M: '#be123c' };
@@ -25,11 +28,11 @@ export interface Ink {
 }
 export const PAPER_INK: Ink = { line: '#64748b', text: '#0f172a', paper: '#ffffff' };
 
-const label = (x: number, y: number, s: string, ink: Ink, size = 9, o: { anchor?: string; rot?: boolean; bold?: boolean; color?: string; halo?: boolean } = {}) =>
+export const label = (x: number, y: number, s: string, ink: Ink, size = 9, o: { anchor?: string; rot?: boolean; turn?: number; bold?: boolean; color?: string; halo?: boolean } = {}) =>
   `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${o.anchor ?? 'middle'}" font-size="${size}" fill="${o.color ?? ink.text}"${o.bold ? ' font-weight="700"' : ''}${
-    o.halo ? ` stroke="${ink.paper}" stroke-width="2.6" paint-order="stroke"` : ''}${o.rot ? ` transform="rotate(-90 ${f1(x)} ${f1(y)})"` : ''}>${esc(s)}</text>`;
+    o.halo ? ` stroke="${ink.paper}" stroke-width="2.6" paint-order="stroke"` : ''}${o.rot || o.turn ? ` transform="rotate(${o.rot ? -90 : f1(o.turn!)} ${f1(x)} ${f1(y)})"` : ''}>${esc(s)}</text>`;
 
-const seg = (x1: number, y1: number, x2: number, y2: number, color: string, w = 1, dash = '') =>
+export const seg = (x1: number, y1: number, x2: number, y2: number, color: string, w = 1, dash = '') =>
   `<line x1="${f1(x1)}" y1="${f1(y1)}" x2="${f1(x2)}" y2="${f1(y2)}" stroke="${color}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 
 /** Chain of dimensions along one axis. `at` lists model positions, `to` turns them into drawing units. */
@@ -123,7 +126,8 @@ export function roofFrameLines({ nodes, elems }: RoofModel): number[] {
   return distinct(elems.filter((e) => e.group === 'rafter' && Math.abs(nodes[e.n1].y - nodes[e.n2].y) < 0.01).map((e) => nodes[e.n1].y));
 }
 export function middleFrame(model: RoofModel): number {
-  const half = model.inp.L / 2;
+  const ys = model.supports.map((s) => s.y);
+  const half = model.inp.roofType === 'free' ? (Math.min(...ys) + Math.max(...ys)) / 2 : model.inp.L / 2;
   return roofFrameLines(model).reduce((a, v) => (Math.abs(v - half) < Math.abs(a - half) ? v : a), Infinity);
 }
 
@@ -161,7 +165,7 @@ export function roofSectionFigure(model: RoofModel, title: string, W = 660, H = 
   s += dimChain('x', distinct([b.x0, ...cols, b.x1]), X, yd, PAPER_INK) + dimChain('x', [b.x0, b.x1], X, yd + 18, PAPER_INK);
   s += dimChain('y', [eave, b.y1], Y, X(b.x0) - 16, PAPER_INK);
   const ridge = cut.flatMap((i) => [nodes[elems[i].n1], nodes[elems[i].n2]]).reduce((a, n) => (n.z > a.z ? n : a), nodes[0]);
-  s += label(X((ridge.x + b.x1) / 2) + 8, Y((ridge.z + b.y0) / 2) - 10, `${inp.slopeDeg}°`, PAPER_INK, 10.5, { bold: true, halo: true, anchor: 'start' });
+  s += label(X((ridge.x + b.x1) / 2) + 8, Y((ridge.z + b.y0) / 2) - 10, `${slopeText(inp)}°`, PAPER_INK, 10.5, { bold: true, halo: true, anchor: 'start' });
   return svg(W, H, s, title);
 }
 
@@ -180,6 +184,10 @@ export function trussFigure(model: TrussModel, title: string, W = 660, H = 260):
     if (members.length <= 70) s += label((X(p.x) + X(q.x)) / 2, (Y(p.z) + Y(q.z)) / 2 + 2.5, m.id, PAPER_INK, 7.5, { halo: true });
   });
   nodes.forEach((n) => (s += `<circle cx="${f1(X(n.x))}" cy="${f1(Y(n.z))}" r="1.8" fill="#0f172a"/>`));
+  if (hasSecondary(inp)) secondaryPanels(inp.panels, inp.secondary.every).forEach((i, k) => {
+    const [x, y] = [X(nodes[model.topIds[i]].x), Y(nodes[model.topIds[i]].z)];
+    s += `<rect x="${f1(x - 3.5)}" y="${f1(y - 3.5)}" width="7" height="7" fill="#9333ea"/>` + label(x, y - 8, secondaryName(k), PAPER_INK, 7.5, { bold: true, halo: true, color: '#9333ea' });
+  });
   [model.supLeftId, model.supRightId].forEach((id, i) => {
     const [x, y] = [X(nodes[id].x), Y(nodes[id].z)];
     s += `<path d="M${f1(x)} ${f1(y + 3)}l-7 11h14z" fill="none" stroke="#0f172a" stroke-width="1.3"/>`;
@@ -189,6 +197,34 @@ export function trussFigure(model: TrussModel, title: string, W = 660, H = 260):
   const yd = Y(b.y0) + 32;
   s += dimChain('x', distinct([b.x0, ...panel, b.x1]), X, yd, PAPER_INK, 8) + dimChain('x', [0, inp.span], X, yd + 18, PAPER_INK);
   s += dimChain('y', [b.y0, b.y1], Y, X(b.x0) - 18, PAPER_INK);
+  return svg(W, H, s, title);
+}
+
+const PLAN_COLOR: Record<string, string> = { purlin: '#94a3b8', rafter: '#059669', sag: '#475569', xb: '#ea580c', bst: '#0f766e' };
+
+/** Plan of the main trusses with everything that stands between them */
+export function trussPlanFigure(model: TrussModel, title: string, W = 660, H = 320): string {
+  const { nodes, inp } = model;
+  const len = (inp.nBays - 1) * inp.spacing;
+  const b = bounds(nodes.map((n) => n.x), [0, len]);
+  const { X, Y } = fit(b, W, H, { l: 60, r: 40, t: 22, b: 62 });
+  let s = '';
+  const drawn = new Set<string>();
+  const bars = systemBars(model).filter((p) => PLAN_COLOR[p.group]);
+  bars.forEach((p) => {
+    const line = seg(X(p.from[0]), Y(p.from[1]), X(p.to[0]), Y(p.to[1]), PLAN_COLOR[p.group], { xb: 1.8, bst: 2.2, rafter: 1.2 }[p.group as string] ?? 0.8);
+    if (!drawn.has(line)) s += line;
+    drawn.add(line);
+  });
+  for (let i = 0; i < inp.nBays; i++) s += seg(X(b.x0), Y(i * inp.spacing), X(b.x1), Y(i * inp.spacing), '#e11d48', 2.6) + label(X(b.x1) + 6, Y(i * inp.spacing) + 3, `T${i + 1}`, PAPER_INK, 8, { anchor: 'start', bold: true });
+  if (hasSecondary(inp)) secondaryPanels(inp.panels, inp.secondary.every).forEach((i, k) => {
+    const x = X(nodes[model.topIds[i]].x);
+    s += seg(x, Y(0), x, Y(len), '#9333ea', 2.2) + label(x, Y(len) - 6, secondaryName(k), PAPER_INK, 8, { bold: true, color: '#9333ea' });
+  });
+  const names: Array<[string, string]> = [['โครงหลัก', '#e11d48'], ...(hasSecondary(inp) ? [['โครงรอง', '#9333ea'] as [string, string]] : []),
+    ...([['purlin', 'แป'], ['sag', 'sag rod'], ['rafter', 'จันทัน'], ['xb', 'ค้ำยัน X'], ['bst', 'ท่อนค้ำ']] as const).filter(([g]) => bars.some((p) => p.group === g)).map(([g, n]): [string, string] => [n, PLAN_COLOR[g]])];
+  names.forEach(([n, c], i) => (s += seg(60 + i * 88, H - 8, 78 + i * 88, H - 8, c, 2.4) + label(82 + i * 88, H - 5, n, PAPER_INK, 8, { anchor: 'start' })));
+  s += dimChain('x', distinct([b.x0, 0, inp.span, b.x1]), X, Y(0) + 24, PAPER_INK, 8) + dimChain('y', Array.from({ length: inp.nBays }, (_, i) => i * inp.spacing), Y, X(b.x0) - 18, PAPER_INK, 8);
   return svg(W, H, s, title);
 }
 
