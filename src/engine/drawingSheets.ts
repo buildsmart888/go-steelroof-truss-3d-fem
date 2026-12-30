@@ -1,3 +1,6 @@
+import { PAD_MM, trussSupportDetails } from './supportDetail';
+import { supportWords, trussSupportFigure } from './supportFigure';
+import { chordPoints } from './truss2dSolver';
 import type { RoofAnalysisResult, SteelSection, TrussAnalysisResult, TrussModel } from '../types/steel';
 import { APP_VERSION } from '../version';
 import { designRoofBase, designTrussBase, roofMemberWelds, trussMemberWelds, type BaseDesign, type MemberWeld } from './baseConnection';
@@ -9,7 +12,7 @@ import { heldDirections } from './roofSupports';
 import { secondaryName } from './secondaryTruss';
 import { sectionOutline } from './sectionOutline';
 import { slopeOf } from './roofPlanes';
-import { isRod, STEEL_GRADES } from './sections';
+import { isRod, SEC_MAP, STEEL_GRADES } from './sections';
 import { GROUP_INFO, GROUP_ORDER, placePiece, roofPieces, sectionMarks, trussPieces, type SteelGroup, type SteelPiece } from './steelPieces';
 import { hasBracing, hasPurlins } from './trussSystem';
 
@@ -383,6 +386,33 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     );
     draft.push({ title: L('รายละเอียดหัวเสา หน้าตัด และรอยเชื่อม', 'Column head, sections and welds'), scale: L('ตามระบุ', 'As noted'), body: s + wt.svg });
   };
+  /** Both supports of the truss at a readable size, each with its own plate, rods, holes and weld */
+  const trussSupports = () => {
+    if (!truss) return;
+    const both = trussSupportDetails(truss.model, truss.result);
+    const post = truss.model.inp.edgeH > 0.1 ? SEC_MAP[truss.model.inp.sections.vt] : undefined;
+    let s = heading(AREA.x + 16, AREA.y + 26, L('รายละเอียดจุดรองรับโครงถัก', 'Truss support details'), L('ระยะเป็นเซนติเมตร ไม่เข้ามาตราส่วน', 'Dimensions in centimetres, not to scale'));
+    const [w, h] = [660 * 1.12, 300 * 1.12];
+    both.forEach((d, i) => {
+      const y = AREA.y + 40 + i * (h + 10);
+      s += trussSupportFigure(d, post, supportWords(d, L)).replace(/<svg class="fig" viewBox="([^"]+)" width="\d+" height="\d+"/, `<svg viewBox="$1" x="${AREA.x + 12}" y="${y}" width="${w}" height="${h}"`);
+      const g = d.inp;
+      s += table(AREA.x + w + 30, y + 40, [{ title: L('รายการ', 'Item'), w: 105 }, { title: d.slides ? L('แบบเลื่อนได้', 'Sliding') : L('แบบยึดหมุน', 'Pinned'), w: Math.min(230, AREA.w - w - 150) }], [
+        [L('แผ่นเหล็ก', 'Plate'), `${g.plateB} × ${d.plateN} cm × ${g.plateT} mm`],
+        [L('โบลต์สมอ', 'Anchor rods'), `${g.nBolts}-M${g.boltD} ${g.boltGrade}, ${g.hef} cm`],
+        [L('รูในแผ่น', 'Holes'), d.slides ? `SLOT ${d.hole.w} × ${d.hole.l} mm` : `Ø${d.hole.w} mm`],
+        [L('แผ่นรอง', 'Under plate'), d.slides ? `PTFE ${PAD_MM} mm + grout` : 'Non-shrink grout'],
+        [L('รอยเชื่อม', 'Weld'), `${g.weldLeg} mm E70XX`],
+        [L('แรงกด', 'Down'), `${Math.round(d.design.maxN.value).toLocaleString('en-US')} kgf`],
+        [L('แรงยก', 'Uplift'), `${Math.round(d.design.maxT.value).toLocaleString('en-US')} kgf`],
+        [L('แรงราบ', 'Shear'), `${Math.round(d.design.maxV.value).toLocaleString('en-US')} kgf`],
+        ['D/C', d.design.dc.toFixed(2)],
+      ]).svg;
+      if (!d.fits) s += label(AREA.x + w + 30, y + 40 + ROW * 10 + 18, L('แผ่นยาวกว่าหัวเสา ต้องขยายหัวเสา', 'Plate longer than the column head'), INK, 9.5, { anchor: 'start', bold: true, color: '#be123c' });
+    });
+    if (base.isDefault) s += label(AREA.x + 16, AREA.y + AREA.h - 10, L('ขนาดนี้โปรแกรมเสนอ ผู้ออกแบบยังไม่ยืนยัน', 'Proposed by the program, not yet confirmed'), INK, 9.5, { anchor: 'start', bold: true, color: '#be123c' });
+    draft.push({ title: L('รายละเอียดจุดรองรับโครงถัก', 'Truss support details'), scale: L('ตามระบุ', 'As noted'), body: s });
+  };
   const bill = () => {
     const num = (v: number, d = 0) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
     let s = heading(AREA.x + 16, AREA.y + 26, L('บัญชีเหล็กที่ต้องซื้อ', 'Steel to buy'), L(`คิดจากเหล็กเส้นละ ${BAR_M} ม. ไม่รวมแผ่นเหล็ก โบลต์ และลวดเชื่อม`, `From ${BAR_M} m bars, without plates, rods and welding`));
@@ -478,7 +508,7 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     one.forEach((p) => (s += write([X(p.from[0]), Y(p.from[2])], [X(p.to[0]), Y(p.to[2])], markOf(p), 4 + (p.sec.d / 2000) * ts.perM)));
     const yd = Y(b.y0) + 46;
     [model.supLeftId, model.supRightId].forEach((id) => (s += box(X(nodes[id].x) - 9, Y(nodes[id].z) + 5, 18, 22, { fill: '#e2e8f0', sw: 0.9 })));
-    s += dimChain('x', distinct([b.x0, ...model.botIds.map((i) => nodes[i].x), b.x1]), X, yd, INK, TEXT) + dimChain('x', [0, t.span], X, yd + 20, INK, TEXT) + dimChain('y', [b.y0, b.y1], Y, X(b.x0) - 24, INK, TEXT);
+    s += dimChain('x', distinct([b.x0, ...chordPoints(model, 'bot').map((i) => nodes[i].x), b.x1]), X, yd, INK, TEXT) + dimChain('x', [0, t.span], X, yd + 20, INK, TEXT) + dimChain('y', [b.y0, b.y1], Y, X(b.x0) - 24, INK, TEXT);
     const main = (g: SteelGroup) => ['tc', 'bc', 'vt', 'dg'].includes(g);
     const inPlan = (g: SteelGroup) => !main(g) && !SUB.includes(g);
     const low = (only: (g: SteelGroup) => boolean) => AREA.y + AREA.h - ROW * ([...marks.values()].filter((m) => only(m.group)).length + 1) - 14;
@@ -543,6 +573,7 @@ export function buildDrawingSheets(input: DrawingInput): DrawingSheet[] {
     draft.push({ title: L('ผังวางโครงถัก', 'Truss layout plan'), scale: `1:${ps.n}`, body: q });
   }
   details();
+  trussSupports();
   bill();
 
   // ── Title strip and frame ──

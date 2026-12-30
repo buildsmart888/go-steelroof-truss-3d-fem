@@ -2,6 +2,7 @@ import type { ComponentDefinitionBuilder, Point3 } from 'openskp';
 import type { RoofAnalysisResult, TrussAnalysisResult, TrussModel } from '../types/steel';
 import { APP_VERSION } from '../version';
 import { designRoofBase } from './baseConnection';
+import { rodPositions, roofPlateDetail, trussSupportDetails, type PlateDetail } from './supportDetail';
 import type { RoofModel } from './roofGeometry';
 import { sectionOutline, type Pt } from './sectionOutline';
 import { GROUP_INFO, GROUP_ORDER, placePiece, roofPieces, sectionMarks, trussPieces, type SteelGroup, type SteelPiece } from './steelPieces';
@@ -69,7 +70,20 @@ export async function generateSkp(input: SkpExportInput): Promise<SkpExportResul
 
   // The file format wants every material, then every tag, then the definitions
   const used = GROUP_ORDER.filter((g) => pieces.some((p) => p.group === g));
-  const base = roof?.model.inp.base ? designRoofBase(roof.model, roof.result) : null;
+  /** Plates to place: the kind of plate, the depth of the steel on it, and where */
+  const heads: Array<{ detail: PlateDetail; footCm: number; name: string; at: Point3 }> = [];
+  if (inp.base && roof) {
+    const d = designRoofBase(roof.model, roof.result);
+    const detail = roofPlateDetail(d);
+    roof.model.supports.forEach((s) => heads.push({ detail, footCm: d.foot.d / 10, name: s.label ?? s.id, at: [s.x, s.y, s.z] }));
+  } else if (inp.base && trussModel && trussResult) {
+    const both = trussSupportDetails(trussModel, trussResult);
+    for (let i = 0; i < trussModel.inp.nBays; i++) both.forEach((d) => {
+      const n = trussModel.nodes[d.side === 'L' ? trussModel.supLeftId : trussModel.supRightId];
+      heads.push({ detail: d, footCm: d.design.foot.d / 10, name: `${d.side}${i + 1} ${d.slides ? 'Roller' : 'Pin'}`, at: [n.x, i * trussModel.inp.spacing, n.z] });
+    });
+  }
+  const base = heads.length > 0;
   const paint = Object.fromEntries(used.map((g) => [g, doc.addMaterial(`Steel_${GROUP_INFO[g].en.replace(/ /g, '_')}`, rgb(GROUP_INFO[g].color))])) as Record<SteelGroup, number>;
   const platePaint = base ? doc.addMaterial('Steel_Base_plate', [71, 85, 105]) : 0;
   const tag = Object.fromEntries(used.map((g) => [g, doc.addLayer(skpTag(g), { color: rgb(GROUP_INFO[g].color) })])) as Record<SteelGroup, number>;
@@ -117,25 +131,29 @@ export async function generateSkp(input: SkpExportInput): Promise<SkpExportResul
     const defs = list.map(shapeOf);
     return { name, layer, def: doc.addComponentDefinition(name, (d) => list.forEach((p, i) => place(d, p, defs[i])), { isGroup: true }) };
   });
-  if (base && roof) {
-    const g = base.inp;
-    const plate = doc.addComponentDefinition(`PL ${g.plateB}x${g.plateN}x${g.plateT} ${g.nBolts}-M${g.boltD}`, (d) => {
-      const [b, n, t] = [g.plateB / 200, g.plateN / 200, g.plateT / 1000];
-      const r = g.boltD / 2000;
-      const e = g.boltEdge / 100;
-      const circle = (cx: number, cy: number): Pt[] => Array.from({ length: 12 }, (_, i): Pt => [cx + r * Math.cos((i * Math.PI) / 6), cy + r * Math.sin((i * Math.PI) / 6)]);
-      prism(d, [[-b, -n], [b, -n], [b, n], [-b, n]], undefined, -t, 0, platePaint, false);
-      [-1, 1].forEach((sx) => (g.nBolts === 4 ? [-1, 1] : [0]).forEach((sy) => {
-        const hole = circle(sx * (b - e), sy * (n - e));
-        prism(d, hole, undefined, -t - g.hef / 100, -t, platePaint, true);
-        prism(d, hole, undefined, 0, 0.03, platePaint, true);
+  const plates = new Map<PlateDetail, ComponentDefinitionBuilder>();
+  if (base) {
+    heads.forEach(({ detail }) => {
+      if (plates.has(detail)) return;
+      const g = detail.inp;
+      // A truss runs along X, so its plate length lies along X as well; a roof plate keeps B along X
+      const [w, h] = roof ? [g.plateB, g.plateN] : [detail.plateN, g.plateB];
+      const slot = detail.slides ? ` SLOT ${detail.hole.w}x${detail.hole.l}` : '';
+      plates.set(detail, doc.addComponentDefinition(`PL ${g.plateB}x${detail.plateN}x${g.plateT} ${g.nBolts}-M${g.boltD}${slot}`, (d) => {
+        const [b, n, t, r] = [w / 200, h / 200, g.plateT / 1000, g.boltD / 2000];
+        const circle = (cx: number, cy: number): Pt[] => Array.from({ length: 12 }, (_, i): Pt => [cx + r * Math.cos((i * Math.PI) / 6), cy + r * Math.sin((i * Math.PI) / 6)]);
+        prism(d, [[-b, -n], [b, -n], [b, n], [-b, n]], undefined, -t, 0, platePaint, false);
+        rodPositions(g).forEach(({ u, v }) => {
+          const rod = roof ? circle(u / 100, v / 100) : circle(v / 100, u / 100);
+          prism(d, rod, undefined, -t - g.hef / 100, -t, platePaint, true);
+          prism(d, rod, undefined, 0, 0.03, platePaint, true);
+        });
       }));
     });
-    const top = -base.foot.d / 2000;
     placed.push({
       name: 'แผ่นเหล็กหัวเสา (Base plates)', layer: plateTag,
-      def: doc.addComponentDefinition('แผ่นเหล็กหัวเสา (Base plates)', (d) => roof.model.supports.forEach((s) =>
-        d.addInstance(plate, { name: `${s.label ?? s.id} · PL ${g.plateT} mm`, translation: inch(s.x, s.y, s.z + top), layer: plateTag })), { isGroup: true }),
+      def: doc.addComponentDefinition('แผ่นเหล็กหัวเสา (Base plates)', (d) => heads.forEach((s) =>
+        d.addInstance(plates.get(s.detail)!, { name: `${s.name} · PL ${s.detail.inp.plateT} mm`, translation: inch(s.at[0], s.at[1], s.at[2] - s.footCm / 200), layer: plateTag })), { isGroup: true }),
     });
   }
 
@@ -155,6 +173,6 @@ export async function generateSkp(input: SkpExportInput): Promise<SkpExportResul
 
   return {
     bytes: doc.toBytes(), tags: [...used.map(skpTag), ...(base ? [PLATE_TAG] : [])], groups: placed.map((p) => p.name),
-    pieces: pieces.length, components: shapes.size + (base ? 1 : 0),
+    pieces: pieces.length, components: shapes.size + plates.size,
   };
 }

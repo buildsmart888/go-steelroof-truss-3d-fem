@@ -1,3 +1,5 @@
+import { trussSupportDetails } from './supportDetail';
+import { supportWords, trussSupportFigure } from './supportFigure';
 import type { RoofReactionsV1 } from '../types/roofReactions';
 import type {
   AiscCheckResult, LoadCombination, MemberForces, RoofAnalysisResult, RoofMemberGroup, SecondaryGroup, SteelSection, SupportType,
@@ -11,7 +13,7 @@ import {
 import { BOOK_CSS, estimate, pageHtml, paginate, type Block, type HtmlBlock, type Size } from './bookLayout';
 import { FIXED_CHAPTERS, type BookSetup, type ChapterId } from './bookSetup';
 import { computeRoofBOQ, computeTrussBOQ, type BoqSummary } from './boqEngine';
-import { memberSteps, type StepGroup } from './calcSteps';
+import { memberSteps, STEP_LABELS } from './calcSteps';
 import { roofHOverL, type RoofModel } from './fem3dSolver';
 import {
   baseFigure, GROUP_COLOR, memberDiagrams, roofPlanFigure, roofSectionElems, roofSectionFigure, sectionDiagram, trussFigure, trussPlanFigure,
@@ -20,12 +22,13 @@ import { esc } from './html';
 import { getLoadWarnings } from './loadLimits';
 import { KATEX_PRINT_CSS_LINK, tex } from './mathTex';
 import { chainDiagram, memberChains, type MemberChain } from './memberLines';
+import { SEC_MAP } from './sections';
 import { DEFAULT_SUPPORT_K, SUPPORT_TYPE_LABEL } from './roofSupports';
 import { secondaryName, subGroup, tooDeep, widestGap, worstMembers, hasSecondary } from './secondaryTruss';
 import { sectionProps } from './sectionProps';
 import { digits, type CalcStep } from './stepWriter';
 import { roofPlan, roofSlopes, slopeText } from './roofPlanes';
-import { trussHOverL } from './truss2dSolver';
+import { trussHOverL, chordPoints } from './truss2dSolver';
 import { bracedBays, hasBracing, hasPurlins, purlinSpan, systemDead, tieLoad, tiePanels } from './trussSystem';
 import { externalCp, facing, GCPI, GUST, netCoefficient, ROOF_WIND_CASES, TRUSS_WIND_CASES, UNIFORM_PRESSURE, UNIFORM_SUCTION } from './wind';
 
@@ -57,15 +60,6 @@ const GROUP_LABELS: Record<AnyGroup, { th: string; en: string }> = {
   btie: { th: 'เหล็กยึดคอร์ดล่าง', en: 'Bottom chord ties' },
 };
 
-const STEP_LABELS: Record<StepGroup, { th: string; en: string }> = {
-  local: { th: 'ความชะลูดของหน้าตัด', en: 'Local slenderness of the section' },
-  axial: { th: 'กำลังรับแรงตามแนวแกน', en: 'Axial strength' },
-  flex: { th: 'กำลังรับโมเมนต์แกนหลัก', en: 'Strong-axis flexural strength' },
-  weak: { th: 'กำลังรับโมเมนต์แกนรอง', en: 'Weak-axis flexural strength' },
-  shear: { th: 'กำลังรับแรงเฉือน', en: 'Shear strength' },
-  bearing: { th: 'เอวแปยุบที่จุดรองรับ (Web crippling)', en: 'Web crippling at the support' },
-  inter: { th: 'แรงร่วมและการแอ่นตัว', en: 'Combined forces and deflection' },
-};
 const BASE_LABELS: Record<BaseGroup, { th: string; en: string }> = {
   bearing: { th: 'คอนกรีตรับแรงแบกทาน', en: 'Bearing on concrete' },
   plate: { th: 'ความหนาแผ่นเหล็ก', en: 'Plate thickness' },
@@ -143,6 +137,7 @@ export function buildBook(params: BookParams): Book {
   const groups = order.map((g) => ({ g, all: items.filter((e) => e.group === g) })).filter((x) => x.all.length > 0);
 
   const base: BaseDesign = roof ? designRoofBase(roof.model, roof.result) : designTrussBase(truss!.model, truss!.result);
+  const supports = truss && trussSupportDetails(truss.model, truss.result);
   const welds: MemberWeld[] = roof ? roofMemberWelds(roof.model, roof.result) : trussMemberWelds(truss!.model, truss!.result);
   const boq: BoqSummary = roof ? computeRoofBOQ(roof.model, roof.result) : computeTrussBOQ(truss!.model, truss!.result);
 
@@ -219,8 +214,8 @@ export function buildBook(params: BookParams): Book {
   const size = roof
     ? L(`ทรงหลังคา <strong>${esc(roof.model.inp.roofType === 'free' ? 'กำหนดขอบเขตเอง' : roof.model.inp.roofType.toUpperCase())}</strong> · กว้าง × ยาว <strong>${num(roof.model.inp.W)} × ${num(roof.model.inp.L)} ม.</strong> · ความชัน ${slopeText(roof.model.inp)}° · ชายคา ${num(roof.model.inp.oh)} ม. · ระยะจันทัน ${num(roof.model.inp.rafSp)} ม. · ระยะแป ${num(roof.model.inp.purSp)} ม. · ${roof.model.nodes.length} โหนด ${roof.model.elems.length} ชิ้นส่วน ${roof.model.supports.length} หัวเสา`,
         `<strong>${esc(roof.model.inp.roofType === 'free' ? 'Free outline' : roof.model.inp.roofType.toUpperCase())}</strong> roof · width × length <strong>${num(roof.model.inp.W)} × ${num(roof.model.inp.L)} m</strong> · slope ${slopeText(roof.model.inp)}° · overhang ${num(roof.model.inp.oh)} m · rafters at ${num(roof.model.inp.rafSp)} m · purlins at ${num(roof.model.inp.purSp)} m · ${roof.model.nodes.length} nodes, ${roof.model.elems.length} elements, ${roof.model.supports.length} columns`)
-    : L(`โครงถัก <strong>${esc(truss!.model.inp.type.toUpperCase())}</strong> (${esc(truss!.model.inp.modelMode)}) · ช่วงพาด <strong>${num(truss!.model.inp.span)} ม.</strong> · สูง <strong>${num(truss!.model.inp.rise)} ม.</strong> · ชายคา ${num(truss!.model.inp.oh)} ม. · ${num(truss!.model.inp.nBays)} โครง ระยะห่าง ${num(truss!.model.inp.spacing)} ม.`,
-        `<strong>${esc(truss!.model.inp.type.toUpperCase())}</strong> truss (${esc(truss!.model.inp.modelMode)}) · span <strong>${num(truss!.model.inp.span)} m</strong> · rise <strong>${num(truss!.model.inp.rise)} m</strong> · overhang ${num(truss!.model.inp.oh)} m · ${num(truss!.model.inp.nBays)} trusses at ${num(truss!.model.inp.spacing)} m`);
+    : L(`โครงถัก <strong>${esc(truss!.model.inp.type.toUpperCase())}</strong> (${esc(truss!.model.inp.modelMode)}) · ช่วงพาด <strong>${num(truss!.model.inp.span)} ม.</strong> · สูง <strong>${num(truss!.model.inp.rise)} ม.</strong> · ชายคา ${num(truss!.model.inp.oh)} ม.${truss!.model.out.left.top.length || truss!.model.out.right.top.length ? ` · ช่องลายพ้นจุดรองรับ ซ้าย ${truss!.model.out.left.top.length} ขวา ${truss!.model.out.right.top.length} ช่อง ช่องละ ${num(truss!.model.inp.cantilever!.width)} ม.` : ''} · ${num(truss!.model.inp.nBays)} โครง ระยะห่าง ${num(truss!.model.inp.spacing)} ม.`,
+        `<strong>${esc(truss!.model.inp.type.toUpperCase())}</strong> truss (${esc(truss!.model.inp.modelMode)}) · span <strong>${num(truss!.model.inp.span)} m</strong> · rise <strong>${num(truss!.model.inp.rise)} m</strong> · overhang ${num(truss!.model.inp.oh)} m${truss!.model.out.left.top.length || truss!.model.out.right.top.length ? ` · panels past the supports: ${truss!.model.out.left.top.length} left, ${truss!.model.out.right.top.length} right, ${num(truss!.model.inp.cantilever!.width)} m each` : ''} · ${num(truss!.model.inp.nBays)} trusses at ${num(truss!.model.inp.spacing)} m`);
   const basis: Array<[string, string]> = [
     [L('มาตรฐานออกแบบเหล็ก', 'Steel design'), L(`AISC 360-22 (${esc(inp.method)}) และ AISI S100-16 สำหรับเหล็กขึ้นรูปเย็น (ตัวซี ตัวแซด และ 2C)`, `AISC 360-22 (${esc(inp.method)}), and AISI S100-16 for cold-formed C, Z and boxed 2C sections`)],
     [L('น้ำหนักบรรทุก', 'Loads'), esc(codeName)],
@@ -552,14 +547,18 @@ export function buildBook(params: BookParams): Book {
         const wing = i.roofType === 'L' || i.roofType === 'T' ? (num(i.wingW ?? 4) + 2 * num(i.oh)) * num(i.wingL ?? 5) : 0;
         return { latex: `A = (${num(i.W)} + 2 \\times ${num(i.oh)})(${num(i.L)} + 2 \\times ${num(i.oh)})${wing ? ` + (${num(i.wingW ?? 4)} + 2 \\times ${num(i.oh)})(${num(i.wingL ?? 5)})` : ''}`, plan: (num(i.W) + 2 * num(i.oh)) * (num(i.L) + 2 * num(i.oh)) + wing };
       })()
-    : { latex: `A = (${num(truss!.model.inp.span)} + 2 \\times ${num(truss!.model.inp.oh)})(${num(truss!.model.inp.spacing)})`, plan: (num(truss!.model.inp.span) + 2 * num(truss!.model.inp.oh)) * num(truss!.model.inp.spacing) };
+    : (() => {
+        const { span, oh, spacing, cantilever } = truss!.model.inp;
+        const past = num((truss!.model.out.left.top.length + truss!.model.out.right.top.length) * (cantilever?.width ?? 0));
+        return { latex: `A = (${num(span)}${past ? ` + ${past}` : ''} + 2 \\times ${num(oh)})(${num(spacing)})`, plan: (num(span) + past + 2 * num(oh)) * num(spacing) };
+      })();
   const free = roof?.model.inp.roofType === 'free' ? roofPlan(roof.model.inp) : null;
   const surface = free
     ? free.surface
     : roof
     ? area.plan / Math.cos((slopes[0] * Math.PI) / 180)
     : truss!.model.members.filter((m) => m.group === 'tc').reduce((s, m) => s + m.L, 0) * num(truss!.model.inp.spacing);
-  const points = truss ? truss.model.inp.ptTop * Math.max(0, truss.model.topIds.length - 2) + truss.model.inp.ptBot * Math.max(0, truss.model.botIds.length - 2) : 0;
+  const points = truss ? truss.model.inp.ptTop * Math.max(0, chordPoints(truss.model, 'top').length - 2) + truss.model.inp.ptBot * Math.max(0, chordPoints(truss.model, 'bot').length - 2) : 0;
   const compare = (byHand: number, fem: number) => `${byHand > 0 ? (100 * (fem / byHand - 1)).toFixed(1) : '0.0'}\\%`;
   const feL = -applied('Lr').Fz;
   const feD = -applied('DL').Fz;
@@ -580,7 +579,18 @@ export function buildBook(params: BookParams): Book {
   title('base', 'แผ่นเหล็กหัวเสา โบลต์สมอ และรอยเชื่อม', 'Column-head plates, anchor rods and welds');
   const g = base.inp;
   if (base.isDefault) para(`<span class="calc-warn">${L('ขนาดในหัวข้อนี้โปรแกรมเสนอให้บนเสา 25 × 25 ซม. ผู้ออกแบบยังไม่ได้ยืนยันขนาดหัวเสาและคอนกรีตของงานจริง', 'The program proposed this detail for a 25 × 25 cm column. The designer has not yet confirmed the real column and concrete.')}</span>`, true);
-  html(baseFigure(base, L('แผ่นเหล็กหัวเสา', 'Column-head plate')), 258);
+  if (supports) {
+    supports.forEach((d) => html(trussSupportFigure(d, truss!.model.inp.edgeH > 0.1 ? SEC_MAP[truss!.model.inp.sections.vt] : undefined, supportWords(d, L)), 308));
+    table([22, 16, 12, 12, 12, 16, 10], [L('จุดรองรับ', 'Support'), L('แบบ', 'Type'), [L('กด P', 'Down P')], [L('ยก T', 'Uplift T')], [L('ราบ V', 'Shear V')], L('รูในแผ่น (มม.)', 'Holes (mm)'), ['D/C']],
+      supports.map((d) => row([d.side === 'L' ? L('ซ้าย', 'Left') : L('ขวา', 'Right'), d.slides ? L('เลื่อนได้', 'Slides') : L('ยึดหมุน', 'Pinned'), [int(d.design.maxN.value)], [int(d.design.maxT.value)], [int(d.design.maxV.value)],
+        d.slides ? `SLOT ${d.hole.w} × ${d.hole.l}` : `Ø${d.hole.w}`, { raw: `${d.design.dc.toFixed(2)} ${badge(d.design.dc <= 1)}` }])));
+    const sliding = supports.find((d) => d.slides);
+    if (sliding) {
+      eq(`\\Delta = \\alpha\\,\\Delta T\\,L + u_{SLS} = 1.2 \\times 10^{-5} \\times 40 \\times ${num(truss!.model.inp.span) * 1000} + u_{SLS} \\;\\Rightarrow\\; \\pm${sliding.move}\\text{ mm}`, L('ระยะเลื่อนที่ต้องเผื่อ', 'travel to allow for'));
+      para(L(`แผ่นของจุดรองรับที่เลื่อนได้ยาว ${sliding.plateN} ซม. ตามแนวช่วงพาด เพื่อให้ปลายรูยาวยังห่างขอบแผ่นพอ รองด้วยแผ่นลื่น PTFE ขันน็อตพอตึงมือแล้วล็อกด้วยน็อตตัวที่สอง จึงไม่มีแรงถีบลงเสา`, `The sliding plate is ${sliding.plateN} cm long along the span, so the slots keep their edge distance. It sits on a PTFE sheet with the nuts finger tight and locked by a second nut, so no thrust goes to the column.`));
+      if (!sliding.fits) para(`<span class="calc-warn">✕ ${L('แผ่นยาวกว่าหัวเสา ต้องขยายหัวเสาตามแนวช่วงพาด', 'The plate is longer than the column head. Enlarge the column along the span.')}</span>`);
+    }
+  } else html(baseFigure(base, L('แผ่นเหล็กหัวเสา', 'Column-head plate')), 258);
   facts([
     [L('แผ่นเหล็ก', 'Plate'), `${g.plateB} × ${g.plateN} ${L('ซม.', 'cm')} ${L('หนา', 'thick')} ${g.plateT} ${L('มม.', 'mm')} (SS400) ${L('บนหัวเสา', 'on a column')} ${g.colB} × ${g.colN} ${L('ซม.', 'cm')} f'c ${g.fc} ksc`],
     [L('โบลต์สมอ', 'Anchor rods'), `${g.nBolts}-M${g.boltD} ${L('เกรด', 'grade')} ${esc(g.boltGrade)} ${L('ฝังลึก', 'embedded')} ${g.hef} ${L('ซม. ปลายใส่น็อต (ไม่ใช่งอขอ)', 'cm, with a nut at the end (not a hook)')}`],

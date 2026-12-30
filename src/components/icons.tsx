@@ -236,6 +236,14 @@ export const IconSupport = drawn(
 );
 export const IconBolts = drawn(<path d="M56 200h400v56H56zM136 256v200M376 256v200M104 144h64v56h-64zM344 144h64v56h-64zM136 96v48M376 96v48" />);
 export const IconReaction = drawn(<path d="M80 64h352M256 464V136M144 248l112-112 112 112" />);
+export const IconColumnForce = drawn(<path d="M256 48v240M160 200l96 96 96-96M112 336h288M176 336v128M336 336v128" />);
+export const IconSwap = drawn(<path d="M96 176h304M320 96l80 80-80 80M416 336H112M192 256l-80 80 80 80" />);
+export const IconTag = drawn(
+  <>
+    <path d="M64 80h176l216 216-160 160L80 240z" />
+    <circle cx="160" cy="160" r="24" />
+  </>
+);
 export const IconDeflection = drawn(
   <>
     <path d="M48 176c80 256 336 256 416 0M48 112v128M464 112v128" />
@@ -243,6 +251,7 @@ export const IconDeflection = drawn(
   </>
 );
 export const IconDimension = drawn(<path d="M48 128v256M464 128v256M64 256h384M144 176l-80 80 80 80M368 176l80 80-80 80" />);
+export const IconGrid = drawn(<path d="M64 64h384v384H64zM192 64v384M320 64v384M64 192h384M64 320h384" />);
 export const IconWeight = drawn(
   <>
     <path d="M144 176h224l80 272H64z" />

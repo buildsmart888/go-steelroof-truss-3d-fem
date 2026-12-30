@@ -1,3 +1,4 @@
+import { chordPoints } from './truss2dSolver';
 import type { RoofMemberGroup, TrussModel } from '../types/steel';
 import type { BaseDesign } from './baseConnection';
 import { esc } from './html';
@@ -68,7 +69,7 @@ export function distinct(v: number[]): number[] {
 }
 
 /** Grid lines, bubbles and dimensions around a roof plan. `out` leaves extra room next to the outline. */
-export function planGrid(model: RoofModel, X: (v: number) => number, Y: (v: number) => number, ink: Ink, size = 9, out: { x: number; y: number } = { x: 0, y: 0 }): string {
+export function planGrid(model: { nodes: Array<{ x: number; y: number }>; supports: Array<{ x: number; y: number }> }, X: (v: number) => number, Y: (v: number) => number, ink: Ink, size = 9, out: { x: number; y: number } = { x: 0, y: 0 }): string {
   const ext = (f: (n: { x: number; y: number }) => number, pts: Array<{ x: number; y: number }>) => [Math.min(...pts.map(f)), Math.max(...pts.map(f))];
   const [x0, x1] = ext((n) => n.x, model.nodes);
   const [y0, y1] = ext((n) => n.y, model.nodes);
@@ -193,7 +194,7 @@ export function trussFigure(model: TrussModel, title: string, W = 660, H = 260):
     s += `<path d="M${f1(x)} ${f1(y + 3)}l-7 11h14z" fill="none" stroke="#0f172a" stroke-width="1.3"/>`;
     if (i === 1 && inp.support === 'pin-roller') s += seg(x - 8, y + 17, x + 8, y + 17, '#0f172a', 1.3);
   });
-  const panel = distinct(model.botIds.map((i) => nodes[i].x));
+  const panel = distinct(chordPoints(model, 'bot').map((i) => nodes[i].x));
   const yd = Y(b.y0) + 32;
   s += dimChain('x', distinct([b.x0, ...panel, b.x1]), X, yd, PAPER_INK, 8) + dimChain('x', [0, inp.span], X, yd + 18, PAPER_INK);
   s += dimChain('y', [b.y0, b.y1], Y, X(b.x0) - 18, PAPER_INK);

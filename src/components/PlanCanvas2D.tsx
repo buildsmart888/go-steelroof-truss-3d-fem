@@ -1,3 +1,4 @@
+import { chordPoints } from '../engine/truss2dSolver';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RoofModel } from '../engine/fem3dSolver';
 import {
@@ -18,6 +19,8 @@ interface PlanCanvas2DProps {
   trussResult?: TrussAnalysisResult;
   theme: 'light' | 'dark';
   selectedId: string | null;
+  /** False while the model waits for its analysis: failing members are not marked then */
+  judged?: boolean;
   onSelectMember: (id: string | null) => void;
 }
 
@@ -35,7 +38,7 @@ const drawOrder = (g: RoofMemberGroup) => (g === 'purlin' ? 0 : g === 'king' || 
 const Drawn = ({ svg }: { svg: string }) => <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: svg }} />;
 
 export default function PlanCanvas2D(props: PlanCanvas2DProps) {
-  const { mode, roofModel, roofResult, theme, selectedId, onSelectMember } = props;
+  const { mode, roofModel, roofResult, theme, selectedId, onSelectMember, judged = true } = props;
   /** Line of secondary trusses drawn, counted from 0, or null for the main truss */
   const [line, setLine] = useState<number | null>(null);
   const secondary = mode === 'truss' ? props.trussResult?.secondary : undefined;
@@ -90,7 +93,7 @@ export default function PlanCanvas2D(props: PlanCanvas2DProps) {
     /** A member with a wide band, so it can be hit with a finger; the band is red when the member fails */
     const member = (id: string, pass: boolean, a: [number, number], b: [number, number], stroke: string, width: number, opacity = 1) => (
       <g key={id} style={{ cursor: 'pointer' }} onClick={pick(id)}>
-        <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={pass ? 'transparent' : FAILED} strokeOpacity={0.28} strokeWidth={Math.max(9, width + 6)} strokeLinecap="round" />
+        <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={pass || !judged ? 'transparent' : FAILED} strokeOpacity={0.28} strokeWidth={Math.max(9, width + 6)} strokeLinecap="round" />
         <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={id === selectedId ? SELECTED : stroke} strokeWidth={id === selectedId ? width + 2.4 : width} strokeOpacity={id === selectedId ? 1 : opacity} strokeLinecap="round" />
       </g>
     );
@@ -184,7 +187,7 @@ export default function PlanCanvas2D(props: PlanCanvas2DProps) {
       return (
         <>
           {showDims && (
-            <Drawn svg={dimChain('x', distinct([box.x0, ...trussModel.botIds.map((i) => nodes[i].x), box.x1]), X, yd, ink, size - 1) + dimChain('x', [0, inp.span], X, yd + 24, ink, size) + dimChain('y', [box.y0, box.y1], Y, X(box.x0) - 26, ink, size)} />
+            <Drawn svg={dimChain('x', distinct([box.x0, ...chordPoints(trussModel, 'bot').map((i) => nodes[i].x), box.x1]), X, yd, ink, size - 1) + dimChain('x', [0, inp.span], X, yd + 24, ink, size) + dimChain('y', [box.y0, box.y1], Y, X(box.x0) - 26, ink, size)} />
           )}
           {force === 'N' && diagram(bars, 0, true)}
           {trussResult.memberResults.map((m) =>
@@ -210,7 +213,7 @@ export default function PlanCanvas2D(props: PlanCanvas2DProps) {
       );
     }
     return null;
-  }, [result, shown, isRoof, roofModel, roofResult, trussModel, trussResult, at, W, H, bar, ink, red, theme, force, showPurlins, showLabels, showReactions, showDims, selectedId, onSelectMember, dragged, tr]);
+  }, [result, shown, isRoof, roofModel, roofResult, trussModel, trussResult, at, W, H, bar, ink, red, theme, force, showPurlins, showLabels, showReactions, showDims, selectedId, judged, onSelectMember, dragged, tr]);
 
   if (!result || !shown) return null;
   const toggle = (on: boolean, flip: () => void, icon: ReactNode, text: string) => (

@@ -11,8 +11,10 @@ export const NumberInput: React.FC<{
   value: number;
   limits: NumLimit;
   step?: string;
+  disabled?: boolean;
+  'aria-label'?: string;
   onCommit: (v: number) => void;
-}> = ({ value, limits, step, onCommit }) => {
+}> = ({ value, limits, step, disabled, 'aria-label': label, onCommit }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const commitRef = useRef(onCommit);
@@ -37,6 +39,8 @@ export const NumberInput: React.FC<{
     <input
       type="number"
       step={step}
+      disabled={disabled}
+      aria-label={label}
       min={limits.min}
       max={limits.max}
       title={`${limits.min} – ${limits.max}`}

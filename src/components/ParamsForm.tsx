@@ -17,7 +17,7 @@ import {
 import { NumberInput } from './NumberInput';
 import SectionSelect from './SectionSelect';
 import SupportPanel from './SupportPanel';
-import { TrussSystemFields, TrussSystemSections } from './TrussSystemFields';
+import { TrussCantileverFields, TrussSystemFields, TrussSystemSections } from './TrussSystemFields';
 
 type Update<T> = (patch: Partial<T> | ((prev: T) => T)) => void;
 type Choice<K extends string> = [value: K, th: string, en: string];
@@ -492,6 +492,10 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
             <NumberInput step="0.2" value={trussInp.rise} limits={TRUSS_LIMITS.rise} onCommit={(v) => updateTruss({ rise: v })} />
           </div>
           <div>
+            <label>{tr('ลึกที่จุดรองรับ (ม.)', 'Depth at the support (m)', 'ເລິກຢູ່ຈຸດຮອງຮັບ (ມ.)')}</label>
+            <NumberInput step="0.1" value={trussInp.edgeH} limits={TRUSS_LIMITS.edgeH} onCommit={(v) => updateTruss({ edgeH: v })} />
+          </div>
+          <div>
             <label>{tr('จำนวนช่อง Panels', 'Panels')}</label>
             <NumberInput step="2" value={trussInp.panels} limits={TRUSS_LIMITS.panels} onCommit={(v) => updateTruss({ panels: v })} />
           </div>
@@ -528,6 +532,7 @@ export default function ParamsForm({ module, step, roofInp, trussInp, roofRun, t
         </div>
           </section>
         )}
+        {show('shape') && <TrussCantileverFields inp={trussInp} model={trussRun.model} onChange={updateTruss} />}
         {show('shape') && <TrussSystemFields inp={trussInp} model={trussRun.model} onChange={updateTruss} />}
         {show('material') && (
           <section>

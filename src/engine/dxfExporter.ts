@@ -1,3 +1,4 @@
+import { chordPoints } from './truss2dSolver';
 import type { RoofAnalysisResult, RoofMemberGroup, SecondaryGroup, SteelSection, SystemGroup, TrussAnalysisResult, TrussMemberGroup, TrussModel } from '../types/steel';
 import { DxfWriter, wrapText, type DxfLayer } from './dxfWriter';
 import type { RoofModel } from './fem3dSolver';
@@ -301,7 +302,7 @@ export function buildTrussDXF(model: TrussModel, result: TrussAnalysisResult, is
     d.text('S_SUPPORTS', s.x + (i ? 1.4 : -1.4) * h, s.z - 2 * h, `${name}=${kg(f.Rz)} kg`, { h: 0.9 * h, align: i ? 'left' : 'right' });
   });
   const base = z0 - 3 * h;
-  const panels = distinct(model.botIds.map((i) => nodes[i].x));
+  const panels = distinct(chordPoints(model, 'bot').map((i) => nodes[i].x));
   d.chain('x', distinct([x0, ...panels, x1]), base, base - 2.5 * h);
   d.dim('x', [L.x, base], [R.x, base], base - 5 * h);
   d.dim('y', [x0 - h, L.z], [x0 - h, z1], x0 - 3.5 * h);

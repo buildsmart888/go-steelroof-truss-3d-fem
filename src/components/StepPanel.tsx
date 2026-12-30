@@ -31,6 +31,9 @@ interface StepPanelProps {
   /** False until the step was carried out on the present model */
   ready: boolean;
   busy: boolean;
+  /** False while the present model waits for its analysis: no figures are shown then */
+  judged: boolean;
+  onAnalyse: () => void;
   onInput: (patch: Pick<RoofInputs, 'projectName' | 'engineer' | 'licenseNo'>) => void;
   onBase: (base: BaseInputs) => void;
   onAuto: () => void;
@@ -41,7 +44,7 @@ interface StepPanelProps {
 }
 
 /** Left panel of the steps that follow the inputs: results, design, and what comes out of them */
-export default function StepPanel({ step, roof, truss, inp, ready, busy, onInput, onBase, onAuto, onAcceptDesign, onTab, onSelect, exports: out }: StepPanelProps) {
+export default function StepPanel({ step, roof, truss, inp, ready, busy, judged, onAnalyse, onInput, onBase, onAuto, onAcceptDesign, onTab, onSelect, exports: out }: StepPanelProps) {
   const { tr } = useI18n();
   const run = (roof ?? truss)!;
   const res = run.result;
@@ -72,6 +75,18 @@ export default function StepPanel({ step, roof, truss, inp, ready, busy, onInput
     </button>
   );
   const head = (icon: ReactNode, th: string, en: string, lo: string) => <div className="sec-heading">{icon} {tr(th, en, lo)}</div>;
+
+  if (!judged && (step === 'analyse' || step === 'design')) {
+    return (
+      <section>
+        {step === 'analyse' ? head(<IconRatio />, 'ผลวิเคราะห์', 'Analysis result', 'ຜົນວິເຄາະ') : head(<IconAuto />, 'ออกแบบหน้าตัด', 'Section design', 'ອອກແບບໜ້າຕັດ')}
+        <div className="support-note">{tr('แบบล่าสุดยังไม่ได้วิเคราะห์ แก้แบบให้พอใจก่อน แล้วค่อยกดวิเคราะห์', 'The latest model is not analysed yet. Finish editing, then press Analyse.', 'ແບບຫຼ້າສຸດຍັງບໍ່ໄດ້ວິເຄາະ ແກ້ແບບໃຫ້ພໍໃຈກ່ອນ ແລ້ວຄ່ອຍກົດວິເຄາະ')}</div>
+        <div className="step-list">
+          <button type="button" className="btn step-go btn-primary" disabled={busy} onClick={onAnalyse}><IconRatio /><span>{tr('วิเคราะห์', 'Analyse', 'ວິເຄາະ')}</span></button>
+        </div>
+      </section>
+    );
+  }
 
   if (step === 'analyse') {
     return (

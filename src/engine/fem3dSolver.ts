@@ -226,7 +226,8 @@ export function roofHOverL({ nodes, inp }: RoofModel): (dir: readonly number[]) 
   return (dir) => ((inp.eaveH ?? 4) + z / 2) / Math.max(1, dir[0] !== 0 ? x : y);
 }
 
-export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
+/** `onChecks` is called when the forces are known and the member checks begin */
+export function solve3DFEM(model: RoofModel, onChecks?: () => void): RoofAnalysisResult {
   const { nodes, elems, inp, supports } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
   const windCases = inp.windByFace === false ? [] : ROOF_WIND_CASES;
@@ -612,6 +613,7 @@ export function solve3DFEM(model: RoofModel): RoofAnalysisResult {
   let maxDC = 0;
   let totalWeightKg = 0;
 
+  onChecks?.();
   const elemResults: RoofElementResult[] = elemMeta.map((em, idx) => {
     const { sec } = em;
     const { deflM, spanM } = deflections[idx];

@@ -27,6 +27,7 @@ import {
   IconNewFile,
   IconPass,
   IconPrint,
+  IconRatio,
   IconReaction,
   IconRedo,
   IconRoof,
@@ -58,7 +59,9 @@ interface TopBarProps {
   canUndo: boolean;
   canRedo: boolean;
   saveState: SaveState;
-  status: TopBarStatus;
+  /** Null while the present model waits for its analysis */
+  status: TopBarStatus | null;
+  onAnalyse: () => void;
   /** A new result is being calculated, so `status` is the previous one */
   busy: boolean;
   onChangeModule: (mod: 'roof' | 'truss') => void;
@@ -100,6 +103,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   canRedo,
   saveState,
   status,
+  onAnalyse,
   busy,
   onChangeModule,
   onToggleTheme,
@@ -137,7 +141,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const memberName = member ? member.fullName.split(' ')[0] || member.email : '';
 
-  const statusBadge = (
+  const statusBadge = !status ? (
+    <button id="btnStatusIssues" type="button" className="status-badge wait" aria-busy={busy} disabled={busy} onClick={onAnalyse} title={tr('แบบล่าสุดยังไม่ได้วิเคราะห์ คลิกเพื่อวิเคราะห์', 'The latest model is not analysed yet. Click to analyse', 'ແບບຫຼ້າສຸດຍັງບໍ່ໄດ້ວິເຄາະ ຄລິກເພື່ອວິເຄາະ')}>
+      <IconRatio />
+      <span>{tr('รอวิเคราะห์', 'Not analysed', 'ລໍຖ້າວິເຄາະ')}</span>
+    </button>
+  ) : (
     <button
       id="btnStatusIssues"
       type="button"
@@ -417,7 +426,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             id="btnAutoOptimize"
             type="button"
-            className={`btn btn-sm ${!status.allOk ? 'btn-primary' : ''}`}
+            className={`btn btn-sm ${status && !status.allOk ? 'btn-primary' : ''}`}
             onClick={onAutoOptimize}
             disabled={busy}
             title={tr('ปรับขนาดหน้าตัดเหล็กอัตโนมัติให้ผ่านเกณฑ์ AISC 360-22', 'Auto-optimize steel sections to pass AISC 360-22', 'ປັບໜ້າຕັດອັດຕະໂນມັດ')}

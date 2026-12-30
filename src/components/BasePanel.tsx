@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
 import { BASE_LIMITS, designRoofBase, designTrussBase, refitRoofBase, refitTrussBase } from '../engine/baseConnection';
+import { SEC_MAP } from '../engine/sections';
+import { PAD_MM, trussSupportDetails } from '../engine/supportDetail';
+import { supportWords, trussSupportFigure } from '../engine/supportFigure';
 import type { RoofRun, TrussRun } from '../engine/analysis';
 import { useI18n } from '../i18n/I18nContext';
 import type { BaseInputs } from '../types/steel';
@@ -22,6 +25,7 @@ export default function BasePanel({ roof, truss, base, onChange }: BasePanelProp
     () => (roof ? designRoofBase(roof.model, roof.result, base) : designTrussBase(truss!.model, truss!.result, base)),
     [roof, truss, base]
   );
+  const ends = useMemo(() => (truss ? trussSupportDetails(truss.model, truss.result, base) : []), [truss, base]);
   const g = design.inp;
   const set = (patch: Partial<BaseInputs>) => {
     setNoFit(false);
@@ -90,6 +94,23 @@ export default function BasePanel({ roof, truss, base, onChange }: BasePanelProp
       {design.issues.map((i) => (
         <div key={i.th} className={i.fatal ? 'warn-box' : 'support-note'} role={i.fatal ? 'alert' : undefined} style={{ marginTop: 4 }}>{tr(i.th, i.en)}</div>
       ))}
+      {ends.map((d) => {
+        const words = supportWords(d, tr);
+        const post = truss!.model.inp.edgeH > 0.1 ? SEC_MAP[truss!.model.inp.sections.vt] : undefined;
+        const n = (v: number) => Math.round(v).toLocaleString('en-US');
+        return (
+          <details key={d.side} className="support-detail" open>
+            <summary>{words.title} <span className={d.design.pass && d.fits ? 'badge-pass' : 'badge-fail'}>D/C {d.design.dc.toFixed(2)}</span></summary>
+            <div className="support-figure" dangerouslySetInnerHTML={{ __html: trussSupportFigure(d, post, words, 'side') + trussSupportFigure(d, post, words, 'plan') }} />
+            <div className="support-note">
+              {tr('แผ่น', 'Plate', 'ແຜ່ນ')} {d.inp.plateB}×{d.plateN} {tr('ซม.', 'cm')} t {d.inp.plateT} {tr('มม.', 'mm')} · {d.slides ? `SLOT ${d.hole.w}×${d.hole.l}` : `Ø${d.hole.w}`} {tr('มม.', 'mm')} · {d.inp.nBolts}-M{d.inp.boltD} · {tr('เชื่อม', 'weld', 'ເຊື່ອມ')} {d.inp.weldLeg} {tr('มม.', 'mm')}
+              <br />P {n(d.design.maxN.value)} · T {n(d.design.maxT.value)} · V {n(d.design.maxV.value)} kgf
+              {d.slides && <><br />{tr(`เผื่อเลื่อนข้างละ ${d.move} มม. รองแผ่นลื่น PTFE ${PAD_MM} มม. จึงไม่ถีบหัวเสา`, `Travel ${d.move} mm each way on a ${PAD_MM} mm PTFE sheet, so it does not push the column`, `ເຜື່ອເລື່ອນຂ້າງລະ ${d.move} ມມ. ຮອງແຜ່ນລື່ນ PTFE ${PAD_MM} ມມ.`)}</>}
+            </div>
+            {!d.fits && <div className="warn-box" role="alert">{tr('แผ่นยาวกว่าหัวเสา ต้องขยายหัวเสาตามแนวช่วงพาด', 'The plate is longer than the column head. Enlarge the column along the span.', 'ແຜ່ນຍາວກວ່າຫົວເສົາ ຕ້ອງຂະຫຍາຍຫົວເສົາ')}</div>}
+          </details>
+        );
+      })}
       {noFit && (
         <div className="warn-box" role="alert" style={{ marginTop: 4 }}>
           {tr('หาขนาดที่ผ่านบนหัวเสานี้ไม่ได้ กรุณาขยายหัวเสา หรือลดแรงถีบด้วยการเปลี่ยนการยึดหัวเสา', 'No detail passes on this column head. Enlarge the column, or reduce the thrust by changing the supports.')}

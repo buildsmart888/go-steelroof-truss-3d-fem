@@ -1,6 +1,6 @@
 import { say } from '../i18n/text';
 import { readBookSetup } from './bookSetup';
-import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussInputs, TrussPurlins } from '../types/steel';
+import type { BaseInputs, FloorEdits, RoofEdge, RoofInputs, SecondaryTruss, SuiteProjectState, TrussBracing, TrussCantilever, TrussInputs, TrussPurlins } from '../types/steel';
 import { APP_VERSION, ENGINE_REV } from '../version';
 import { BASE_LIMITS, DEFAULT_BASE } from './baseConnection';
 import { MEMBER_KEY } from './memberKey';
@@ -59,6 +59,14 @@ export const TRUSS_LIMITS = {
   bcBraceM: { min: 0, max: 60 },
   eaveH: { min: 2, max: 40 },
 } satisfies Partial<Record<keyof TrussInputs, NumLimit>>;
+
+export const CANTILEVER_LIMITS = {
+  left: { min: 0, max: 4, int: true },
+  right: { min: 0, max: 4, int: true },
+  width: { min: 0.4, max: 3 },
+} satisfies Record<keyof TrussCantilever, NumLimit>;
+
+export const DEFAULT_CANTILEVER: TrussCantilever = { left: 1, right: 1, width: 1 };
 
 export const SECONDARY_LIMITS = {
   depth: { min: 0.2, max: 3 },
@@ -352,6 +360,12 @@ function readBracing(v: unknown, issues: string[]): TrussBracing | undefined {
   };
 }
 
+function readCantilever(v: unknown, issues: string[]): TrussCantilever | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const c = readNumbers(asObj(v), DEFAULT_CANTILEVER, CANTILEVER_LIMITS, issues);
+  return c.left || c.right ? c : undefined;
+}
+
 function readSecondary(v: unknown, issues: string[]): SecondaryTruss | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const raw = asObj(v);
@@ -382,6 +396,7 @@ export function sanitizeTrussInputs(rawIn: unknown, issues: string[] = []): Trus
   out.windByFace = typeof raw.windByFace === 'boolean' ? raw.windByFace : true;
   out.terrain = oneOf(raw.terrain, ['urban', 'open'] as const, 'urban');
   out.sections = readSections(raw.sections, DEFAULT_TRUSS_SECS, issues);
+  out.cantilever = readCantilever(raw.cantilever, issues);
   out.secondary = readSecondary(raw.secondary, issues);
   out.purlins = readPurlins(raw.purlins, issues);
   out.bracing = readBracing(raw.bracing, issues);

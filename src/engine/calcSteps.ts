@@ -8,6 +8,16 @@ import { digits, stepWriter, type CalcStep } from './stepWriter';
 
 export type StepGroup = 'local' | 'axial' | 'flex' | 'weak' | 'shear' | 'bearing' | 'inter';
 
+export const STEP_LABELS: Record<StepGroup, { th: string; en: string; lo: string }> = {
+  local: { th: 'ความชะลูดของหน้าตัด', en: 'Local slenderness of the section', lo: 'ຄວາມບາງຂອງໜ້າຕັດ' },
+  axial: { th: 'กำลังรับแรงตามแนวแกน', en: 'Axial strength', lo: 'ກຳລັງຮັບແຮງຕາມແກນ' },
+  flex: { th: 'กำลังรับโมเมนต์แกนหลัก', en: 'Strong-axis flexural strength', lo: 'ກຳລັງຮັບໂມເມັນແກນຫຼັກ' },
+  weak: { th: 'กำลังรับโมเมนต์แกนรอง', en: 'Weak-axis flexural strength', lo: 'ກຳລັງຮັບໂມເມັນແກນຮອງ' },
+  shear: { th: 'กำลังรับแรงเฉือน', en: 'Shear strength', lo: 'ກຳລັງຮັບແຮງຕັດ' },
+  bearing: { th: 'เอวแปยุบที่จุดรองรับ (Web crippling)', en: 'Web crippling at the support', lo: 'ແອວແປຍຸບຢູ່ຈຸດຮອງຮັບ (Web crippling)' },
+  inter: { th: 'แรงร่วมและการแอ่นตัว', en: 'Combined forces and deflection', lo: 'ແຮງຮ່ວມ ແລະ ການແອ່ນຕົວ' },
+};
+
 const G = 7.8e5;
 const PI2 = Math.PI ** 2;
 

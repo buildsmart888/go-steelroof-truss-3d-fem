@@ -96,10 +96,21 @@ function whole(run: Run, pt: (n: number) => V3) {
   return { from, to, key, mark: run.bar.id, sec: run.bar.sec, L: Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) };
 }
 
+/** Two pieces of a group can cross at their middles, such as hips over a cross-shaped house: their direction tells them apart */
+function distinctKeys(pieces: SteelPiece[]): SteelPiece[] {
+  const seen = new Map<string, number>();
+  pieces.forEach((p) => seen.set(p.key, (seen.get(p.key) ?? 0) + 1));
+  return pieces.map((p) => {
+    if (seen.get(p.key) === 1) return p;
+    const [a, b] = [p.from, p.to].map((v) => v.map((c) => Math.round(c * 100)).join(',')).sort();
+    return { ...p, key: `${p.key}/${a}/${b}` };
+  });
+}
+
 export function roofPieces(model: RoofModel, result: RoofAnalysisResult): SteelPiece[] {
   const { nodes } = model;
   const rafterD = (result.elemResults.find((e) => e.group === 'rafter')?.sec.d ?? 0) / 1000;
-  return roofRuns(model, result)
+  return distinctKeys(roofRuns(model, result)
     .map((run): SteelPiece => {
       const worst = run.bars.reduce((a, b) => (b.dc > a.dc ? b : a));
       const n = run.bar.group === 'purlin' ? run.bar.roofNormal : undefined;
@@ -110,7 +121,7 @@ export function roofPieces(model: RoofModel, result: RoofAnalysisResult): SteelP
         ...(n && { up: n, open: [-n[0], -n[1], 0] as V3, lift: (rafterD + run.bar.sec.d / 1000) / 2 }),
       };
     })
-    .filter((p) => p.L >= 0.02);
+    .filter((p) => p.L >= 0.02));
 }
 
 export function trussPieces(model: TrussModel, result: TrussAnalysisResult): SteelPiece[] {

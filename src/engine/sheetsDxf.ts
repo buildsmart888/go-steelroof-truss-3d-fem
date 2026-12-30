@@ -47,12 +47,18 @@ function pathLines(d: string): Array<{ pts: XY[]; closed: boolean }> {
   for (const [, cmd, args] of d.matchAll(/([A-Za-z])([^A-Za-z]*)/g)) {
     const v = args.trim() ? args.trim().split(/[\s,]+/).map(Number) : [];
     const last = out[out.length - 1];
-    if (cmd === 'M') out.push({ pts: [(at = [v[0], v[1]])], closed: false });
-    else if (cmd === 'L') for (let i = 0; i < v.length; i += 2) last.pts.push((at = [v[i], v[i + 1]]));
-    else if (cmd === 'H') last.pts.push((at = [v[0], at[1]]));
-    else if (cmd === 'V') last.pts.push((at = [at[0], v[0]]));
-    else if (cmd === 'Z') last.closed = true;
-    else throw new Error(`SVG path ${cmd}`);
+    // Small letters count from the point reached so far
+    const near = cmd !== cmd.toUpperCase();
+    const to = (x: number | null, y: number | null): XY => (at = [x === null ? at[0] : x + (near ? at[0] : 0), y === null ? at[1] : y + (near ? at[1] : 0)]);
+    const kind = cmd.toUpperCase();
+    if (kind === 'M') out.push({ pts: [to(v[0], v[1])], closed: false });
+    else if (kind === 'L') for (let i = 0; i < v.length; i += 2) last.pts.push(to(v[i], v[i + 1]));
+    else if (kind === 'H') last.pts.push(to(v[0], null));
+    else if (kind === 'V') last.pts.push(to(null, v[0]));
+    else if (kind === 'Z') {
+      last.closed = true;
+      at = last.pts[0];
+    } else throw new Error(`SVG path ${cmd}`);
   }
   return out;
 }
@@ -98,9 +104,11 @@ export function buildSheetsDXF(sheets: DrawingSheet[], mode: 'roof' | 'truss'): 
       if (tag === 'line') poly([P(num('x1'), num('y1')), P(num('x2'), num('y2'))], false);
       else if (tag === 'rect') {
         const [x, y, w, h] = [num('x'), num('y'), num('width'), num('height')];
-        const c = [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)];
-        if (filled) d.solid(fillLayer, c);
-        if (drawn) poly(c, true);
+        if (filled) d.solid(fillLayer, [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)]);
+        // Corners of a slot or a rounded box, seven points to a quarter
+        const e = Math.min(num('rx'), w / 2, h / 2);
+        const corner = (cx: number, cy: number, from: number) => (e ? [0, 1, 2, 3, 4, 5, 6] : [0]).map((k) => P(cx + e * Math.cos(from + (k * Math.PI) / 12), cy + e * Math.sin(from + (k * Math.PI) / 12)));
+        if (drawn) poly([...corner(x + e, y + e, Math.PI), ...corner(x + w - e, y + e, -Math.PI / 2), ...corner(x + w - e, y + h - e, 0), ...corner(x + e, y + h - e, Math.PI / 2)], true);
       } else if (tag === 'circle') {
         const [x, y] = P(num('cx'), num('cy'));
         if (filled) d.disc(fillLayer, x, y, num('r') * scale);

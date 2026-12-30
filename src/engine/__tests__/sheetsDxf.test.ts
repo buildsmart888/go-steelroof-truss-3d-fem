@@ -57,6 +57,15 @@ describe('construction drawings as DXF', () => {
       });
     });
   });
+  it('follows relative paths and draws a slot with round ends', () => {
+    const svg = `<svg viewBox="0 0 1512 1069"><path d="M36 36h72v36l-36 0z" stroke="#0f172a"/><rect x="360" y="360" width="72" height="36" rx="18" fill="#ffffff" stroke="#0f172a"/></svg>`;
+    const v = read(buildSheetsDXF([{ ...SHEETS[0][1][0], svg }], 'roof')).filter((e) => e.type === 'VERTEX' || e.type === 'LINE');
+    const xy = v.flatMap((e) => [[10, 20], [11, 21]].filter(([c]) => e.get(c).length).map(([c, k]) => [Number(e.get(c)[0]), 297 - Number(e.get(k)[0])]));
+    const has = (x: number, y: number) => xy.some((q) => Math.hypot(q[0] - x, q[1] - y) < 0.05);
+    [[10, 10], [30, 10], [30, 20], [20, 20]].forEach(([x, y]) => expect(has(x, y)).toBe(true));
+    // The slot is 20 mm long with ends of 5 mm radius: it reaches its ends at mid-height and has no square corner
+    expect([has(100, 105), has(120, 105), has(100, 100)]).toEqual([true, true, false]);
+  });
   it('keeps the scale of the drawing: a plan at 1:n measures 1000/n mm per metre', () => {
     const [mode, sheets] = SHEETS[0];
     const i = sheets.findIndex((s) => /^1:\d+$/.test(s.scale) && s.svg.includes('stroke-dasharray="8 3 2 3"'));

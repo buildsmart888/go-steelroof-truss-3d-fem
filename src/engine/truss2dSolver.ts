@@ -32,6 +32,13 @@ const TRUSS_CODE: Record<TrussMemberGroup, string> = {
   dg: 'DG',
 };
 
+/** A truss shallower than this over the support has no room for webs past it (m) */
+export const MIN_END_DEPTH = 0.3;
+
+/** Panels asked for past a support. Secondary trusses need the chord points between the supports, so the two do not mix. */
+export const cantileverPanels = (inp: TrussInputs, side: 'left' | 'right'): number =>
+  inp.cantilever && !hasSecondary(inp) ? Math.max(0, Math.round(inp.cantilever[side])) : 0;
+
 export function buildTrussModel(inp: TrussInputs): TrussModel {
   const { type, span, rise, edgeH, curveTop, curveBot, panels, oh } = inp;
   const N = Math.max(2, panels % 2 === 0 ? panels : panels + 1);
@@ -139,17 +146,49 @@ export function buildTrussModel(inp: TrussInputs): TrussModel {
     addMem(topIds[half - 1], botIds[half], 'dg');
     addMem(topIds[half + 1], botIds[half], 'dg');
   }
+  // Panels past the supports: the top chord keeps its slope, the bottom chord rises or falls to half the depth at the tip
+  const out: TrussModel['out'] = { left: { top: [], bot: [] }, right: { top: [], bot: [] } };
+  (['left', 'right'] as const).forEach((side) => {
+    const n = cantileverPanels(inp, side);
+    const [end, inner, dir] = side === 'left' ? [0, 1, -1] : [N, N - 1, 1];
+    const depth = nodes[topIds[end]].z - nodes[botIds[end]].z;
+    if (!n || depth < MIN_END_DEPTH - 1e-6) return;
+    const w = inp.cantilever!.width;
+    const slope = (nodes[topIds[end]].z - nodes[topIds[inner]].z) / dx;
+    const tipZ = nodes[topIds[end]].z + slope * n * w - depth / 2;
+    let [t0, b0] = [topIds[end], botIds[end]];
+    for (let j = 1; j <= n; j++) {
+      const x = nodes[botIds[end]].x + dir * j * w;
+      const t = addNode(x, nodes[topIds[end]].z + slope * j * w, 'top');
+      const b = addNode(x, nodes[botIds[end]].z + ((tipZ - nodes[botIds[end]].z) * j) / n, 'bot');
+      addMem(...(dir < 0 ? [t, t0] : [t0, t]) as [number, number], 'tc', w);
+      addMem(...(dir < 0 ? [b, b0] : [b0, b]) as [number, number], 'bc');
+      addMem(b, t, 'vt');
+      // Webs that work in tension under gravity, except where the type of truss is known for the other pattern
+      const down = type === 'howe' ? false : type === 'warren' || type === 'fink' || type === 'scissors' ? j % 2 === 1 : true;
+      if (down) addMem(t0, b, 'dg');
+      else addMem(b0, t, 'dg');
+      out[side].top.push(t);
+      out[side].bot.push(b);
+      [t0, b0] = [t, b];
+    }
+  });
   if (oh > 0.05) {
+    const [endL, endR] = [out.left.top.at(-1) ?? topIds[0], out.right.top.at(-1) ?? topIds[N]];
     const slopeL = (nodes[topIds[1]].z - nodes[topIds[0]].z) / dx;
     const slopeR = (nodes[topIds[N]].z - nodes[topIds[N - 1]].z) / dx;
-    const ohL = addNode(-oh, nodes[topIds[0]].z - slopeL * oh, 'top', null);
-    const ohR = addNode(span + oh, nodes[topIds[N]].z + slopeR * oh, 'top', null);
-    addMem(ohL, topIds[0], 'tc', oh, true);
-    addMem(topIds[N], ohR, 'tc', oh, true);
+    const ohL = addNode(nodes[endL].x - oh, nodes[endL].z - slopeL * oh, 'top', null);
+    const ohR = addNode(nodes[endR].x + oh, nodes[endR].z + slopeR * oh, 'top', null);
+    addMem(ohL, endL, 'tc', oh, true);
+    addMem(endR, ohR, 'tc', oh, true);
   }
 
-  return { inp, nodes, members, botIds, topIds, supLeftId: botIds[0], supRightId: botIds[N] };
+  return { inp, nodes, members, botIds, topIds, out, supLeftId: botIds[0], supRightId: botIds[N] };
 }
+
+/** Panel points of a chord from the left tip to the right one */
+export const chordPoints = (model: TrussModel, chord: 'top' | 'bot') =>
+  [...[...model.out.left[chord]].reverse(), ...(chord === 'top' ? model.topIds : model.botIds), ...model.out.right[chord]];
 
 function gaussSolve(A: number[][], b: number[]): { x: number[]; singularCount: number } {
   const n = b.length;
@@ -197,12 +236,21 @@ function gaussSolve(A: number[][], b: number[]): { x: number[]; singularCount: n
  * stand; nothing but the lateral braces
  * the engineer specifies holds the bottom chord, which goes into compression under wind uplift.
  */
-export function lateralLength(m: Pick<TrussMember, 'group' | 'L' | 'isOH'>, inp: TrussInputs): number {
+export function lateralLength(m: Pick<TrussMember, 'group' | 'L' | 'isOH'>, inp: TrussInputs, past = 0): number {
   if (m.group === 'tc' && !m.isOH && hasSecondary(inp)) return m.L * widestGap(inp);
   if (m.group !== 'bc' || m.isOH) return m.L;
+  if (past) return Math.max(m.L, Math.min(inp.bcBraceM || Infinity, past));
   if (uprightGap(inp)) return m.L * uprightGap(inp);
   const brace = inp.bcBraceM && inp.bcBraceM > 0 ? inp.bcBraceM : inp.span;
   return Math.max(m.L, Math.min(brace, inp.span));
+}
+
+/** Length of the panels past the support that a bottom chord member belongs to, 0 for one between the supports.
+    Their chord is in compression under gravity; it is held at the column and by the strut along the tips. */
+export function pastSupport({ nodes, inp, out }: TrussModel, m: Pick<TrussMember, 'n1' | 'n2'>): number {
+  const x = (nodes[m.n1].x + nodes[m.n2].x) / 2;
+  const side = x < 0 ? 'left' : x > inp.span ? 'right' : null;
+  return side ? out[side].bot.length * (inp.cantilever?.width ?? 0) : 0;
 }
 
 /** Mean roof height above ground over the building dimension along the wind */
@@ -234,7 +282,7 @@ function solveSecondary(main: TrussModel, forces: LineForce[]): SecondaryResult 
 }
 
 /** `lineLoad` replaces the roof on the top chord: vertical load per metre of each unit case, upwards positive */
-export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number>): TrussAnalysisResult {
+export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number>, onChecks?: () => void): TrussAnalysisResult {
   const { nodes, members, inp } = model;
   const grade = STEEL_GRADES[inp.steelGrade] || STEEL_GRADES.SS400;
   const windCases = inp.windByFace === false ? [] : TRUSS_WIND_CASES;
@@ -259,11 +307,13 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
     ['DL', lc.D], ['Lr', lc.Lr], [lc.wind ?? (lc.W >= 0 ? 'Wp' : 'Wm'), Math.abs(lc.W)],
   ];
 
+  const [allTop, allBot] = [chordPoints(model, 'top'), chordPoints(model, 'bot')];
+  const [endL, endR] = [allTop[0], allTop[allTop.length - 1]];
   const isTail = (m: TrussMember) => !isFrame && m.isOH;
   const tailNodes = new Set<number>();
   if (!isFrame) {
     members.filter((m) => m.isOH).forEach((m) => {
-      const tip = m.n1 === model.topIds[0] || m.n1 === model.topIds[model.topIds.length - 1] ? m.n2 : m.n1;
+      const tip = m.n1 === endL || m.n1 === endR ? m.n2 : m.n1;
       tailNodes.add(tip);
       fixed[tip * dpn] = 1;
       fixed[tip * dpn + 1] = 1;
@@ -348,23 +398,22 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
   tiePanels(inp).forEach((i) => (unitLoads.DL[model.botIds[i] * dpn + 1] -= tieLoad(inp)));
 
   if (inp.ptTop > 0) {
-    model.topIds.forEach((nid, i) => {
-      if (i > 0 && i < model.topIds.length - 1) unitLoads.DL[nid * dpn + 1] -= inp.ptTop;
+    allTop.forEach((nid, i) => {
+      if (i > 0 && i < allTop.length - 1) unitLoads.DL[nid * dpn + 1] -= inp.ptTop;
     });
   }
   if (inp.ptBot > 0) {
-    model.botIds.forEach((nid, i) => {
-      if (i > 0 && i < model.botIds.length - 1) unitLoads.DL[nid * dpn + 1] -= inp.ptBot;
+    allBot.forEach((nid, i) => {
+      if (i > 0 && i < allBot.length - 1) unitLoads.DL[nid * dpn + 1] -= inp.ptBot;
     });
   }
 
   // Move overhang tip loads to the heel and turn their moment into a couple across the adjoining top chord panel
   if (!isFrame) {
-    const nTop = model.topIds.length;
     tailNodes.forEach((tip) => {
-      const left = nodes[tip].x < nodes[model.topIds[0]].x;
-      const root = left ? model.topIds[0] : model.topIds[nTop - 1];
-      const inner = left ? model.topIds[1] : model.topIds[nTop - 2];
+      const left = nodes[tip].x < nodes[endL].x;
+      const root = left ? endL : endR;
+      const inner = left ? allTop[1] : allTop[allTop.length - 2];
       const ax = nodes[tip].x - nodes[root].x;
       const az = nodes[tip].z - nodes[root].z;
       const bx = nodes[inner].x - nodes[root].x;
@@ -487,10 +536,9 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
     });
     // Tail tips follow the rotation of the adjoining panel (display only)
     tailNodes.forEach((tip) => {
-      const nTop = model.topIds.length;
-      const left = nodes[tip].x < nodes[model.topIds[0]].x;
-      const root = left ? model.topIds[0] : model.topIds[nTop - 1];
-      const inner = left ? model.topIds[1] : model.topIds[nTop - 2];
+      const left = nodes[tip].x < nodes[endL].x;
+      const root = left ? endL : endR;
+      const inner = left ? allTop[1] : allTop[allTop.length - 2];
       const ratio = (nodes[tip].x - nodes[root].x) / (nodes[inner].x - nodes[root].x);
       for (let k = 0; k < 2; k++) {
         dAll[tip * dpn + k] = dAll[root * dpn + k] + ratio * (dAll[inner * dpn + k] - dAll[root * dpn + k]);
@@ -576,15 +624,20 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
   };
 
   const slsDisp = dispByCase['SLS'] || dispByCase[combos[0].id];
-  let maxDeflM = 0;
+  // Between the supports L/240; a cantilever counts with twice its length. The one closest to its limit is reported.
+  let [maxDeflM, deflSpanM] = [0, inp.span];
   nodes.forEach((nd) => {
-    maxDeflM = Math.max(maxDeflM, Math.abs(slsDisp[nd.id * dpn + 1]));
+    const side = nd.x < 0 ? 'left' : nd.x > inp.span ? 'right' : null;
+    const span = side && model.out[side].top.length ? 2 * (side === 'left' ? -nd.x : nd.x - inp.span) : inp.span;
+    const d = Math.abs(slsDisp[nd.id * dpn + 1]);
+    if (d / span > maxDeflM / deflSpanM) [maxDeflM, deflSpanM] = [d, span];
   });
-  const deflAllowCm = (inp.span * 100) / 240;
+  const deflAllowCm = (deflSpanM * 100) / 240;
   const deflCm = maxDeflM * 100;
 
   let maxDC = 0;
   let weightOne = 0;
+  onChecks?.();
   const memberResults: TrussMemberResult[] = elemInfo.map((ei, idx) => {
     weightOne += ei.sec.w * ei.m.L;
     let govP = 0;
@@ -593,7 +646,7 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
     let govCombo = combos[0];
     let bestDC = -1;
     let bestChk = checkAISC360(
-      { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: lateralLength(ei.m, inp), deflSpanM: inp.span, deflRatio: 240 },
+      { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: lateralLength(ei.m, inp, pastSupport(model, ei.m)), deflSpanM, deflRatio: 240 },
       ei.sec,
       { Pu: 0, Mux: 0, Muy: 0, Vu: 0, M1: 0, M2: 0 },
       grade,
@@ -606,7 +659,7 @@ export function solve2DTruss(model: TrussModel, lineLoad?: Record<string, number
       .forEach((c) => {
         const fm = memByCase[idx][c.id];
         const chk = checkAISC360(
-          { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: lateralLength(ei.m, inp), deflSpanM: inp.span, deflRatio: 240 },
+          { group: ei.m.group, L: ei.m.L, isOverhang: ei.m.isOH, unbracedLbM: lateralLength(ei.m, inp, pastSupport(model, ei.m)), deflSpanM, deflRatio: 240 },
           ei.sec,
           { Pu: fm.P, Mux: fm.M, Muy: 0, Vu: fm.V, M1: fm.M, M2: fm.M },
           grade,
@@ -769,8 +822,10 @@ export function computeTrussRecommendations(
   const strength = result.combos.filter((c) => c.isStrength);
 
   /** `copies` trusses of `inp` are built; `sets` holds the results of one truss for each loading */
-  const recommend = (inp: TrussInputs, sets: TrussMemberResult[][], copies: number, secondary: boolean) =>
+  const recommend = (own: TrussModel, sets: TrussMemberResult[][], copies: number, secondary: boolean) =>
     (['tc', 'bc', 'vt', 'dg'] as const).flatMap((g): TrussGroupRecommendation[] => {
+      const { inp } = own;
+      const past = (m: TrussMember) => pastSupport(own, m);
       const grpMems = sets.flat().filter((m) => m.group === g);
       if (grpMems.length === 0) return [];
       const curSec = SEC_MAP[inp.sections[g]] || grpMems[0].sec;
@@ -783,7 +838,7 @@ export function computeTrussRecommendations(
         return grpMems.every((m) => strength.every((c) => {
           const fm = m.byCase[c.id];
           const chk = checkAISC360(
-            { group: m.group, L: m.L, isOverhang: m.isOH, unbracedLbM: lateralLength(m, inp) },
+            { group: m.group, L: m.L, isOverhang: m.isOH, unbracedLbM: lateralLength(m, inp, past(m)) },
             cand,
             { Pu: fm.P, Mux: fm.M, Muy: 0, Vu: fm.V, M1: fm.M, M2: fm.M },
             result.grade,
@@ -818,8 +873,8 @@ export function computeTrussRecommendations(
     };
   });
   return [
-    ...recommend(model.inp, [result.memberResults], model.inp.nBays, false),
-    ...(sub ? recommend(sub.model.inp, sub.lines.map((l) => l.result.memberResults), sub.count, true) : []),
+    ...recommend(model, [result.memberResults], model.inp.nBays, false),
+    ...(sub ? recommend(sub.model, sub.lines.map((l) => l.result.memberResults), sub.count, true) : []),
     ...between,
   ];
 }
