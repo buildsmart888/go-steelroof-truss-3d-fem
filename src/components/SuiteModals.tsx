@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import {
   deleteSteelCloudProject,
@@ -48,7 +48,7 @@ export const CloudProjectsModal: React.FC<{
   const [error, setError] = useState('');
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
@@ -58,12 +58,12 @@ export const CloudProjectsModal: React.FC<{
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     setConfirmId(null);
     if (open && user) void reload();
-  }, [open, user]);
+  }, [open, user, reload]);
 
   if (!open || !user) return null;
 

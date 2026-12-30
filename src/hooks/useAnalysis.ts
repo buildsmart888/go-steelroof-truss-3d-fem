@@ -19,7 +19,7 @@ export function useAnalysis<K extends RunKind>(kind: K, inp: Inp<K>) {
   latest.current = { inp, state };
   const inFlight = useRef(false);
 
-  const pump = useCallback(() => {
+  const pump = useCallback(function next() {
     if (inFlight.current) return;
     const src = latest.current.inp;
     if (latest.current.state.src === src) return;
@@ -34,7 +34,7 @@ export function useAnalysis<K extends RunKind>(kind: K, inp: Inp<K>) {
             latest.current.state = { src, run };
             setState({ src, run });
           }
-          pump();
+          next();
         },
         (err) => {
           inFlight.current = false;
