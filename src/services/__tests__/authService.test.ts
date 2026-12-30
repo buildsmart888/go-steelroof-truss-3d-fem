@@ -119,8 +119,8 @@ describe('saving a project', () => {
 
   it('explains in Thai when the shared database has not been migrated, for lists too', async () => {
     const auth = await cloud([], { code: 'PGRST204', message: "Could not find the 'app_type' column of 'projects' in the schema cache" });
-    expect((await auth.saveSteelCloudProject({ ...save, user: member('supabase') })).error).toBe(auth.CLOUD_NOT_READY);
-    expect((await auth.listSteelCloudProjects(member('supabase'))).error).toBe(auth.CLOUD_NOT_READY);
+    expect((await auth.saveSteelCloudProject({ ...save, user: member('supabase') })).error).toBe(auth.cloudNotReady());
+    expect((await auth.listSteelCloudProjects(member('supabase'))).error).toBe(auth.cloudNotReady());
   });
 
   it('lists only projects of this app', async () => {

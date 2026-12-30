@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
+import { setTextLocale } from './text';
 
 export type Locale = 'th' | 'en' | 'lo';
 
@@ -33,10 +34,15 @@ function readInitialLocale(): Locale {
 }
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [locale, setLocaleState] = useState<Locale>(readInitialLocale);
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    const first = readInitialLocale();
+    setTextLocale(first);
+    return first;
+  });
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
+    setTextLocale(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {

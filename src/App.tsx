@@ -10,7 +10,6 @@ import PlanCanvas2D from './components/PlanCanvas2D';
 import RoofSketch from './components/RoofSketch';
 import StepPanel, { type ExportActions } from './components/StepPanel';
 import {
-  AuthModal,
   CloudProjectsModal,
   GuideModal,
   MemberInspectorModal,
@@ -46,10 +45,13 @@ import { isInputStep, loadSteps, modelStamp, saveSteps, stepAfter, STEPS, stepSt
 import { designRoofBase, designTrussBase, proposeBase } from './engine/baseConnection';
 import { useAnalysis } from './hooks/useAnalysis';
 import { useIsMobile } from './hooks/useIsMobile';
+import { AuthModal, PasswordModal } from './components/AccountModals';
 import { downloadFile } from './components/download';
+import { authLinkProblem } from './services/passwordPolicy';
 import { useI18n } from './i18n/I18nContext';
 import {
   getCurrentMember,
+  onMemberAuthChange,
   saveSteelCloudProject,
   type SteelCloudProject,
   type SuiteMemberUser,
@@ -145,7 +147,10 @@ export default function App() {
   const [saveState, setSaveState] = useState<SaveState>('local');
 
   // Modals
-  const [authOpen, setAuthOpen] = useState(false);
+  // An email link that no longer works opens the sign-in form with the reason
+  const [linkProblem] = useState(() => authLinkProblem(window.location.hash));
+  const [authOpen, setAuthOpen] = useState(linkProblem !== null);
+  const [passwordMode, setPasswordMode] = useState<'change' | 'reset' | null>(null);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -292,7 +297,15 @@ export default function App() {
     void getCurrentMember().then((u) => {
       if (u) setMember(u);
     });
-  }, []);
+    if (linkProblem) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return onMemberAuthChange((u, event) => {
+      setMember(u);
+      if (event === 'recovery' && u) {
+        setAuthOpen(false);
+        setPasswordMode('reset');
+      }
+    });
+  }, [linkProblem]);
 
   // Run structural FEM engines
   const { run: roofRun, busy: roofBusy, flush: flushRoof } = useAnalysis('roof', roofInp);
@@ -723,6 +736,7 @@ export default function App() {
         if (inspectorModalOpen) setInspectorModalOpen(false);
         else if (statusIssuesOpen) setStatusIssuesOpen(false);
         else if (authOpen) setAuthOpen(false);
+        else if (passwordMode) setPasswordMode(null);
         else if (cloudOpen) setCloudOpen(false);
         else if (saveAsOpen) setSaveAsOpen(false);
         else if (conflictOpen) setConflictOpen(false);
@@ -741,6 +755,7 @@ export default function App() {
     inspectorModalOpen,
     statusIssuesOpen,
     authOpen,
+    passwordMode,
     cloudOpen,
     saveAsOpen,
     conflictOpen,
@@ -847,6 +862,7 @@ export default function App() {
         onNewProject={() => setNewProjectOpen(true)}
         onOpenCloud={() => setCloudOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
+        onOpenPassword={() => setPasswordMode('change')}
         onAutoOptimize={() => void handleAutoOptimize()}
         onOpenStatusIssues={() => setStatusIssuesOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
@@ -1340,12 +1356,15 @@ export default function App() {
       {/* Suite Modals */}
       <AuthModal
         open={authOpen}
+        problem={linkProblem}
         onClose={() => setAuthOpen(false)}
         onAuthenticated={(u) => {
           setMember(u);
           pushToast(tr(`ยินดีต้อนรับ ${u.fullName || u.email}`, `Welcome ${u.fullName || u.email}`), 'success');
         }}
       />
+
+      <PasswordModal user={member} mode={passwordMode} onClose={() => setPasswordMode(null)} onDone={(text) => pushToast(text, 'success')} />
 
       <CloudProjectsModal
         open={cloudOpen}

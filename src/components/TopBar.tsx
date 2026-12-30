@@ -17,6 +17,7 @@ import {
   IconExport,
   IconFolder,
   IconGuide,
+  IconLock,
   IconMoon,
   IconMore,
   IconNewFile,
@@ -65,6 +66,7 @@ interface TopBarProps {
   onNewProject: () => void;
   onOpenCloud: () => void;
   onOpenAuth: () => void;
+  onOpenPassword: () => void;
   onAutoOptimize: () => void;
   onOpenStatusIssues: () => void;
   onOpenGuide: () => void;
@@ -100,6 +102,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNewProject,
   onOpenCloud,
   onOpenAuth,
+  onOpenPassword,
   onAutoOptimize,
   onOpenStatusIssues,
   onOpenGuide,
@@ -236,6 +239,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             ? tr('จัดการโครงการบนคลาวด์ / บัญชี', 'Cloud Projects & Account', 'ຈັດການໂຄງການ / ບັນຊີ')
             : tr('เข้าสู่ระบบ / สมัครสมาชิก (Open Beta ฟรี)', 'Sign in / Register (Free Beta)', 'ເຂົ້າສູ່ລະບົບ / ສະໝັກ')}
         </MenuItem>
+        {member && <MenuItem icon={<IconLock />} onSelect={onOpenPassword}>{tr('เปลี่ยนรหัสผ่าน', 'Change password', 'ປ່ຽນລະຫັດຜ່ານ')}</MenuItem>}
       </MenuSection>
       <MenuSection title={tr('ภาษา / Language', 'Language', 'ພາສາ')}>
         {(Object.keys(LOCALE_META) as Locale[]).map((code) => (

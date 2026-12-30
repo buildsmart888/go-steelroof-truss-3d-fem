@@ -2,11 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import {
   deleteSteelCloudProject,
-  isSupabaseConfigured,
   listSteelCloudProjects,
-  loginMember,
   logoutMember,
-  registerMember,
   type SteelCloudProject,
   type SuiteMemberUser,
 } from '../services/authService';
@@ -31,104 +28,9 @@ import {
   IconSketch,
   IconSignOut,
   IconTruss,
-  IconUser,
   IconWarning,
 } from './icons';
 import SectionSelect from './SectionSelect';
-
-/* ==================== 1. AUTH MODAL ==================== */
-export const AuthModal: React.FC<{
-  open: boolean;
-  onClose: () => void;
-  onAuthenticated: (user: SuiteMemberUser) => void;
-}> = ({ open, onClose, onAuthenticated }) => {
-  const { tr } = useI18n();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [licenseNo, setLicenseNo] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  if (!open) return null;
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr(null);
-    setBusy(true);
-    try {
-      const res =
-        mode === 'login'
-          ? await loginMember(email, password)
-          : await registerMember({ email, password, fullName, licenseNo });
-      if (res.error) setErr(res.error);
-      else if (res.user) {
-        onAuthenticated(res.user);
-        onClose();
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form className="modal-card" style={{ width: 'min(430px, 95vw)' }} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <IconUser />
-            <strong>{mode === 'login' ? tr('เข้าสู่ระบบ BuildSmart Suite', 'Sign in to BuildSmart Suite') : tr('สมัครสมาชิก (Open Beta ฟรี)', 'Register (Free Open Beta)')}</strong>
-          </div>
-          <button type="button" className="btn btn-sm btn-icon" onClick={onClose} aria-label={tr('ปิด', 'Close')}><IconClose /></button>
-        </div>
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            {isSupabaseConfigured
-              ? tr('ใช้บัญชีเดียวกับ RC-FloorFEM เพื่อซิงก์โครงการบนคลาวด์', 'Uses the same account as RC-FloorFEM for Cloud Projects.')
-              : tr('โหมดทดลองในเครื่อง (Local Demo) — ตั้งค่า VITE_SUPABASE_URL เพื่อต่อคลาวด์เดียวกับ RC-FloorFEM', 'Local Demo mode — configure VITE_SUPABASE_URL to connect shared RC-FloorFEM cloud.')}
-          </div>
-          {err && <div className="warn-box" style={{ margin: 0 }}>{err}</div>}
-          <div>
-            <label>{tr('อีเมล', 'Email')}</label>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="engineer@example.com" />
-          </div>
-          <div>
-            <label>{tr('รหัสผ่าน', 'Password')}</label>
-            <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-          {mode === 'register' && (
-            <>
-              <div>
-                <label>{tr('ชื่อ-นามสกุล (แสดงในรายงาน A4)', 'Full Name (shown in A4 report)')}</label>
-                <input value={fullName} onChange={(e) => setFullName(e.target.value)} />
-              </div>
-              <div>
-                <label>{tr('เลขที่ใบอนุญาต กว. (ภย./สย.)', 'License No.')}</label>
-                <input value={licenseNo} onChange={(e) => setLicenseNo(e.target.value)} placeholder="ภย.12345" />
-              </div>
-            </>
-          )}
-        </div>
-        <div className="modal-footer">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              setMode(mode === 'login' ? 'register' : 'login');
-              setErr(null);
-            }}
-          >
-            {mode === 'login' ? tr('ยังไม่มีบัญชี? สมัครใหม่', 'Register new account') : tr('มีบัญชีแล้ว? เข้าสู่ระบบ', 'Back to sign in')}
-          </button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
-            {busy ? '...' : mode === 'login' ? tr('เข้าสู่ระบบ', 'Sign in') : tr('สมัครสมาชิก', 'Register')}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-};
 
 /* ==================== 2. CLOUD PROJECTS MODAL ==================== */
 export const CloudProjectsModal: React.FC<{
